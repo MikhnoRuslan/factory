@@ -188,6 +188,45 @@ export function seed(now: number) {
     },
   ]
 
+  // Finished history of the last 30 days, so lists have more than one page.
+  const subjects = ['отчёта по продажам', 'карточки клиента', 'списка счетов', 'экспорта в Excel', 'поиска по каталогу', 'уведомлений по email',
+    'журнала аудита', 'импорта прайс-листа', 'страницы настроек', 'API тарифов', 'выгрузки платежей', 'справочника стран']
+  const verbs = ['Ускорить загрузку', 'Добавить сортировку для', 'Исправить ошибку', 'Покрыть тестами модуль', 'Добавить фильтры для', 'Упростить код']
+  const sources: Task['source'][] = ['github', 'manual', 'jira']
+  const prefix = { github: 'GH', manual: 'M', jira: 'PAY' } as const
+  const counters = { github: 200, manual: 10, jira: 100 }
+  for (let i = 0; i < 72; i++) {
+    const source = sources[i % 3]!
+    const project = projects[Math.floor(i / 3) % 3]! // independent of the source
+    const id = `${prefix[source]}-${++counters[source]}`
+    const end = 24 * 60 + i * 580 // from one day to ~30 days ago
+    const start = end + 90 + (i % 5) * 20
+    const cancelled = i % 9 === 4
+    const merged = !cancelled
+    const steps = [refine(start, 15_000 + (i % 4) * 4000), plan(start - 6, 70_000 + (i % 3) * 12_000)]
+    if (source === 'manual') steps.push(approve(start - 12))
+    steps.push(implement(1, 'done', start - 20, 40_000 + (i % 6) * 15_000), writeTests(1, start - 30), critic(1, 'done', start - 36, 'accept'))
+    steps.push(cancelled ? acceptance('failed', start - 40, 'integration: 2 теста') : acceptance('done', start - 40, 'все гейты зелёные'))
+    if (merged) steps.push(publish(end, `PR #${300 + i}, смёржен`))
+    tasks.push({
+      id,
+      // 12 subjects × a verb shifted every cycle gives 72 distinct titles.
+      title: `${verbs[(i + Math.floor(i / subjects.length)) % verbs.length]} ${subjects[i % subjects.length]}`,
+      description: 'Задача из истории проекта.',
+      projectId: project.id,
+      source,
+      status: cancelled ? 'cancelled' : 'done',
+      outcome: cancelled ? 'cancelled' : 'merged',
+      createdAt: ago(start),
+      updatedAt: steps.at(-1)!.finishedAt!,
+      criticRound: 1,
+      fixCount: 0,
+      steps,
+      ...(merged && { prUrl: `https://example.com/${project.id}/pull/${300 + i}` }),
+      ...(cancelled && { stopReason: 'отменена человеком' }),
+    })
+  }
+
   const logs: Record<string, LogLine[]> = {}
   let logSeq = 0
   const log = (taskId: string, stepId: string, minutesAgo: number, kind: LogLine['kind'], text: string) => {

@@ -8,6 +8,8 @@ import { ErrorBox, Loading } from '../components/ui'
 import { formatAgo } from '../domain/format'
 import { WAITING_LABEL, inboxItems } from '../domain/task'
 import { useNow } from '../hooks/useNow'
+import { useUrlPagination } from '../hooks/usePagination'
+import { Pagination } from '../components/Pagination'
 
 type Filter = 'all' | WaitingKind
 
@@ -26,17 +28,21 @@ export function InboxPage() {
   const [params, setParams] = useSearchParams()
   const rawFilter = params.get('filter')
   const filter: Filter = FILTERS.some((f) => f.id === rawFilter) ? (rawFilter as Filter) : 'all'
-  const select = (f: Filter, task?: string) => setParams({ ...(f !== 'all' && { filter: f }), ...(task && { task }) })
+  const page = params.get('page')
+  const select = (f: Filter, task?: string) =>
+    setParams({ ...(f !== 'all' && { filter: f }), ...(f === filter && page && { page }), ...(task && { task }) })
   const now = useNow(30_000)
 
   const items = useMemo(() => inboxItems(tasksQ.data ?? []), [tasksQ.data])
+  const visible: Task[] = items.filter((t) => filter === 'all' || t.waiting?.kind === filter)
+  // Turning the page drops the selection, so the detail pane follows the page being shown.
+  const listPage = useUrlPagination(visible, 'page', { resets: ['task'] })
 
   if (tasksQ.error) return <main className="main"><ErrorBox error={tasksQ.error} /></main>
   if (!tasksQ.data || !projectsQ.data) return <main className="main"><Loading /></main>
 
-  const visible: Task[] = items.filter((t) => filter === 'all' || t.waiting?.kind === filter)
   // The detail pane only shows an item of the current filter; otherwise it falls back to the first one.
-  const selected = visible.find((t) => t.id === params.get('task')) ?? visible[0]
+  const selected = visible.find((t) => t.id === params.get('task')) ?? listPage.items[0]
   const count = (f: Filter) => items.filter((t) => f === 'all' || t.waiting?.kind === f).length
   const projectName = (id: string) => projectsQ.data?.find((p) => p.id === id)?.name ?? id
 
@@ -52,7 +58,7 @@ export function InboxPage() {
             ))}
           </div>
           {visible.length === 0 && <div className="empty">Здесь ничего не ждёт вас</div>}
-          {visible.map((t) => {
+          {listPage.items.map((t) => {
             const kind = t.waiting!.kind
             return (
               <div
@@ -76,6 +82,7 @@ export function InboxPage() {
               </div>
             )
           })}
+          <Pagination page={listPage} label="Inbox" />
         </div>
         <div className="split-detail">
           {selected ? (

@@ -65,7 +65,7 @@ export function DashboardPage() {
           <span className="faint">обновляется вживую</span>
           <Link className="link" to="/tasks">Все задачи →</Link>
         </div>
-        <TaskTable tasks={active} projects={projects} empty="Сейчас ничего не идёт. Создайте задачу клавишей C." />
+        <TaskTable tasks={active} projects={projects} pageParam="activePage" empty="Сейчас ничего не идёт. Создайте задачу клавишей C." />
       </section>
 
       <section className="section two-col">

@@ -3,6 +3,8 @@ import type { Project, Task } from '../api/types'
 import { formatDuration, formatTokens } from '../domain/format'
 import { currentStep, stepDetail, totalTokens } from '../domain/task'
 import { useNow } from '../hooks/useNow'
+import { useUrlPagination } from '../hooks/usePagination'
+import { Pagination } from './Pagination'
 import { Chip, ExecutorChip, Pipe, StatusIcon } from './ui'
 
 export function NowCell({ task }: { task: Task }) {
@@ -27,8 +29,9 @@ export function StepElapsed({ task }: { task: Task }) {
   return <>{formatDuration(now - step.startedAt)}</>
 }
 
-export function TaskTable({ tasks, projects, empty }: { tasks: Task[]; projects: Project[]; empty?: string }) {
+export function TaskTable({ tasks, projects, empty, pageParam = 'page' }: { tasks: Task[]; projects: Project[]; empty?: string; pageParam?: string }) {
   const navigate = useNavigate()
+  const page = useUrlPagination(tasks, pageParam)
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? id
   if (tasks.length === 0) return <div className="panel"><div className="empty">{empty ?? 'Задач нет'}</div></div>
   return (
@@ -41,7 +44,7 @@ export function TaskTable({ tasks, projects, empty }: { tasks: Task[]; projects:
           </tr>
         </thead>
         <tbody>
-          {tasks.map((t) => (
+          {page.items.map((t) => (
             <tr key={t.id} onClick={() => navigate(`/tasks/${t.id}`)} tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') navigate(`/tasks/${t.id}`) }}>
               <td><StatusIcon status={t.status} /></td>
               <td className="id">{t.id}</td>
@@ -55,6 +58,7 @@ export function TaskTable({ tasks, projects, empty }: { tasks: Task[]; projects:
           ))}
         </tbody>
       </table>
+      <Pagination page={page} label="задачи" />
     </div>
   )
 }

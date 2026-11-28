@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useApi, useQuery } from '../api/context'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { useToast } from '../components/toast-context'
@@ -6,6 +7,8 @@ import { Chip, ErrorBox, Loading, Metric } from '../components/ui'
 import { passed, summarize } from '../domain/evals'
 import { formatAgo, formatTokens } from '../domain/format'
 import { useNow } from '../hooks/useNow'
+import { useUrlPagination } from '../hooks/usePagination'
+import { Pagination } from '../components/Pagination'
 
 const CATEGORY_LABEL: Record<string, string> = {
   bugfix: 'bugfix', feature: 'feature', refactor: 'refactor', 'tests-only': 'только тесты',
@@ -18,14 +21,23 @@ export function EvalsPage() {
   const api = useApi()
   const toast = useToast()
   const runsQ = useQuery((a) => a.listEvalRuns())
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [onlyFailed, setOnlyFailed] = useState(false)
+  // Selected run, filter and pages are all in the URL, so Back restores exactly what was on screen.
+  const [params, setParams] = useSearchParams()
+  const selectedId = params.get('run')
+  const onlyFailed = params.get('failed') === '1'
+  const change = (key: string, value: string | null) =>
+    setParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (value === null) next.delete(key)
+      else next.set(key, value)
+      next.delete('casesPage') // another run or filter starts from the first page of cases
+      return next
+    })
   const [starting, setStarting] = useState(false)
   const now = useNow(30_000)
 
-  if (runsQ.error) return <main className="main"><ErrorBox error={runsQ.error} /></main>
-  if (!runsQ.data) return <main className="main"><Loading /></main>
-  const runs = runsQ.data
+  // Derived before the early returns: pagination hooks must run on every render.
+  const runs = runsQ.data ?? []
   const doneRuns = runs.filter((r) => r.status === 'done')
   const selected = runs.find((r) => r.id === selectedId) ?? doneRuns[0]
   const previous = selected ? doneRuns[doneRuns.indexOf(selected) + 1] : undefined
@@ -35,6 +47,13 @@ export function EvalsPage() {
   const prev = previous ? summarize(previous) : undefined
   const prevResult = (caseId: string) => previous?.cases.find((c) => c.caseId === caseId)
   const cases = (selected?.cases ?? []).filter((c) => !onlyFailed || !passed(c))
+  const runsPage = useUrlPagination(runs, 'runsPage')
+  const casesPage = useUrlPagination(cases, 'casesPage')
+  const setSelectedId = (id: string) => { if (id !== selected?.id) change('run', id) }
+  const setOnlyFailed = (v: boolean) => change('failed', v ? '1' : null)
+
+  if (runsQ.error) return <main className="main"><ErrorBox error={runsQ.error} /></main>
+  if (!runsQ.data) return <main className="main"><Loading /></main>
 
   return (
     <main className="main">
@@ -65,7 +84,7 @@ export function EvalsPage() {
         <table className="list">
           <thead><tr><th>Прогон</th><th>Когда</th><th>Конфигурация</th><th className="num">Успех</th><th>Статус</th></tr></thead>
           <tbody>
-            {runs.map((r) => {
+            {runsPage.items.map((r) => {
               const s = summarize(r)
               return (
                 <tr key={r.id} onClick={() => r.status === 'done' && setSelectedId(r.id)} aria-selected={r.id === selected?.id}
@@ -84,6 +103,7 @@ export function EvalsPage() {
             })}
           </tbody>
         </table>
+        <Pagination page={runsPage} label="прогоны" />
       </div>
 
       {selected && (
@@ -99,7 +119,7 @@ export function EvalsPage() {
             <table className="list">
               <thead><tr><th>Кейс</th><th>Категория</th><th>Ожидалось</th><th>Получено</th><th>Скрытые тесты</th><th>Итог</th><th>Было</th><th className="num">Токены</th><th className="num">Мин</th></tr></thead>
               <tbody>
-                {cases.map((c) => {
+                {casesPage.items.map((c) => {
                   const before = prevResult(c.caseId)
                   const regression = before && passed(before) && !passed(c)
                   const fixed = before && !passed(before) && passed(c)
@@ -119,6 +139,7 @@ export function EvalsPage() {
                 })}
               </tbody>
             </table>
+            <Pagination page={casesPage} label="кейсы" />
           </div>
         </>
       )}

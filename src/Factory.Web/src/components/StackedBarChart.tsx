@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { niceScale } from '../domain/chart'
 import { useElementWidth } from '../hooks/useElementWidth'
+import { useLocalPagination } from '../hooks/usePagination'
+import { Pagination } from './Pagination'
 
 export interface Series {
   name: string
@@ -39,6 +41,7 @@ export function StackedBarChart({ title, bars, series, format, unitLabel }: {
   const [asTable, setAsTable] = useState(false)
   const { ref, width: W } = useElementWidth<HTMLDivElement>()
   const totals = bars.map((b) => b.values.reduce((s, v) => s + v, 0))
+  const rows = useLocalPagination(bars.map((b, i) => ({ b, total: totals[i]! })))
   const { max, step } = niceScale(Math.max(0, ...totals))
   const plotW = W - PAD.left - PAD.right
   const plotH = H - PAD.top - PAD.bottom
@@ -62,18 +65,21 @@ export function StackedBarChart({ title, bars, series, format, unitLabel }: {
       </div>
 
       {asTable ? (
+        <>
         <table className="list">
           <thead><tr><th>Дата</th>{series.map((s) => <th key={s.name} className="num">{s.name}</th>)}<th className="num">Всего, {unitLabel}</th></tr></thead>
           <tbody>
-            {bars.map((b, i) => (
+            {rows.items.map(({ b, total }) => (
               <tr key={b.label} style={{ cursor: 'default' }}>
                 <td>{b.label}</td>
                 {b.values.map((v, j) => <td key={j} className="num mono">{format(v)}</td>)}
-                <td className="num mono">{format(totals[i]!)}</td>
+                <td className="num mono">{format(total)}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        <Pagination page={rows} label={title} />
+        </>
       ) : (
         <div className="chart" ref={ref} style={{ position: 'relative' }} onMouseLeave={() => setHover(null)}>
           <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${title}: столбчатая диаграмма по дням`}>

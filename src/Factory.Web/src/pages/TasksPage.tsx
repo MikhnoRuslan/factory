@@ -2,6 +2,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '../api/context'
 import type { Task } from '../api/types'
 import { usePageTitle } from '../hooks/usePageTitle'
+import { withoutPages } from '../hooks/usePagination'
 import { TaskTable } from '../components/TaskTable'
 import { ErrorBox, Loading } from '../components/ui'
 
@@ -23,7 +24,7 @@ export function TasksPage() {
   const q = params.get('q') ?? ''
 
   const update = (key: string, value: string) => {
-    const next = new URLSearchParams(params)
+    const next = withoutPages(params)
     if (value && value !== 'all') next.set(key, value)
     else next.delete(key)
     setParams(next, { replace: true })

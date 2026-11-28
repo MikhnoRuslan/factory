@@ -5,6 +5,8 @@ import { usePageTitle } from '../hooks/usePageTitle'
 import { NowCell } from '../components/TaskTable'
 import { ErrorBox, Loading, Pipe, StatusIcon } from '../components/ui'
 import { WAITING_LABEL } from '../domain/task'
+import { useUrlPagination } from '../hooks/usePagination'
+import { Pagination } from '../components/Pagination'
 
 const COLUMNS: { id: string; title: string; match: (t: Task) => boolean }[] = [
   { id: 'queue', title: 'Очередь', match: (t) => t.status === 'queued' || t.status === 'paused' },
@@ -16,7 +18,6 @@ const COLUMNS: { id: string; title: string; match: (t: Task) => boolean }[] = [
 
 export function ProjectPage() {
   const { id = '' } = useParams()
-  const navigate = useNavigate()
   const tasksQ = useQuery((a) => a.listTasks())
   const projectsQ = useQuery((a) => a.listProjects())
   const project = projectsQ.data?.find((p) => p.id === id)
@@ -42,31 +43,35 @@ export function ProjectPage() {
         </div>
       </div>
       <div className="board">
-        {COLUMNS.map((col) => {
-          const items = tasks.filter(col.match)
-          return (
-            <section key={col.id} className="column" aria-label={col.title}>
-              <div className="column-head">{col.title} <span className="count">{items.length}</span></div>
-              {items.length === 0 && <div className="faint" style={{ padding: '4px 4px 8px', fontSize: 12 }}>пусто</div>}
-              {items.map((t) => (
-                <div
-                  key={t.id}
-                  className={`kcard${t.status === 'waiting_human' ? ' waiting' : ''}`}
-                  role="link"
-                  tabIndex={0}
-                  onClick={() => navigate(`/tasks/${t.id}`)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') navigate(`/tasks/${t.id}`) }}
-                >
-                  <div className="row"><StatusIcon status={t.status} /><span className="mono faint">{t.id}</span></div>
-                  <div>{t.title}</div>
-                  {t.waiting ? <span className="chip human">{WAITING_LABEL[t.waiting.kind]}</span> : <NowCell task={t} />}
-                  {t.steps.length > 0 && <Pipe task={t} />}
-                </div>
-              ))}
-            </section>
-          )
-        })}
+        {COLUMNS.map((col) => <Column key={col.id} title={col.title} param={`${col.id}Page`} items={tasks.filter(col.match)} />)}
       </div>
     </main>
+  )
+}
+
+function Column({ title, param, items }: { title: string; param: string; items: Task[] }) {
+  const navigate = useNavigate()
+  const page = useUrlPagination(items, param)
+  return (
+    <section className="column" aria-label={title}>
+      <div className="column-head">{title} <span className="count">{items.length}</span></div>
+      {items.length === 0 && <div className="faint" style={{ padding: '4px 4px 8px', fontSize: 12 }}>пусто</div>}
+      {page.items.map((t) => (
+        <div
+          key={t.id}
+          className={`kcard${t.status === 'waiting_human' ? ' waiting' : ''}`}
+          role="link"
+          tabIndex={0}
+          onClick={() => navigate(`/tasks/${t.id}`)}
+          onKeyDown={(e) => { if (e.key === 'Enter') navigate(`/tasks/${t.id}`) }}
+        >
+          <div className="row"><StatusIcon status={t.status} /><span className="mono faint">{t.id}</span></div>
+          <div>{t.title}</div>
+          {t.waiting ? <span className="chip human">{WAITING_LABEL[t.waiting.kind]}</span> : <NowCell task={t} />}
+          {t.steps.length > 0 && <Pipe task={t} />}
+        </div>
+      ))}
+      <Pagination page={page} label={title} compact />
+    </section>
   )
 }
