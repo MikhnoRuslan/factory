@@ -24,7 +24,7 @@
 | [0012](0012-task-intake.md) | Приём задач и вопросы через канал источника | Принято | |
 | [0013](0013-scm-and-workspace.md) | SCM Gateway (GitHub, Bitbucket), git worktree на задачу, изоляция сервисов через compose-проект | Принято, подтверждено PoC-2 | PoC-2 ✅ |
 | [0014](0014-extensibility.md) | Hooks и свои шаги проекта | Принято | |
-| [0015](0015-ui-technology.md) | UI: Blazor или React, SignalR | **Требует решения** | |
+| [0015](0015-ui-technology.md) | UI: React + TypeScript, данные через контракт Factory API | Принято | |
 | [0016](0016-evals.md) | Новый eval-датасет, прогон кнопкой в UI | Принято | |
 | [0017](0017-notifications-and-access.md) | Письма через Graph, AD на сервере, локально без авторизации | Принято | |
 
@@ -42,4 +42,3 @@
 ## До начала разработки
 
 - Проверить условия подписок Claude и ChatGPT/Codex на автоматическое использование, в том числе на сервере ([ADR-0004](0004-agent-integration.md)).
-- Принять решение по UI ([ADR-0015](0015-ui-technology.md)).

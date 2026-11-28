@@ -3,3 +3,6 @@ obj/
 *.user
 .vs/
 .idea/
+
+# Playwright MCP session output
+.playwright-mcp/
