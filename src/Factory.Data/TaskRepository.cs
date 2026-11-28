@@ -1,0 +1,278 @@
+using Factory.Domain;
+using Npgsql;
+using NpgsqlTypes;
+
+namespace Factory.Data;
+
+public sealed record TaskFilter(long? ProjectId = null, IReadOnlyCollection<FactoryTaskStatus>? Statuses = null);
+
+public sealed record Page<T>(IReadOnlyList<T> Items, long Total);
+
+/// <summary>
+/// Tasks and their event journal. State transitions (step results, admission, human actions) belong to the
+/// Orchestrator (T-005) and are written together with their events in one transaction.
+/// </summary>
+public sealed class TaskRepository(NpgsqlDataSource dataSource)
+{
+    private const string Columns =
+        """
+        id, project_id, source, external_ref, title, description, status, next_step, waiting_kind, waiting::text,
+        waiting_since, pause_requested, critic_round, fix_count, in_fix, profile_version, branch, base_commit,
+        outcome, stop_reason, pr_url, created_at, updated_at, finished_at
+        """;
+
+    /// <summary>
+    /// Creates a queued task and its <c>created</c> event. A task from a tracker that already exists (same project,
+    /// source and external reference, e.g. a repeated webhook) is returned as is with <c>Created = false</c>.
+    /// </summary>
+    public async Task<(FactoryTask Task, bool Created)> AddAsync(NewTask task, CancellationToken cancellationToken = default)
+    {
+        if ((task.Source == TaskSource.Manual) != (task.ExternalRef is null))
+        {
+            throw new ArgumentException("Manual tasks have no external reference; tracker tasks must have one.", nameof(task));
+        }
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        FactoryTask? created = null;
+        await using (var insert = new NpgsqlCommand(
+            $"""
+            INSERT INTO tasks (project_id, source, external_ref, title, description, status)
+            VALUES (@project_id, @source, @external_ref, @title, @description, 'queued')
+            ON CONFLICT (project_id, source, external_ref) WHERE external_ref IS NOT NULL DO NOTHING
+            RETURNING {Columns}
+            """,
+            connection,
+            transaction))
+        {
+            insert.Parameters.AddWithValue("project_id", task.ProjectId);
+            insert.Parameters.AddWithValue("source", DbValues.TaskSource.ToDb(task.Source));
+            insert.Parameters.AddWithValue("external_ref", (object?)task.ExternalRef ?? DBNull.Value);
+            insert.Parameters.AddWithValue("title", task.Title);
+            insert.Parameters.AddWithValue("description", task.Description);
+
+            await using var reader = await insert.ExecuteReaderAsync(cancellationToken);
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                created = Read(reader);
+            }
+        }
+
+        if (created is null)
+        {
+            // Read on the same connection: renting a second one here could starve a small pool.
+            await transaction.RollbackAsync(cancellationToken);
+            var existing = await SelectByExternalRefAsync(connection, task.ProjectId, task.Source, task.ExternalRef!, cancellationToken)
+                ?? throw new InvalidOperationException("Task conflicted on its external reference but was not found.");
+            return (existing, false);
+        }
+
+        var actor = task.Source == TaskSource.Manual ? EventActor.Human : EventActor.System;
+        await InsertEventAsync(connection, transaction, created.Id, "created", actor, null, null, cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
+        return (created, true);
+    }
+
+    public async Task<FactoryTask?> GetAsync(long id, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand($"SELECT {Columns} FROM tasks WHERE id = @id");
+        command.Parameters.AddWithValue("id", id);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? Read(reader) : null;
+    }
+
+    public async Task<FactoryTask?> FindByExternalRefAsync(
+        long projectId,
+        TaskSource source,
+        string externalRef,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return await SelectByExternalRefAsync(connection, projectId, source, externalRef, cancellationToken);
+    }
+
+    private static async Task<FactoryTask?> SelectByExternalRefAsync(
+        NpgsqlConnection connection,
+        long projectId,
+        TaskSource source,
+        string externalRef,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            $"""
+            SELECT {Columns} FROM tasks
+            WHERE project_id = @project_id AND source = @source AND external_ref = @external_ref
+            """,
+            connection);
+        command.Parameters.AddWithValue("project_id", projectId);
+        command.Parameters.AddWithValue("source", DbValues.TaskSource.ToDb(source));
+        command.Parameters.AddWithValue("external_ref", externalRef);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? Read(reader) : null;
+    }
+
+    /// <summary>Newest first, as the dashboard and project lists show tasks.</summary>
+    public async Task<Page<FactoryTask>> ListAsync(
+        TaskFilter filter,
+        int offset,
+        int limit,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+
+        const string where =
+            """
+            WHERE (@project_id::bigint IS NULL OR project_id = @project_id)
+              AND (@statuses::text[] IS NULL OR status = ANY(@statuses))
+            """;
+
+        // REPEATABLE READ gives both statements one snapshot, so the page and the total agree.
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, cancellationToken);
+        await using var batch = new NpgsqlBatch(connection, transaction)
+        {
+            BatchCommands =
+            {
+                new NpgsqlBatchCommand($"SELECT {Columns} FROM tasks {where} ORDER BY created_at DESC, id DESC OFFSET @offset LIMIT @limit"),
+                new NpgsqlBatchCommand($"SELECT count(*) FROM tasks {where}"),
+            },
+        };
+
+        foreach (NpgsqlBatchCommand command in batch.BatchCommands)
+        {
+            command.Parameters.Add(new NpgsqlParameter("project_id", NpgsqlDbType.Bigint) { Value = (object?)filter.ProjectId ?? DBNull.Value });
+            command.Parameters.Add(new NpgsqlParameter("statuses", NpgsqlDbType.Array | NpgsqlDbType.Text)
+            {
+                Value = filter.Statuses is null ? DBNull.Value : filter.Statuses.Select(DbValues.TaskStatus.ToDb).ToArray(),
+            });
+            command.Parameters.AddWithValue("offset", offset);
+            command.Parameters.AddWithValue("limit", limit);
+        }
+
+        await using var reader = await batch.ExecuteReaderAsync(cancellationToken);
+        var items = new List<FactoryTask>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            items.Add(Read(reader));
+        }
+
+        await reader.NextResultAsync(cancellationToken);
+        await reader.ReadAsync(cancellationToken);
+        return new Page<FactoryTask>(items, reader.GetInt64(0));
+    }
+
+    public async Task<TaskEvent> AppendEventAsync(
+        long taskId,
+        string kind,
+        EventActor actor,
+        long? stepRunId = null,
+        string? detailJson = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var appended = await InsertEventAsync(connection, transaction, taskId, kind, actor, stepRunId, detailJson, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return appended;
+    }
+
+    public async Task<IReadOnlyList<TaskEvent>> ListEventsAsync(long taskId, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            "SELECT id, task_id, at, kind, actor, step_run_id, detail::text FROM task_events WHERE task_id = @task_id ORDER BY id");
+        command.Parameters.AddWithValue("task_id", taskId);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var result = new List<TaskEvent>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            result.Add(ReadEvent(reader));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Appends an event inside the caller's transaction. Takes the task row lock first, so events of one task get ids
+    /// in commit order; a transition that already holds the lock (FOR UPDATE) just keeps it.
+    /// </summary>
+    internal static async Task<TaskEvent> InsertEventAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        long taskId,
+        string kind,
+        EventActor actor,
+        long? stepRunId,
+        string? detailJson,
+        CancellationToken cancellationToken)
+    {
+        await using (var lockTask = new NpgsqlCommand("SELECT 1 FROM tasks WHERE id = @task_id FOR UPDATE", connection, transaction))
+        {
+            lockTask.Parameters.AddWithValue("task_id", taskId);
+            if (await lockTask.ExecuteScalarAsync(cancellationToken) is null)
+            {
+                throw new InvalidOperationException($"Task {taskId} does not exist.");
+            }
+        }
+
+        await using var insert = new NpgsqlCommand(
+            """
+            INSERT INTO task_events (task_id, kind, actor, step_run_id, detail)
+            VALUES (@task_id, @kind, @actor, @step_run_id, @detail)
+            RETURNING id, task_id, at, kind, actor, step_run_id, detail::text
+            """,
+            connection,
+            transaction);
+        insert.Parameters.AddWithValue("task_id", taskId);
+        insert.Parameters.AddWithValue("kind", kind);
+        insert.Parameters.AddWithValue("actor", DbValues.EventActor.ToDb(actor));
+        insert.Parameters.Add(new NpgsqlParameter("step_run_id", NpgsqlDbType.Bigint) { Value = (object?)stepRunId ?? DBNull.Value });
+        insert.Parameters.Add(new NpgsqlParameter("detail", NpgsqlDbType.Jsonb) { Value = (object?)detailJson ?? DBNull.Value });
+
+        await using var reader = await insert.ExecuteReaderAsync(cancellationToken);
+        await reader.ReadAsync(cancellationToken);
+        return ReadEvent(reader);
+    }
+
+    private static TaskEvent ReadEvent(NpgsqlDataReader reader) => new(
+        reader.GetInt64(0),
+        reader.GetInt64(1),
+        reader.GetFieldValue<DateTimeOffset>(2),
+        reader.GetString(3),
+        DbValues.EventActor.FromDb(reader.GetString(4)),
+        reader.IsDBNull(5) ? null : reader.GetInt64(5),
+        reader.IsDBNull(6) ? null : reader.GetString(6));
+
+    private static FactoryTask Read(NpgsqlDataReader reader) => new()
+    {
+        Id = reader.GetInt64(0),
+        ProjectId = reader.GetInt64(1),
+        Source = DbValues.TaskSource.FromDb(reader.GetString(2)),
+        ExternalRef = reader.IsDBNull(3) ? null : reader.GetString(3),
+        Title = reader.GetString(4),
+        Description = reader.GetString(5),
+        Status = DbValues.TaskStatus.FromDb(reader.GetString(6)),
+        NextStep = reader.IsDBNull(7) ? null : reader.GetString(7),
+        WaitingKind = reader.IsDBNull(8) ? null : DbValues.WaitingKind.FromDb(reader.GetString(8)),
+        WaitingJson = reader.IsDBNull(9) ? null : reader.GetString(9),
+        WaitingSince = reader.IsDBNull(10) ? null : reader.GetFieldValue<DateTimeOffset>(10),
+        PauseRequested = reader.GetBoolean(11),
+        CriticRound = reader.GetInt32(12),
+        FixCount = reader.GetInt32(13),
+        InFix = reader.GetBoolean(14),
+        ProfileVersion = reader.IsDBNull(15) ? null : reader.GetInt32(15),
+        Branch = reader.IsDBNull(16) ? null : reader.GetString(16),
+        BaseCommit = reader.IsDBNull(17) ? null : reader.GetString(17),
+        Outcome = reader.IsDBNull(18) ? null : DbValues.TaskOutcome.FromDb(reader.GetString(18)),
+        StopReason = reader.IsDBNull(19) ? null : reader.GetString(19),
+        PrUrl = reader.IsDBNull(20) ? null : reader.GetString(20),
+        CreatedAt = reader.GetFieldValue<DateTimeOffset>(21),
+        UpdatedAt = reader.GetFieldValue<DateTimeOffset>(22),
+        FinishedAt = reader.IsDBNull(23) ? null : reader.GetFieldValue<DateTimeOffset>(23),
+    };
+}

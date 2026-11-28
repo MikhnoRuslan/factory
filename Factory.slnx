@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Factory.Domain/Factory.Domain.csproj" />
+    <Project Path="src/Factory.Data/Factory.Data.csproj" />
     <Project Path="src/Factory.Orchestrator/Factory.Orchestrator.csproj" />
     <Project Path="src/Factory.AgentRunner/Factory.AgentRunner.csproj" />
     <Project Path="src/Factory.Verification/Factory.Verification.csproj" />
@@ -10,6 +11,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Factory.Architecture.Tests/Factory.Architecture.Tests.csproj" />
     <Project Path="tests/Factory.Api.Tests/Factory.Api.Tests.csproj" />
+    <Project Path="tests/Factory.Data.Tests/Factory.Data.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />

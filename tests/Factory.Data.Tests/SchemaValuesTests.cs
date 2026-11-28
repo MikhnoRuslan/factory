@@ -1,0 +1,38 @@
+using System.Text.RegularExpressions;
+
+namespace Factory.Data.Tests;
+
+/// <summary>The text values the repositories write must be exactly the values the CHECK constraints allow.</summary>
+public sealed partial class SchemaValuesTests(PostgresFixture postgres) : DatabaseTest(postgres)
+{
+    public static TheoryData<string, string, string[]> Columns => new()
+    {
+        { "projects", "scm", [.. DbValues.Scm.DbValues] },
+        { "project_profiles", "source", [.. DbValues.ProfileSource.DbValues] },
+        { "tasks", "source", [.. DbValues.TaskSource.DbValues] },
+        { "tasks", "status", [.. DbValues.TaskStatus.DbValues] },
+        { "tasks", "waiting_kind", [.. DbValues.WaitingKind.DbValues] },
+        { "tasks", "outcome", [.. DbValues.TaskOutcome.DbValues] },
+        { "task_events", "actor", [.. DbValues.EventActor.DbValues] },
+    };
+
+    [Theory]
+    [MemberData(nameof(Columns))]
+    public async Task Check_constraint_allows_exactly_the_mapped_values(string table, string column, string[] mapped)
+    {
+        await using var command = DataSource.CreateCommand(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = @name");
+        command.Parameters.AddWithValue("name", $"{table}_{column}_check");
+        var definition = (string?)await command.ExecuteScalarAsync(Ct);
+
+        Assert.NotNull(definition);
+        // `col IN (...)` is stored as `col = ANY (ARRAY[...])`; `NOT IN` would be `<> ALL` with the same literals.
+        Assert.Contains("= ANY (ARRAY[", definition, StringComparison.Ordinal);
+        Assert.DoesNotContain("<> ALL", definition, StringComparison.Ordinal);
+        var allowed = QuotedValue().Matches(definition).Select(m => m.Groups[1].Value);
+        Assert.Equal(mapped.Order(StringComparer.Ordinal), allowed.Order(StringComparer.Ordinal));
+    }
+
+    [GeneratedRegex(@"'([a-z_]+)'::text")]
+    private static partial Regex QuotedValue();
+}

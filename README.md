@@ -47,11 +47,12 @@
 
 ### Проекты бэкенда
 
-Проекты повторяют контейнеры C4 L2. Контейнеры не ссылаются друг на друга: Orchestrator раздаёт шаги воркерам через очередь в Factory DB, общий у них только `Factory.Domain`. Правило проверяет `tests/Factory.Architecture.Tests`.
+Проекты повторяют контейнеры C4 L2. Контейнеры не ссылаются друг на друга: Orchestrator раздаёт шаги воркерам через очередь в Factory DB, общие у них только `Factory.Domain` и `Factory.Data`. Правило проверяет `tests/Factory.Architecture.Tests`.
 
 | Проект | Что в нём |
 |---|---|
 | `Factory.Domain` | Модель задачи, шага и маршрута; ни от чего не зависит |
+| `Factory.Data` | Factory DB: SQL-миграции и репозитории на Npgsql ([README](src/Factory.Data/README.md)) |
 | `Factory.Orchestrator` | State machine задачи, очередь шагов, lease, допуск задач ([ADR-0001](docs/adr/0001-orchestration-engine.md)) |
 | `Factory.AgentRunner` | Запуск Claude Code и Codex через CLI, разбор стрима, результат по схеме ([ADR-0004](docs/adr/0004-agent-integration.md)) |
 | `Factory.Verification` | Гейты приёмки в изолированном окружении ([ADR-0011](docs/adr/0011-acceptance-gates.md)) |
@@ -78,12 +79,12 @@ npm run e2e     # сценарии в Chrome
 
 ```bash
 dotnet build                          # всё решение Factory.slnx
-dotnet test                           # тесты из tests/
+dotnet test                           # тесты из tests/; тесты БД поднимают PostgreSQL в Podman
 dotnet format --verify-no-changes     # проверка стиля, как в CI
 dotnet run --project src/Factory.Api  # http://localhost:5180/health
 ```
 
-Нужен .NET 10 SDK (версия — в `global.json`).
+Нужен .NET 10 SDK (версия — в `global.json`) и запущенная Podman machine для тестов БД.
 
 ## Стек
 

@@ -4,19 +4,20 @@ namespace Factory.Architecture.Tests;
 
 /// <summary>
 /// Keeps the project graph aligned with the C4 L2 containers: the domain depends on nothing,
-/// the containers depend only on the domain and talk to each other through the database queue,
-/// and only the host (Factory.Api) wires them together.
+/// the containers depend only on the domain and Factory DB (Factory.Data) and talk to each other through the
+/// database queue, and only the host (Factory.Api) wires them together.
 /// </summary>
 public sealed class ProjectDependencyTests
 {
     private static readonly Dictionary<string, string[]> AllowedReferences = new(StringComparer.Ordinal)
     {
         ["Factory.Domain"] = [],
-        ["Factory.Orchestrator"] = ["Factory.Domain"],
-        ["Factory.AgentRunner"] = ["Factory.Domain"],
-        ["Factory.Verification"] = ["Factory.Domain"],
-        ["Factory.Scm"] = ["Factory.Domain"],
-        ["Factory.Api"] = ["Factory.Domain", "Factory.Orchestrator", "Factory.AgentRunner", "Factory.Verification", "Factory.Scm"],
+        ["Factory.Data"] = ["Factory.Domain"],
+        ["Factory.Orchestrator"] = ["Factory.Domain", "Factory.Data"],
+        ["Factory.AgentRunner"] = ["Factory.Domain", "Factory.Data"],
+        ["Factory.Verification"] = ["Factory.Domain", "Factory.Data"],
+        ["Factory.Scm"] = ["Factory.Domain", "Factory.Data"],
+        ["Factory.Api"] = ["Factory.Domain", "Factory.Data", "Factory.Orchestrator", "Factory.AgentRunner", "Factory.Verification", "Factory.Scm"],
     };
 
     public static TheoryData<string> SourceProjects => [.. FindSourceProjects().Keys];

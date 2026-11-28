@@ -36,7 +36,7 @@ dotnet test                         # xUnit v3 on Microsoft.Testing.Platform (gl
 dotnet format --verify-no-changes   # CI fails on style
 ```
 
-Backend rules: package versions only in `Directory.Packages.props`; warnings are errors; containers (`Orchestrator`, `AgentRunner`, `Verification`, `Scm`) reference only `Factory.Domain` — `tests/Factory.Architecture.Tests` enforces this, update its table when adding a project.
+Backend rules: package versions only in `Directory.Packages.props`; warnings are errors; containers (`Orchestrator`, `AgentRunner`, `Verification`, `Scm`) reference only `Factory.Domain` and `Factory.Data` — `tests/Factory.Architecture.Tests` enforces this, update its table when adding a project. Schema changes go into a new `src/Factory.Data/Migrations/V000N__name.sql`, never into an applied one; new status values need both the CHECK and `DbValues`. DB tests use Testcontainers on Podman (label `factory.tests`).
 
 ## Working rules
 
