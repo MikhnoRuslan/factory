@@ -1,6 +1,8 @@
 <Solution>
   <Project Path="AgentRunner.Poc.Tests/AgentRunner.Poc.Tests.csproj" />
   <Project Path="AgentRunner.Poc/AgentRunner.Poc.csproj" />
+  <Project Path="Isolation.Poc.Tests/Isolation.Poc.Tests.csproj" />
+  <Project Path="Isolation.Poc/Isolation.Poc.csproj" />
   <Project Path="Orchestrator.Poc.Tests/Orchestrator.Poc.Tests.csproj" />
   <Project Path="Orchestrator.Poc/Orchestrator.Poc.csproj" />
 </Solution>
