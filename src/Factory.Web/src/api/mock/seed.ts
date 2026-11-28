@@ -44,6 +44,8 @@ export const defaultGates = (): GateSetting[] => [
   { kind: 'policies', group: 'security', enabled: true, mandatory: true },
 ]
 
+export const defaultMemorySettings = (): Profile['memory'] => ({ budgetTokens: 3000, lint: 'daily' })
+
 /** The factory's default profile for a project connected without `.factory/` (ADR-0009). */
 export function defaultProfile(projectId: string, merge: MergePolicy, maxParallel: number): Profile {
   return {
@@ -55,6 +57,7 @@ export function defaultProfile(projectId: string, merge: MergePolicy, maxParalle
     gates: defaultGates(),
     release: { merge, reviewers: [] },
     maxParallel,
+    memory: defaultMemorySettings(),
   }
 }
 
@@ -340,6 +343,7 @@ export function seed(now: number) {
         gates: defaultGates(),
         release: { merge: p.mergePolicy, reviewers: ['team-lead'] },
         maxParallel: p.maxParallel,
+        memory: defaultMemorySettings(),
         repoChange: p.id === 'orders-api'
           ? { detectedAt: ago(30), diff: `@@ acceptance.tests.mutation @@\n-    mutation:    { enabled: true, min_score: 50 }\n+    mutation:    { enabled: true, min_score: 55 }\n@@ steps @@\n-  judge:       { enabled: true, model: gpt-6.2-astra, effort: xhigh }\n+  judge:       { enabled: true, model: gpt-6.2-astra, effort: high }` }
           : undefined,

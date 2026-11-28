@@ -1,0 +1,51 @@
+# Dark Factory — notes for Claude
+
+Autonomous multi-project coding pipeline: task (UI / Jira / GitHub) → Refinement → Planning → Plan approval → Implement → Write tests → Critic → Judge → Acceptance gates → Publish PR, plus project memory. Claude Code and Codex run as CLIs on subscriptions; the factory core is .NET + PostgreSQL. Overview and diagram: [README.md](README.md).
+
+**Status (2026-11-28):** design, ADRs, 4 PoCs and the React UI on a mock API are done. The backend (Orchestrator, Factory API, Agent Runner, gates) is not started; its plan is in `task/`.
+
+## Where things are
+
+| Need | Look in |
+|---|---|
+| Why something is designed the way it is | `docs/adr/NNNN-*.md` (index: `docs/adr/README.md`). ADRs are in Russian, format: context → comparison table (🟢🟡🔴) → decision → consequences |
+| What to build next, dependencies, MVP | `task/README.md`, `task/T-0NN-*.md` |
+| Measured facts (timings, CLI quirks) | `poc/README.md` and each `poc/*.Poc/README.md` |
+| Screen specs, design tokens, prototypes | `design/` |
+| UI code | `src/Factory.Web/src` — `api/types.ts` (the Factory API contract), `api/mock/` (in-memory implementation + seed), `domain/` (pure logic), `pages/`, `components/`, `i18n/locales/{en,ru}/` |
+| UI end-to-end scenarios | `src/Factory.Web/e2e/*.spec.ts` |
+| Diagrams for docs | `docs/diagrams/*.js` → PNG via the `dark-diagram` skill |
+| C4, pipeline, stage details, UI wireframes | Miro board (link in `docs/adr/README.md`), light "Bright Paper" style, Russian labels |
+
+Key ADRs: 0001 own state machine · 0004 CLIs on subscriptions (own `CLAUDE_CONFIG_DIR`) · 0007 new session per step, context package in, JSON out · 0008 critic/judge/fix loops · 0009 project profile `.factory/` · 0011 acceptance gates · 0013 worktree + compose isolation · 0014 custom steps, optional Publish PR · 0015 UI stack + i18n · 0018 project memory.
+
+## Commands
+
+```bash
+cd src/Factory.Web
+npm run dev      # Vite on 5173 (e2e uses its own server on 4300)
+npm test         # vitest
+npm run e2e      # Playwright in local Chrome; ~2 min
+npm run lint     # oxlint
+npm run build    # tsc -b + vite build
+cd poc && dotnet test   # PoC unit tests, no agents
+```
+
+## Working rules
+
+- Talk to the user in Russian; code, comments, commit messages in English. Docs in this repo (ADR, task, design, READMEs) are in Russian.
+- **The GitHub repo is public.** No client names, ticket keys, internal class names or URLs in commits; seed data uses invented names (`acme/orders-api`).
+- Commit, push and merge only when asked. Branch first, merge into `main`, then delete the branch when asked.
+- After each code stage: review with `codex exec --sandbox read-only -m gpt-6.2-sol "<scoped prompt>"`, fix the confirmed findings, report.
+- Check UI changes in a real browser with the Playwright MCP (resize to 1440×900, screenshot, console), then delete `.playwright-mcp/`.
+- Podman, not Docker. Never run broad `prune` commands on the user's machine; tear down by label.
+- A design change that affects an ADR updates the ADR (mark "уточнено <date>") and, if visible on a diagram, the Miro board.
+
+## UI conventions (src/Factory.Web)
+
+- All data goes through the `FactoryApi` interface; the mock must behave like the real API (codes, validation, state transitions). Errors are codes (`FactoryApiError`, `ProfileValidationError`), rendered by `errorText` / `validationText`.
+- Strings live in `i18n/locales/en/*.ts`; `ru` is typed with `Messages<typeof en>`, so a missing key fails `tsc`. Russian plurals need `_one/_few/_many/_other`.
+- Lists paginate by 20 with the page in the URL (`useUrlPagination`). When updating search params from handlers, build them from `currentSearchParams()` (react-router gives functional updaters a stale copy).
+- Tooltips: `TipRow` for whole rows (follows the cursor, hidden over controls), `Hint` for small elements; no native `title`.
+- The mock is in memory: `page.goto` in e2e resets it, so navigate inside the app after a mutation. Seed modules must not be mutated (clone per instance).
+- On Windows, long multi-line edits via Bash heredoc break; write a Python script into the scratchpad and run it. Never `open(f, 'w')` and read the same file in one expression.

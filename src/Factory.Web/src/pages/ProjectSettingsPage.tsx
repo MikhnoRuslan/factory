@@ -9,6 +9,7 @@ import { useToast } from '../components/toast-context'
 import { ErrorBox, Loading } from '../components/ui'
 import { validationText } from '../i18n'
 import { StepsByStage } from './settings/StepsByStage'
+import { MemorySettingsCard } from './settings/MemorySettingsCard'
 
 export function ProjectSettingsPage() {
   const { t } = useTranslation()
@@ -111,6 +112,7 @@ export function ProjectSettingsPage() {
               <NumberField label={t('settings.limits.maxParallel')} value={current.maxParallel} error={errorFor('maxParallel')} onChange={(v) => update((p) => { p.maxParallel = v })} />
             </div>
           </div>
+          <MemorySettingsCard projectId={id} settings={current.memory} budgetError={errorFor('memory.budgetTokens')} update={update} />
         </div>
       </div>
     </main>

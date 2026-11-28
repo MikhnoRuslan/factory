@@ -120,6 +120,9 @@ export const common: Messages<typeof en> = {
     hint_required: 'Нужна подсказка',
     round_unknown: 'Раунда {{round}} нет',
     eval_running: 'Прогон evals уже идёт',
+    fact_unknown: 'Неизвестный факт {{id}}',
+    fact_invalid_state: 'Факт {{id}} изменился — обновите страницу',
+    fact_invalid: 'Факт заполнен неверно',
   },
   validation: {
     range: 'должно быть от {{min}} до {{max}}',
@@ -134,5 +137,8 @@ export const common: Messages<typeof en> = {
     prompt_required: 'для шага-агента нужен промпт',
     command_required: 'для шага-команды нужна команда',
     project_unknown: 'неизвестный проект',
+    fact_text_required: 'нужен текст факта',
+    fact_text_too_long: 'не больше {{max}} символов',
+    fact_area_required: 'нужна область',
   },
 }

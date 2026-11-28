@@ -13,6 +13,7 @@ import { statusLabel, stepDetail, waitingLabel, isFinished, tokensBy, totalToken
 import { TipRow } from '../components/Tooltip'
 import i18n, { errorText } from '../i18n'
 import { useNow } from '../hooks/useNow'
+import { TaskMemoryCard } from '../components/TaskMemoryCard'
 
 export function TaskPage() {
   const { t } = useTranslation()
@@ -127,6 +128,7 @@ export function TaskPage() {
             </div>
           </div>
           <RoundsCard task={task} />
+          <TaskMemoryCard task={task} />
           <div className="card">
             <div className="card-head">{t('task.description')}</div>
             <div className="card-body muted">{task.description}</div>

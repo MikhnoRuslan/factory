@@ -112,6 +112,9 @@ export const common = {
     hint_required: 'A hint is required',
     round_unknown: 'There is no round {{round}}',
     eval_running: 'An eval run is already in progress',
+    fact_unknown: 'Unknown fact {{id}}',
+    fact_invalid_state: 'Fact {{id}} has changed — refresh the page',
+    fact_invalid: 'The fact is not valid',
   },
   validation: {
     range: 'must be between {{min}} and {{max}}',
@@ -126,5 +129,8 @@ export const common = {
     prompt_required: 'an agent step needs a prompt',
     command_required: 'a command step needs a command',
     project_unknown: 'unknown project',
+    fact_text_required: 'the fact text is required',
+    fact_text_too_long: 'at most {{max}} characters',
+    fact_area_required: 'an area is required',
   },
 }

@@ -13,4 +13,6 @@ export const project = {
   prOnly: 'PR only',
   autoMerge: 'auto-merge',
   slots: 'slots {{running}}/{{max}}',
+  memoryToReview_one: '{{count}} fact to review',
+  memoryToReview_other: '{{count}} facts to review',
 }

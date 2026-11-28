@@ -7,6 +7,7 @@ import { DashboardPage } from './pages/DashboardPage'
 import { DecisionPage } from './pages/DecisionPage'
 import { EvalsPage } from './pages/EvalsPage'
 import { InboxPage } from './pages/InboxPage'
+import { MemoryPage } from './pages/MemoryPage'
 import { NewProjectPage } from './pages/NewProjectPage'
 import { NewTaskPage } from './pages/NewTaskPage'
 import { ProjectPage } from './pages/ProjectPage'
@@ -27,6 +28,7 @@ export const routes: RouteObject[] = [
       { path: '/projects/new', element: <NewProjectPage /> },
       { path: '/projects/:id', element: <KeyedByParam><ProjectPage /></KeyedByParam> },
       { path: '/projects/:id/settings', element: <KeyedByParam><ProjectSettingsPage /></KeyedByParam> },
+      { path: '/projects/:id/memory', element: <KeyedByParam><MemoryPage /></KeyedByParam> },
       { path: '/evals', element: <EvalsPage /> },
       { path: '/analytics', element: <AnalyticsPage /> },
       { path: '*', element: <NotFound /> },

@@ -329,3 +329,243 @@ describe('MockFactoryApi: validation follows what is switched on', () => {
     expect(a.validateProfile(p).map((e) => e.code)).toContain('gate_mandatory')
   })
 })
+
+describe('MockFactoryApi: project memory (ADR-0018)', () => {
+  it('a human answer is its own evidence and applies at once', async () => {
+    const a = api()
+    const created = await a.createTask({ projectId: 'docs-portal', title: 'Memory task', description: 'A description that is long enough' })
+    await flush()
+    await a.answerQuestions(created.id, { q1: 'All roles' })
+    const learned = (await a.getTaskMemory(created.id)).learned
+    expect(learned).toHaveLength(1)
+    expect(learned[0]).toMatchObject({ status: 'active', type: 'decision', source: { kind: 'human_answer', taskId: created.id } })
+    expect(learned[0]!.evidence[0]).toMatchObject({ kind: 'human', quote: 'All roles' })
+  })
+
+  it('finished tasks apply grounded learnings and drop guesses', async () => {
+    const a = api()
+    const finish = (a as unknown as { finish(t: unknown, s: string, o: string): void }).finish.bind(a)
+    const results = []
+    for (const title of ['One', 'Two', 'Three', 'Four']) {
+      const t = await a.createTask({ projectId: 'docs-portal', title, description: 'A description that is long enough' })
+      await a.cancelTask(t.id).catch(() => undefined)
+      // Finish through the internal path a completed pipeline takes, so the curator runs.
+      const live = (a as unknown as { tasks: { id: string }[] }).tasks.find((x) => x.id === t.id)!
+      finish(live, 'done', 'merged')
+      results.push(await a.getTaskMemory(t.id))
+    }
+    const learned = results.flatMap((r) => r.learned)
+    const dropped = results.flatMap((r) => r.dropped)
+    expect(learned).toHaveLength(3)
+    expect(learned.every((f) => f.status === 'active' && f.evidence.length > 0)).toBe(true)
+    expect(dropped).toEqual(['The build probably runs faster without analyzers.'])
+    expect((await a.listMemory('docs-portal')).some((f) => f.text.includes('without analyzers'))).toBe(false)
+    expect((await a.listMemoryEvents('docs-portal')).some((e) => e.kind === 'dropped' && e.note?.includes('analyzers'))).toBe(true)
+  })
+
+  it('accepting a conflict applies the new fact and retires the contradicted one', async () => {
+    const a = api()
+    const conflict = (await a.listMemory('orders-api')).find((f) => f.status === 'conflict')!
+    expect(conflict).toMatchObject({ id: 'MF-30', conflict: { factId: 'MF-27' } })
+    await expect(a.reviewMemoryFact('MF-30', 'restore')).rejects.toThrow('fact_invalid_state')
+    await a.reviewMemoryFact('MF-30', 'accept')
+    const facts = await a.listMemory('orders-api')
+    expect(facts.find((f) => f.id === 'MF-30')).toMatchObject({ status: 'active', supersedes: 'MF-27' })
+    expect(facts.find((f) => f.id === 'MF-30')?.conflict).toBeUndefined()
+    expect(facts.find((f) => f.id === 'MF-27')?.status).toBe('retired')
+    const [newest, previous] = await a.listMemoryEvents('orders-api')
+    expect(previous).toMatchObject({ kind: 'resolved', resolution: 'accept', factId: 'MF-30' })
+    expect(newest).toMatchObject({ kind: 'retired', factId: 'MF-27' })
+  })
+
+  it('keeping the existing fact drops the new one; keeping both applies both', async () => {
+    const a = api()
+    await a.reviewMemoryFact('MF-30', 'keep_existing')
+    let facts = await a.listMemory('orders-api')
+    expect(facts.find((f) => f.id === 'MF-30')?.status).toBe('retired')
+    expect(facts.find((f) => f.id === 'MF-27')?.status).toBe('active')
+
+    await a.reviewMemoryFact('MB-6', 'keep_both')
+    facts = await a.listMemory('billing-service')
+    expect(facts.find((f) => f.id === 'MB-6')?.status).toBe('active')
+    expect(facts.find((f) => f.id === 'MB-3')?.status).toBe('active')
+  })
+
+  it('validates and cleans manual facts; the human is the evidence', async () => {
+    const a = api()
+    expect(a.validateMemoryFact({ type: 'pitfall', area: ' ', text: '', scope: [] }).map((e) => e.code).sort()).toEqual(['fact_area_required', 'fact_text_required'])
+    expect(a.validateMemoryFact({ type: 'pitfall', area: 'A', text: 'x'.repeat(601), scope: [] })[0]).toMatchObject({ code: 'fact_text_too_long', params: { max: 600 } })
+    await expect(a.addMemoryFact('orders-api', { type: 'pitfall', area: '', text: 'x', scope: [] })).rejects.toThrow('fact_invalid')
+    const fact = await a.addMemoryFact('orders-api', { type: 'pitfall', area: ' Tests ', text: ' Text ', scope: [' src/** ', ''], evidence: [{ kind: 'doc', ref: ' docs/tests.md ' }] })
+    expect(fact).toMatchObject({ status: 'active', area: 'Tests', text: 'Text', scope: ['src/**'], source: { kind: 'manual' } })
+    expect(fact.evidence).toEqual([{ kind: 'human', ref: 'added by hand' }, { kind: 'doc', ref: 'docs/tests.md' }])
+    expect((await a.listMemoryEvents('orders-api'))[0]).toMatchObject({ kind: 'added', factId: fact.id, actor: 'human' })
+  })
+
+  it('a cancelled task files nothing; facts of other projects are not mixed in', async () => {
+    const a = api()
+    const before = (await a.listMemory('docs-portal')).length
+    const t = await a.createTask({ projectId: 'docs-portal', title: 'Cancel me', description: 'A description that is long enough' })
+    await a.cancelTask(t.id)
+    const facts = await a.listMemory('docs-portal')
+    expect(facts.length).toBe(before)
+    expect(facts.every((f) => f.projectId === 'docs-portal')).toBe(true)
+    await expect(a.listMemory('nope')).rejects.toThrow('project_unknown')
+  })
+
+  it('lint flags facts nobody was given for half a year and logs the run', async () => {
+    let clock = Date.now()
+    const a = new MockFactoryApi({ live: false, agentDelayMs: 0, now: () => clock })
+    expect((await a.lintMemory('billing-service')).flagged).toBe(0)
+    clock += 400 * 24 * 60 * 60_000
+    const r = await a.lintMemory('billing-service')
+    expect(r.checked).toBeGreaterThan(0)
+    expect(r.flagged).toBe(r.checked)
+    expect((await a.listMemoryEvents('billing-service'))[0]).toMatchObject({ kind: 'lint', counts: r })
+  })
+
+  it('exports active facts with their evidence, and the memory section of the profile', async () => {
+    const a = api()
+    const md = await a.exportMemoryMarkdown('orders-api')
+    expect(md).toContain('## Build')
+    expect(md).toContain('based on: GH-298 · acceptance report')
+    expect(md).not.toContain('Unit tests use NUnit') // retired
+    expect(md).not.toContain('10 minutes') // still a conflict
+    expect(await a.exportProfileYaml('orders-api')).toContain('memory:\n  budget_tokens: 3000\n  lint: daily')
+  })
+
+  it('validates the memory budget in the profile', async () => {
+    const a = api()
+    const p = await a.getProfile('orders-api')
+    p.memory.budgetTokens = 100
+    expect(a.validateProfile(p)).toEqual([{ path: 'memory.budgetTokens', code: 'range', params: { min: 500, max: 16000 } }])
+  })
+})
+
+describe('MockFactoryApi: memory edge cases', () => {
+  it('a STOP decision becomes a fact backed by the human', async () => {
+    const a = api()
+    await a.resolveStop('PAY-142', { action: 'restart', hint: 'Keep the retry limit in configuration.' })
+    const learned = (await a.getTaskMemory('PAY-142')).learned
+    expect(learned).toHaveLength(1)
+    expect(learned[0]).toMatchObject({ status: 'active', source: { kind: 'human_decision', taskId: 'PAY-142' }, evidence: [{ kind: 'human' }] })
+  })
+
+  it('a task receipt keeps the issued version of a fact after an edit', async () => {
+    const a = api()
+    const before = (await a.getTaskMemory('GH-298')).given.find((f) => f.id === 'MF-1')!
+    await a.updateMemoryFact('MF-1', { type: before.type, area: before.area, text: 'Rewritten later', scope: before.scope })
+    expect((await a.getTaskMemory('GH-298')).given.find((f) => f.id === 'MF-1')!.text).toBe(before.text)
+  })
+
+  it('restoring a replaced fact turns its replacement into a conflict again', async () => {
+    const a = api()
+    await a.reviewMemoryFact('MF-30', 'accept')
+    await a.reviewMemoryFact('MF-27', 'restore')
+    const facts = await a.listMemory('orders-api')
+    expect(facts.find((f) => f.id === 'MF-27')?.status).toBe('active')
+    expect(facts.find((f) => f.id === 'MF-30')).toMatchObject({ status: 'conflict', conflict: { factId: 'MF-27', change: 'target_restored' } })
+    expect(facts.find((f) => f.id === 'MF-30')?.supersedes).toBeUndefined()
+  })
+
+  it('a confirmed fact is not flagged as unused right away', async () => {
+    const a = api()
+    await a.reviewMemoryFact('MD-4', 'confirm')
+    await a.lintMemory('docs-portal')
+    expect((await a.listMemory('docs-portal')).find((f) => f.id === 'MD-4')?.status).toBe('active')
+  })
+
+  it('the same answer twice merges into one fact instead of a duplicate', async () => {
+    const a = api()
+    const ask = async () => {
+      const t = await a.createTask({ projectId: 'docs-portal', title: 'Same answer', description: 'A description that is long enough' })
+      await flush()
+      await a.answerQuestions(t.id, { q1: 'Admins only' })
+      return t.id
+    }
+    const first = await ask()
+    const second = await ask()
+    const facts = (await a.listMemory('docs-portal')).filter((f) => f.text.includes('Admins only'))
+    expect(facts).toHaveLength(1)
+    expect(facts[0]!.evidence.map((e) => e.ref)).toEqual([`answer in ${first}`, `answer in ${second}`])
+    expect((await a.listMemoryEvents('docs-portal'))[0]).toMatchObject({ kind: 'merged', factId: facts[0]!.id, taskId: second })
+  })
+
+  it('long human answers are clipped to the fact limit; odd project ids get distinct fact ids', async () => {
+    const a = api()
+    const t = await a.createTask({ projectId: 'docs-portal', title: 'Long answer', description: 'A description that is long enough' })
+    await flush()
+    await a.answerQuestions(t.id, { q1: 'x'.repeat(900) })
+    const fact = (await a.getTaskMemory(t.id)).learned[0]!
+    expect(fact.text.length).toBe(600)
+    expect(a.validateMemoryFact(fact)).toEqual([])
+
+    const info = await a.inspectRepository('https://github.com/acme/constructor')
+    await a.createProject({ repoUrl: info.repoUrl, name: 'constructor', color: '#000000', defaultBranch: info.defaultBranch, profileSource: 'default', mergePolicy: 'pr_only', maxParallel: 1 })
+    const f1 = await a.addMemoryFact('constructor', { type: 'command', area: 'Build', text: 'one', scope: [] })
+    const f2 = await a.addMemoryFact('constructor', { type: 'command', area: 'Build', text: 'two', scope: [] })
+    expect(f1.id).not.toBe(f2.id)
+  })
+})
+
+describe('MockFactoryApi: conflicts stay honest (review round 2)', () => {
+  type Internals = { learn(t: unknown, c: unknown, s: unknown): void; tasks: { id: string; projectId: string }[] }
+  const internals = (a: MockFactoryApi) => a as unknown as Internals
+  const task = (a: MockFactoryApi, id: string) => internals(a).tasks.find((t) => t.id === id)!
+  const agent = { kind: 'agent', taskId: 'GH-298', step: 'implement' }
+  const code = [{ kind: 'code', ref: 'src/Currencies/CurrencyCacheOptions.cs:9' }]
+
+  it('a different answer to the same question becomes a conflict, not a second active fact', async () => {
+    const a = api()
+    const ask = async (answer: string) => {
+      const t = await a.createTask({ projectId: 'docs-portal', title: 'Roles', description: 'A description that is long enough' })
+      await flush()
+      await a.answerQuestions(t.id, { q1: answer })
+      return (await a.getTaskMemory(t.id)).learned[0]!
+    }
+    const first = await ask('Admins only')
+    const second = await ask('Everyone, including non-admins')
+    expect(first.status).toBe('active')
+    expect(second).toMatchObject({ status: 'conflict', conflict: { factId: first.id } })
+  })
+
+  it('accepting a second candidate against a replaced fact compares it with the replacement', async () => {
+    const a = api()
+    internals(a).learn(task(a, 'GH-298'), { type: 'convention', area: 'Caching', text: 'Reference data lives 20 minutes.', evidence: code, conflict: { factId: 'MF-27', note: '20 vs 5' } }, agent)
+    const second = (await a.listMemory('orders-api')).find((f) => f.text === 'Reference data lives 20 minutes.')!
+    expect(second.status).toBe('conflict')
+    await a.reviewMemoryFact('MF-30', 'accept')
+    const moved = (await a.listMemory('orders-api')).find((f) => f.id === second.id)!
+    expect(moved).toMatchObject({ status: 'conflict', conflict: { factId: 'MF-30', change: 'target_replaced', from: 'MF-27' } })
+  })
+
+  it('retiring the contradicted fact applies the waiting one; editing it asks to compare again', async () => {
+    const a = api()
+    const mf27 = (await a.listMemory('orders-api')).find((f) => f.id === 'MF-27')!
+    await a.updateMemoryFact('MF-27', { type: mf27.type, area: mf27.area, text: 'The cache is disabled by default.', scope: mf27.scope })
+    expect((await a.listMemory('orders-api')).find((f) => f.id === 'MF-30')?.conflict?.change).toBe('target_edited')
+    await a.reviewMemoryFact('MF-27', 'retire')
+    const mf30 = (await a.listMemory('orders-api')).find((f) => f.id === 'MF-30')!
+    expect(mf30.status).toBe('active')
+    expect(mf30.conflict).toBeUndefined()
+  })
+
+  it('a conflict target from another project is ignored; same text in another scope is not merged', async () => {
+    const a = api()
+    internals(a).learn(task(a, 'M-52'), { type: 'convention', area: 'X', text: 'Cross-project claim.', evidence: code, conflict: { factId: 'MF-27', note: 'other project' } }, agent)
+    expect((await a.listMemory('docs-portal')).find((f) => f.text === 'Cross-project claim.')?.status).toBe('active')
+    expect((await a.listMemory('orders-api')).find((f) => f.id === 'MF-27')?.status).toBe('active')
+
+    internals(a).learn(task(a, 'GH-298'), { type: 'convention', area: 'Caching', text: 'Cache entries live for 5 minutes by default.', scope: ['src/Orders/**'], evidence: code }, agent)
+    const same = (await a.listMemory('orders-api')).filter((f) => f.text === 'Cache entries live for 5 minutes by default.')
+    expect(same.map((f) => f.scope)).toEqual([['src/Currencies/**'], ['src/Orders/**']])
+  })
+
+  it('editing replaces the evidence list: a removed reference is gone and the editor is recorded', async () => {
+    const a = api()
+    const mf27 = (await a.listMemory('orders-api')).find((f) => f.id === 'MF-27')!
+    const saved = await a.updateMemoryFact('MF-27', { type: mf27.type, area: mf27.area, text: 'Cache entries live for 15 minutes by default.', scope: mf27.scope,
+      evidence: [{ kind: 'doc', ref: 'docs/caching.md' }] })
+    expect(saved.evidence).toEqual([{ kind: 'doc', ref: 'docs/caching.md' }, { kind: 'human', ref: 'edited by hand' }])
+  })
+})

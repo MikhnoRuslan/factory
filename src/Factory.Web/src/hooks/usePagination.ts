@@ -47,6 +47,14 @@ export function useLocalPagination<T>(all: T[], pageSize = PAGE_SIZE): Page<T> {
   return { ...paginate(all, page, pageSize), setPage }
 }
 
+/**
+ * The URL's current query. react-router hands a functional `setSearchParams` the params of the last render,
+ * so a tab click followed at once by typing would rebuild the URL from a stale copy; history is already updated.
+ */
+export function currentSearchParams(): URLSearchParams {
+  return new URLSearchParams(window.location.search)
+}
+
 /** Removes page parameters when a filter changes, so the user starts from the first page. */
 export function withoutPages(params: URLSearchParams, ...names: string[]) {
   const next = new URLSearchParams(params)

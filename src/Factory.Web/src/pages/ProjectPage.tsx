@@ -8,6 +8,7 @@ import { ErrorBox, Loading, Pipe, StatusIcon } from '../components/ui'
 import { waitingLabel } from '../domain/task'
 import { useUrlPagination } from '../hooks/usePagination'
 import { Pagination } from '../components/Pagination'
+import { needsReview } from '../domain/memory'
 
 const COLUMNS = [
   { id: 'queue', title: 'project.colQueue', match: (t) => t.status === 'queued' || t.status === 'paused' },
@@ -22,6 +23,7 @@ export function ProjectPage() {
   const { id = '' } = useParams()
   const tasksQ = useQuery((a) => a.listTasks())
   const projectsQ = useQuery((a) => a.listProjects())
+  const memoryQ = useQuery((a) => a.listMemory(id), [id])
   const project = projectsQ.data?.find((p) => p.id === id)
   usePageTitle(project?.name ?? id, { label: t('project.crumb') })
 
@@ -30,6 +32,7 @@ export function ProjectPage() {
   if (!project) return <main className="main"><div className="empty">{t('project.notFound', { id })}</div></main>
   const tasks = tasksQ.data.filter((x) => x.projectId === id)
   const running = tasks.filter((x) => x.status === 'running').length
+  const toReview = (memoryQ.data ?? []).filter(needsReview).length
 
   return (
     <main className="main">
@@ -40,6 +43,10 @@ export function ProjectPage() {
           <a href={project.repoUrl} target="_blank" rel="noreferrer">{project.scm === 'github' ? 'GitHub' : 'Bitbucket'}</a> · <span className="mono">{project.defaultBranch}</span> · {project.mergePolicy === 'auto_merge' ? t('project.autoMerge') : t('project.prOnly')} · {t('project.slots', { running, max: project.maxParallel })}
         </span>
         <div className="actions">
+          <Link className="btn" to={`/projects/${id}/memory`}>
+            {t('memory.open')}
+            {toReview > 0 && <span className="badge-count" aria-label={t('project.memoryToReview', { count: toReview })}>{toReview}</span>}
+          </Link>
           <Link className="btn" to={`/projects/${id}/settings`}>{t('project.settings')}</Link>
           <Link className="btn primary" to={`/tasks/new?project=${id}`}>{t('project.newTask')}</Link>
         </div>

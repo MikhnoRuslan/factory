@@ -15,4 +15,8 @@ export const project: Messages<typeof en> = {
   prOnly: 'PR only',
   autoMerge: 'auto-merge',
   slots: 'слоты {{running}}/{{max}}',
+  memoryToReview_one: '{{count}} факт на проверку',
+  memoryToReview_few: '{{count}} факта на проверку',
+  memoryToReview_many: '{{count}} фактов на проверку',
+  memoryToReview_other: '{{count}} факта на проверку',
 }

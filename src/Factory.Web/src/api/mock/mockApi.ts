@@ -8,6 +8,13 @@ import type {
   Limits,
   LiveEvent,
   LogLine,
+  Evidence,
+  MemoryEvent,
+  MemoryFact,
+  MemoryFactInput,
+  MemoryFactType,
+  MemoryReviewAction,
+  MemorySource,
   NewProjectInput,
   NewTaskInput,
   RepositoryInfo,
@@ -21,6 +28,7 @@ import type {
   TaskId,
 } from '../types'
 import { defaultProfile, seed } from './seed'
+import { memorySeed } from './memorySeed'
 import { projectNameError } from '../../domain/project'
 import { anchorsOf } from '../../domain/profile'
 import { FactoryApiError } from '../errors'
@@ -45,6 +53,13 @@ export class MockFactoryApi implements FactoryApi {
   private readonly acceptance: Record<string, AcceptanceReport>
   private readonly profiles: Record<string, Profile>
   private readonly evalRuns: EvalRun[]
+  private readonly facts: MemoryFact[]
+  private readonly memoryEvents: MemoryEvent[]
+  /** Per task: snapshots of the facts issued to its steps, the ids they cited, the ids it learned, dropped guesses. */
+  private readonly receipts: Record<TaskId, { given: MemoryFact[]; cited: string[]; learned: string[]; dropped: string[] }>
+  private memoryEventSeq: number
+  /** Per project: how many candidates the simulated curator has produced, so it cycles through its list. */
+  private readonly curateSeq: Record<string, number> = {}
   private readonly listeners = new Set<(e: LiveEvent) => void>()
   private readonly limits: Limits = { claude: { fiveHour: 0.38, sevenDay: 0.18, status: 'allowed' }, codex: { tokensToday: 1_200_000 } }
   private readonly agentDelay: number
@@ -70,6 +85,14 @@ export class MockFactoryApi implements FactoryApi {
     this.acceptance = data.acceptanceReports
     this.profiles = data.profiles
     this.evalRuns = data.evalRuns
+    const memory = memorySeed(this.now())
+    this.facts = memory.facts
+    this.memoryEvents = memory.events
+    this.memoryEventSeq = memory.eventSeq
+    // Receipts keep the version of a fact that was issued, so later edits do not rewrite history (ADR-0018).
+    this.receipts = Object.fromEntries(Object.entries(memory.receipts).map(([task, r]) => [task, {
+      ...r, given: r.given.map((id) => this.facts.find((f) => f.id === id)).filter((f): f is MemoryFact => !!f).map((f) => clone(f)),
+    }]))
     if (options.live ?? true) {
       this.timer = setInterval(() => this.tick(), 1000)
     }
@@ -208,6 +231,11 @@ export class MockFactoryApi implements FactoryApi {
     const t = this.require(id)
     if (t.waiting?.kind !== 'answers') throw new FactoryApiError('invalid_state', { id })
     t.waiting.questions?.forEach((q) => (q.answer = answers[q.id] ?? ''))
+    // A human answer is its own evidence: filed as a fact unless it contradicts one (ADR-0018).
+    t.waiting.questions?.filter((q) => q.answer?.trim()).forEach((q) => this.learn(t, {
+      type: 'decision', area: 'Answers', text: `${q.text.replace(/\?$/, '')}: ${q.answer!.trim()}`,
+      evidence: [{ kind: 'human', ref: `answer in ${t.id}`, quote: q.answer!.trim() }],
+    }, { kind: 'human_answer', taskId: t.id }))
     const refine = t.steps.findLast((s) => s.kind === 'refinement')
     if (refine) Object.assign(refine, { state: 'done', finishedAt: this.now(), verdict: 'answers received' })
     t.waiting = undefined
@@ -248,6 +276,14 @@ export class MockFactoryApi implements FactoryApi {
       this.finish(t, 'cancelled', 'cancelled', 'cancelled by a human after STOP')
       return
     }
+    // A STOP decision is knowledge about the project, backed by the human who made it (ADR-0018).
+    this.learn(t, {
+      type: 'decision', area: 'Decisions',
+      text: action.action === 'take_round'
+        ? `After STOP on “${t.title}” a human chose round ${action.round}.`
+        : `After STOP on “${t.title}” a human asked to restart: ${action.hint.trim()}`,
+      evidence: [{ kind: 'human', ref: `STOP decision in ${t.id}` }],
+    }, { kind: 'human_decision', taskId: t.id })
     t.steps.push({ ...this.newStep('judge', 'Human decision', 'human'), state: 'done', finishedAt: now,
       verdict: action.action === 'take_round' ? `took round ${action.round}` : 'restart with a hint' })
     if (action.action === 'take_round') {
@@ -305,6 +341,7 @@ export class MockFactoryApi implements FactoryApi {
     range('thresholds.maxRounds', profile.thresholds.maxRounds, 1, 5)
     range('thresholds.maxFixes', profile.thresholds.maxFixes, 0, 5)
     range('maxParallel', profile.maxParallel, 1, 5)
+    range('memory.budgetTokens', profile.memory.budgetTokens, 500, 16000)
     profile.gates.forEach((g, i) => {
       if ((g.mandatory || g.group === 'security') && !g.enabled) errors.push({ path: `gates[${i}].enabled`, code: 'gate_mandatory', params: { gate: g.kind } })
     })
@@ -355,6 +392,136 @@ export class MockFactoryApi implements FactoryApi {
 
   async exportProfileYaml(projectId: string) {
     return toYaml(await this.getProfile(projectId))
+  }
+
+  // ---------- memory (ADR-0018) ----------
+  async listMemory(projectId: string) {
+    this.requireProject(projectId)
+    return clone(this.facts.filter((f) => f.projectId === projectId))
+  }
+
+  async listMemoryEvents(projectId: string) {
+    this.requireProject(projectId)
+    return clone(this.memoryEvents.filter((e) => e.projectId === projectId).reverse())
+  }
+
+  async getTaskMemory(taskId: TaskId) {
+    this.require(taskId)
+    const r = this.receipts[taskId] ?? { given: [], cited: [], learned: [], dropped: [] }
+    const current = (id: string) => this.facts.find((f) => f.id === id)
+    const given = r.given.map((snapshot) => ({ ...snapshot, status: current(snapshot.id)?.status ?? 'retired' }))
+    const learned = r.learned.map(current).filter((f): f is MemoryFact => !!f)
+    return clone({ given, cited: r.cited, learned, dropped: r.dropped })
+  }
+
+  validateMemoryFact(input: MemoryFactInput): ProfileValidationError[] {
+    const errors: ProfileValidationError[] = []
+    const text = input.text.trim()
+    if (!text) errors.push({ path: 'text', code: 'fact_text_required' })
+    else if (text.length > FACT_MAX) errors.push({ path: 'text', code: 'fact_text_too_long', params: { max: FACT_MAX } })
+    if (!input.area.trim()) errors.push({ path: 'area', code: 'fact_area_required' })
+    return errors
+  }
+
+  async addMemoryFact(projectId: string, input: MemoryFactInput) {
+    this.requireProject(projectId)
+    if (this.validateMemoryFact(input).length > 0) throw new FactoryApiError('fact_invalid')
+    // A human adding a fact is its evidence; a link or file they give is kept next to it.
+    const fact = this.newFact(projectId, input, { kind: 'manual' }, 'active', [{ kind: 'human', ref: 'added by hand' }, ...cleanEvidence(input.evidence)])
+    this.logMemory({ projectId, kind: 'added', actor: 'human', factId: fact.id })
+    return clone(fact)
+  }
+
+  async updateMemoryFact(id: string, input: MemoryFactInput) {
+    const fact = this.requireFact(id)
+    if (fact.status === 'retired') throw new FactoryApiError('fact_invalid_state', { id })
+    if (this.validateMemoryFact(input).length > 0) throw new FactoryApiError('fact_invalid')
+    Object.assign(fact, cleanInput(input), { updatedAt: this.now(), confirmedAt: this.now() })
+    // The form sends the full evidence list: references the human removed are gone; the editor is evidence too.
+    if (input.evidence) fact.evidence = mergeEvidence(cleanEvidence(input.evidence), [{ kind: 'human', ref: 'edited by hand' }])
+    // A conflict against this fact was judged on the old text: flag it so the human compares again.
+    this.facts.filter((f) => f.status === 'conflict' && f.conflict?.factId === id).forEach((c) => {
+      c.conflict = { ...c.conflict!, change: 'target_edited' }
+    })
+    this.logMemory({ projectId: fact.projectId, kind: 'edited', actor: 'human', factId: id })
+    return clone(fact)
+  }
+
+  async reviewMemoryFact(id: string, action: MemoryReviewAction) {
+    const fact = this.requireFact(id)
+    const allowed: Record<MemoryReviewAction, MemoryFact['status'][]> = {
+      accept: ['conflict'], keep_existing: ['conflict'], keep_both: ['conflict'],
+      confirm: ['stale'], retire: ['active', 'stale'], restore: ['retired'],
+    }
+    if (!allowed[action].includes(fact.status)) throw new FactoryApiError('fact_invalid_state', { id })
+    const now = this.now()
+    fact.updatedAt = now
+    if (action === 'accept' || action === 'keep_existing' || action === 'keep_both') {
+      const other = fact.conflict?.factId
+      fact.conflict = undefined
+      if (action === 'keep_existing') {
+        fact.status = 'retired'
+      } else {
+        fact.status = 'active'
+        fact.confirmedAt = now
+      }
+      this.logMemory({ projectId: fact.projectId, kind: 'resolved', actor: 'human', factId: id, resolution: action })
+      // Accepting the new fact retires the one it contradicted; the new one records what it replaced.
+      if (action === 'accept' && other) {
+        fact.supersedes = other
+        const old = this.facts.find((f) => f.id === other)
+        if (old && old.status !== 'retired') {
+          Object.assign(old, { status: 'retired', updatedAt: now })
+          this.logMemory({ projectId: old.projectId, kind: 'retired', actor: 'human', factId: old.id })
+          this.afterRetired(old, fact)
+        }
+      }
+      return
+    }
+    fact.status = action === 'retire' ? 'retired' : 'active'
+    if (action !== 'retire') {
+      fact.staleReason = undefined
+      fact.confirmedAt = now
+    }
+    const kinds = { confirm: 'confirmed', retire: 'retired', restore: 'restored' } as const
+    this.logMemory({ projectId: fact.projectId, kind: kinds[action], actor: 'human', factId: id })
+    // Restoring a replaced fact must not leave two active versions: its replacement becomes a conflict again,
+    // so a human decides between them with the same three choices.
+    if (action === 'restore') {
+      this.facts.filter((f) => f.supersedes === fact.id && f.status === 'active').forEach((replacement) => {
+        Object.assign(replacement, { status: 'conflict', supersedes: undefined, updatedAt: now,
+          conflict: { factId: fact.id, note: '', change: 'target_restored' } })
+        this.logMemory({ projectId: replacement.projectId, kind: 'conflict', actor: 'curator', factId: replacement.id })
+      })
+    }
+    if (action === 'retire') this.afterRetired(fact)
+  }
+
+  async lintMemory(projectId: string) {
+    this.requireProject(projectId)
+    const active = this.facts.filter((f) => f.projectId === projectId && f.status === 'active')
+    // Deterministic check: a fact nobody was given for half a year is suggested for removal.
+    const unusedSince = (f: MemoryFact) => Math.max(f.lastGivenAt ?? 0, f.confirmedAt ?? 0, f.createdAt)
+    const flagged = active.filter((f) => this.now() - unusedSince(f) > 180 * DAY_MS)
+    flagged.forEach((f) => {
+      f.status = 'stale'
+      f.staleReason = { code: 'unused', days: Math.floor((this.now() - unusedSince(f)) / DAY_MS) }
+      f.updatedAt = this.now()
+      this.logMemory({ projectId, kind: 'flagged', actor: 'lint', factId: f.id })
+    })
+    const result = { checked: active.length, flagged: flagged.length }
+    this.logMemory({ projectId, kind: 'lint', actor: 'lint', counts: result })
+    return result
+  }
+
+  async exportMemoryMarkdown(projectId: string) {
+    const project = this.requireProject(projectId)
+    const active = this.facts.filter((f) => f.projectId === projectId && f.status === 'active')
+    const areas = [...new Set(active.map((f) => f.area))].sort()
+    this.logMemory({ projectId, kind: 'exported', actor: 'human' })
+    return `# Memory · ${project.name}\n\n` + areas.map((area) =>
+      `## ${area}\n\n` + active.filter((f) => f.area === area)
+        .map((f) => `- **${f.type}** ${f.text}${f.scope.length ? ` _(${f.scope.join(', ')})_` : ''}\n  based on: ${f.evidence.map((e) => e.ref).join('; ')} <!-- ${f.id} -->`).join('\n')).join('\n\n') + '\n'
   }
 
   // ---------- evals ----------
@@ -592,6 +759,7 @@ export class MockFactoryApi implements FactoryApi {
     t.outcome = outcome
     if (stopReason) t.stopReason = stopReason
     this.pendingOnResume.delete(t.id)
+    if (status === 'done') this.curate(t)
     this.touch(t)
     this.admit(t.projectId)
   }
@@ -638,6 +806,107 @@ export class MockFactoryApi implements FactoryApi {
 
   private find(id: TaskId) { return this.tasks.find((t) => t.id === id) }
 
+  /** The simulated curator files the learnings of a finished task; one of them is a guess and gets dropped. */
+  private curate(t: Task) {
+    const n = this.curateSeq[t.projectId] = (this.curateSeq[t.projectId] ?? -1) + 1
+    const pick = CURATED[n % CURATED.length]!
+    this.learn(t, pick, { kind: 'agent', taskId: t.id, step: 'implement' })
+  }
+
+  /**
+   * The curator's rules (ADR-0018): no evidence → dropped (a guess is not a fact); same text as an active fact →
+   * merged into it; contradicts an active fact → waits for a human; otherwise applied at once.
+   */
+  private learn(t: Task, candidate: Candidate, source: MemorySource) {
+    const receipt = (this.receipts[t.id] ??= { given: [], cited: [], learned: [], dropped: [] })
+    const evidence = cleanEvidence(candidate.evidence)
+    // The curator keeps facts within the limit, so every stored fact can be edited and saved as is.
+    const text = candidate.text.length > FACT_MAX ? `${candidate.text.slice(0, FACT_MAX - 1)}…` : candidate.text
+    if (evidence.length === 0) {
+      receipt.dropped.push(text)
+      this.logMemory({ projectId: t.projectId, kind: 'dropped', actor: 'curator', taskId: t.id, note: text })
+      return
+    }
+    // A contradiction outranks a duplicate: the human must see it even when a same-text fact exists elsewhere.
+    const conflict = this.findConflict(t.projectId, { ...candidate, text })
+    const scope = candidate.scope ?? []
+    const same = !conflict && this.facts.find((f) => f.projectId === t.projectId && f.status === 'active'
+      && normalize(f.text) === normalize(text) && sameScope(f.scope, scope))
+    if (same) {
+      Object.assign(same, { evidence: mergeEvidence(same.evidence, evidence), confirmedAt: this.now(), updatedAt: this.now() })
+      receipt.learned.push(same.id)
+      this.logMemory({ projectId: t.projectId, kind: 'merged', actor: 'curator', factId: same.id, taskId: t.id })
+      return
+    }
+    const fact = this.newFact(t.projectId, { type: candidate.type, area: candidate.area, text, scope }, source, conflict ? 'conflict' : 'active', evidence)
+    if (conflict) fact.conflict = conflict
+    receipt.learned.push(fact.id)
+    this.logMemory({ projectId: t.projectId, kind: conflict ? 'conflict' : 'learned', actor: 'curator', factId: fact.id, taskId: t.id })
+  }
+
+  /**
+   * The simulated curator's contradiction check: the target named by the curator, if it is an active fact of the same
+   * project; otherwise a different answer to the same question (text before “: ”) already in memory.
+   */
+  private findConflict(projectId: string, candidate: Candidate): MemoryFact['conflict'] {
+    const active = (f: MemoryFact) => f.projectId === projectId && f.status === 'active'
+    if (candidate.conflict) {
+      const target = this.facts.find((f) => f.id === candidate.conflict!.factId && active(f))
+      return target ? { factId: target.id, note: candidate.conflict.note } : undefined
+    }
+    const sep = candidate.text.indexOf(': ')
+    if (sep < 0) return undefined
+    const question = normalize(candidate.text.slice(0, sep))
+    const other = this.facts.find((f) => active(f) && f.text.includes(': ')
+      && normalize(f.text.slice(0, f.text.indexOf(': '))) === question && normalize(f.text) !== normalize(candidate.text))
+    return other ? { factId: other.id, note: 'A different answer to the same question.' } : undefined
+  }
+
+  /**
+   * A fact left memory: conflicts against it move to its replacement, or, with no replacement,
+   * there is nothing left to contradict and the waiting fact applies.
+   */
+  private afterRetired(old: MemoryFact, replacement?: MemoryFact) {
+    this.facts.filter((f) => f.status === 'conflict' && f.conflict?.factId === old.id && f.id !== replacement?.id).forEach((c) => {
+      if (replacement) {
+        c.conflict = { factId: replacement.id, note: c.conflict!.note, change: 'target_replaced', from: old.id }
+        return
+      }
+      Object.assign(c, { status: 'active', conflict: undefined, confirmedAt: this.now(), updatedAt: this.now() })
+      this.logMemory({ projectId: c.projectId, kind: 'learned', actor: 'curator', factId: c.id })
+    })
+  }
+
+  private newFact(projectId: string, input: MemoryFactInput, source: MemorySource, status: MemoryFact['status'], evidence: Evidence[]): MemoryFact {
+    // Own keys only: a project named `constructor` must not pick up Object.prototype members.
+    const prefix = (Object.hasOwn(FACT_PREFIX, projectId) ? FACT_PREFIX[projectId] : undefined) ?? `M${projectId.replace(/[^a-z0-9]/g, '').slice(0, 2).toUpperCase()}`
+    const next = Math.max(0, ...this.facts.filter((f) => f.id.startsWith(`${prefix}-`)).map((f) => Number(f.id.slice(prefix.length + 1)) || 0)) + 1
+    const now = this.now()
+    const fact: MemoryFact = {
+      id: `${prefix}-${next}`, projectId, ...cleanInput(input), evidence, source, status,
+      createdAt: now, updatedAt: now, given: 0, cited: 0,
+    }
+    this.facts.push(fact)
+    return fact
+  }
+
+  private logMemory(e: Omit<MemoryEvent, 'id' | 'at'>) {
+    this.memoryEvents.push({ id: ++this.memoryEventSeq, at: this.now(), ...e })
+    this.emit({ type: 'memory_updated', projectId: e.projectId })
+  }
+
+  private requireFact(id: string) {
+    const fact = this.facts.find((f) => f.id === id)
+    if (!fact) throw new FactoryApiError('fact_unknown', { id })
+    return fact
+  }
+
+  private requireProject(id: string) {
+    const project = this.projects.find((p) => p.id === id)
+    if (!project) throw new FactoryApiError('project_unknown', { id })
+    return project
+  }
+
   private require(id: TaskId) {
     const t = this.find(id)
     if (!t) throw new FactoryApiError('task_unknown', { id })
@@ -646,6 +915,50 @@ export class MockFactoryApi implements FactoryApi {
 
   private emit(e: LiveEvent) { this.listeners.forEach((l) => l(e)) }
 }
+
+const FACT_MAX = 600
+const DAY_MS = 24 * 60 * 60_000
+const FACT_PREFIX: Record<string, string> = { 'orders-api': 'MF', 'billing-service': 'MB', 'docs-portal': 'MD' }
+
+/** A learning a step or a human produced, before the curator decides what to do with it. */
+interface Candidate {
+  type: MemoryFactType
+  area: string
+  text: string
+  scope?: string[]
+  evidence: Evidence[]
+  /** Set by the curator when the candidate contradicts an active fact. */
+  conflict?: { factId: string; note: string }
+}
+
+/** Learnings the simulated curator files when a task finishes; the last one is a guess with nothing behind it. */
+const CURATED: Candidate[] = [
+  { type: 'command', area: 'Build', text: 'A clean build needs `dotnet restore --locked-mode`; without it the lock file drifts and the build gate fails.',
+    evidence: [{ kind: 'log', ref: 'acceptance · build', quote: 'NU1004: The packages lock file is inconsistent' }] },
+  { type: 'pitfall', area: 'Tests', text: 'Tests that touch the clock must use the injected `TimeProvider`; `DateTime.UtcNow` makes them flaky.',
+    evidence: [{ kind: 'pr_comment', ref: 'review comment', quote: 'please inject TimeProvider here' }] },
+  { type: 'convention', area: 'API', text: 'List endpoints return an empty array, never 404, when nothing matches the filter.',
+    evidence: [{ kind: 'doc', ref: 'docs/api-guidelines.md', quote: 'An empty result is 200 with []' }] },
+  { type: 'pitfall', area: 'Build', text: 'The build probably runs faster without analyzers.', evidence: [] },
+]
+
+function cleanInput(input: MemoryFactInput): Omit<MemoryFactInput, 'evidence'> {
+  return { type: input.type, area: input.area.trim(), text: input.text.trim(), scope: input.scope.map((s) => s.trim()).filter(Boolean) }
+}
+
+function cleanEvidence(evidence: Evidence[] = []): Evidence[] {
+  return evidence.map((e) => ({ ...e, ref: e.ref.trim(), quote: e.quote?.trim() || undefined })).filter((e) => e.ref)
+}
+
+/** Adds new evidence to a fact, skipping references it already has. */
+function mergeEvidence(current: Evidence[], extra: Evidence[]): Evidence[] {
+  const key = (e: Evidence) => `${e.kind}:${e.ref}`
+  return [...current, ...extra.filter((e) => !current.some((c) => key(c) === key(e)))]
+}
+
+const sameScope = (a: string[], b: string[]) => [...a].sort().join('|') === [...b].sort().join('|')
+
+const normalize = (text: string) => text.toLowerCase().replace(/[`.\s]+/g, ' ').trim()
 
 function clone<T>(v: T): T {
   return v === undefined ? v : structuredClone(v)
@@ -700,6 +1013,9 @@ critic:
   max_rounds: ${p.thresholds.maxRounds}
 tasks:
   max_parallel: ${p.maxParallel}
+memory:
+  budget_tokens: ${p.memory.budgetTokens}
+  lint: ${p.memory.lint}
 release:
   merge: ${p.release.merge}
   reviewers: [${p.release.reviewers.map(q).join(', ')}]

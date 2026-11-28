@@ -10,6 +10,7 @@ import { waitingLabel, inboxItems } from '../domain/task'
 import { useNow } from '../hooks/useNow'
 import { useUrlPagination } from '../hooks/usePagination'
 import { Pagination } from '../components/Pagination'
+import { MemoryReviewList } from '../components/MemoryReviewList'
 
 type Filter = 'all' | WaitingKind
 
@@ -59,6 +60,7 @@ export function InboxPage() {
               </button>
             ))}
           </div>
+          <MemoryReviewList projects={projectsQ.data} />
           {visible.length === 0 && <div className="empty">{t('inbox.empty')}</div>}
           {listPage.items.map((item) => {
             const kind = item.waiting!.kind

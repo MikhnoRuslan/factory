@@ -239,7 +239,147 @@ export interface Profile {
   gates: GateSetting[]
   release: { merge: MergePolicy; reviewers: string[] }
   maxParallel: number
+  memory: MemorySettings
   repoChange?: { detectedAt: number; diff: string }
+}
+
+// ---------- project memory (ADR-0018) ----------
+
+export type MemoryFactType = 'convention' | 'command' | 'pitfall' | 'flaky_test' | 'decision' | 'overview'
+
+/**
+ * A grounded fact with no conflict applies at once (`active`); one that contradicts an existing fact waits for a
+ * human (`conflict`); `stale` was flagged by lint or by an agent that found the code saying otherwise.
+ */
+export type MemoryFactStatus = 'conflict' | 'active' | 'stale' | 'retired'
+
+/**
+ * What a fact rests on. An agent's guess without evidence is not a fact and is dropped.
+ * The factory verifies evidence before applying a fact: the file exists at the task commit and contains the quote,
+ * the ticket or PR comment exists, the log line is in the step's log.
+ */
+export type EvidenceKind = 'doc' | 'code' | 'ticket' | 'pr_comment' | 'log' | 'human'
+
+export interface Evidence {
+  kind: EvidenceKind
+  /** A path (`README.md`, `src/x.cs:42`), a ticket or PR reference, a log name. */
+  ref: string
+  /** The quoted text the fact is drawn from. */
+  quote?: string
+}
+
+/** Where a fact came from. Human sources and acceptance are trusted; agents and PR comments are proposals. */
+export type MemorySource =
+  | { kind: 'human_answer'; taskId: TaskId }
+  | { kind: 'human_decision'; taskId: TaskId }
+  | { kind: 'pr_review'; taskId: TaskId; author: string }
+  | { kind: 'acceptance'; taskId: TaskId }
+  | { kind: 'agent'; taskId: TaskId; step: StepKind }
+  | { kind: 'manual' }
+  | { kind: 'repo' }
+
+/** Why lint or an agent flagged an active fact; the UI renders it in the current language. */
+export type StaleReason =
+  | { code: 'path_deleted'; path: string }
+  | { code: 'files_changed'; count: number }
+  | { code: 'contradiction'; taskId: TaskId; note: string }
+  | { code: 'conflicts_with'; factId: string }
+  | { code: 'duplicate_of'; factId: string }
+  | { code: 'unused'; days: number }
+
+export interface MemoryFact {
+  id: string
+  projectId: ProjectId
+  type: MemoryFactType
+  /** Section the fact is grouped under: a module, `Build`, `Tests`. */
+  area: string
+  /** A statement, not an instruction; at most 600 characters. */
+  text: string
+  /** Glob paths the fact is about; empty means the whole project. */
+  scope: string[]
+  /** What the fact rests on; never empty. */
+  evidence: Evidence[]
+  source: MemorySource
+  status: MemoryFactStatus
+  /** The fact this one replaced. */
+  supersedes?: string
+  /** For `conflict`: the active fact it contradicts and how, as the curator put it. */
+  conflict?: MemoryConflict
+  staleReason?: StaleReason
+  createdAt: number
+  updatedAt: number
+  /** Last time a human approved, confirmed, restored or edited the fact; lint counts unused time from here. */
+  confirmedAt?: number
+  /** Steps the fact was given to, and how many of them cited it. */
+  given: number
+  cited: number
+  lastGivenAt?: number
+}
+
+/**
+ * A contradiction waiting for a human. `change` tells what happened to the other fact while it waited:
+ * edited (compare again), replaced by a newer fact (`from` is the old id), or restored after this fact had replaced it.
+ */
+export interface MemoryConflict {
+  factId: string
+  note: string
+  change?: 'target_edited' | 'target_replaced' | 'target_restored'
+  from?: string
+}
+
+export interface MemoryFactInput {
+  type: MemoryFactType
+  area: string
+  text: string
+  scope: string[]
+  /** Optional for facts a human adds by hand: the human is the evidence; a link or file can be given too. */
+  evidence?: Evidence[]
+}
+
+/**
+ * Resolving a conflict: `accept` applies the new fact and retires the one it contradicts, `keep_existing` drops the
+ * new one, `keep_both` applies it next to the old one (both are true, e.g. in different scopes).
+ * The rest act on active, flagged and retired facts.
+ */
+export type MemoryReviewAction = 'accept' | 'keep_existing' | 'keep_both' | 'confirm' | 'retire' | 'restore'
+
+export type MemoryEventKind =
+  | 'learned' | 'merged' | 'dropped' | 'conflict' | 'resolved' | 'imported'
+  | 'edited' | 'confirmed' | 'retired' | 'restored' | 'flagged' | 'added' | 'lint' | 'exported'
+
+/** Append-only memory log entry. */
+export interface MemoryEvent {
+  id: number
+  projectId: ProjectId
+  at: number
+  kind: MemoryEventKind
+  actor: 'human' | 'curator' | 'lint' | 'orchestrator'
+  factId?: string
+  taskId?: TaskId
+  /** For `lint`: facts checked and flagged. */
+  counts?: { checked?: number; flagged?: number }
+  /** For `resolved`: what the human chose. */
+  resolution?: 'accept' | 'keep_existing' | 'keep_both'
+  /** For `dropped`: the candidate text, so the log shows what was not learned. */
+  note?: string
+}
+
+/**
+ * What a task's steps were given from memory, what they cited and what the task proposed.
+ * `given` holds the facts as they were issued (text, type, area), with their current status for navigation.
+ */
+export interface TaskMemory {
+  given: MemoryFact[]
+  cited: string[]
+  learned: MemoryFact[]
+  /** Candidates of this task that had no evidence and were dropped. */
+  dropped: string[]
+}
+
+export interface MemorySettings {
+  /** Token budget for the index and the relevant facts in a step's context package. */
+  budgetTokens: number
+  lint: 'daily' | 'weekly' | 'manual'
 }
 
 export interface EvalCaseResult {
@@ -289,6 +429,7 @@ export type LiveEvent =
   | { type: 'limits_updated' }
   | { type: 'profile_updated'; projectId: ProjectId }
   | { type: 'eval_updated'; runId: string }
+  | { type: 'memory_updated'; projectId: ProjectId }
 
 export type ValidationCode =
   | 'range'
@@ -303,6 +444,9 @@ export type ValidationCode =
   | 'prompt_required'
   | 'command_required'
   | 'project_unknown'
+  | 'fact_text_required'
+  | 'fact_text_too_long'
+  | 'fact_area_required'
 
 /** A profile field error as a code; the UI renders it in the current language. */
 export interface ProfileValidationError {
@@ -336,6 +480,17 @@ export interface FactoryApi {
   saveProfile(profile: Profile): Promise<ProfileValidationError[]>
   importProfileFromRepo(projectId: ProjectId): Promise<void>
   exportProfileYaml(projectId: ProjectId): Promise<string>
+
+  listMemory(projectId: ProjectId): Promise<MemoryFact[]>
+  listMemoryEvents(projectId: ProjectId): Promise<MemoryEvent[]>
+  getTaskMemory(taskId: TaskId): Promise<TaskMemory>
+  validateMemoryFact(input: MemoryFactInput): ProfileValidationError[]
+  addMemoryFact(projectId: ProjectId, input: MemoryFactInput): Promise<MemoryFact>
+  updateMemoryFact(id: string, input: MemoryFactInput): Promise<MemoryFact>
+  reviewMemoryFact(id: string, action: MemoryReviewAction): Promise<void>
+  /** Runs the memory lint now (it also runs on the profile's schedule). */
+  lintMemory(projectId: ProjectId): Promise<{ checked: number; flagged: number }>
+  exportMemoryMarkdown(projectId: ProjectId): Promise<string>
 
   listEvalRuns(): Promise<EvalRun[]>
   startEvalRun(): Promise<EvalRun>

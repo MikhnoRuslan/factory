@@ -20,6 +20,9 @@ export type ApiErrorCode =
   | 'hint_required'
   | 'round_unknown'
   | 'eval_running'
+  | 'fact_unknown'
+  | 'fact_invalid_state'
+  | 'fact_invalid'
 
 export type ErrorParams = Record<string, string | number>
 

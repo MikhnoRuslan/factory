@@ -12,6 +12,7 @@ import { evals } from './evals'
 import { analytics } from './analytics'
 import { human } from './human'
 import { chart } from './chart'
+import { memory } from './memory'
 
 /** All strings of the language: shared vocabulary at the top level, one key per screen area. */
-export const ru = { ...common, dashboard, inbox, tasks, task, decision, newTask, project, settings, newProject, evals, analytics, human, chart }
+export const ru = { ...common, dashboard, inbox, tasks, task, decision, newTask, project, settings, newProject, evals, analytics, human, chart, memory }
