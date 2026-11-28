@@ -10,7 +10,7 @@
 
 | № | Решение | Статус | PoC |
 |---|---|---|---|
-| [0001](0001-orchestration-engine.md) | Своя state machine на .NET + PostgreSQL вместо pi-durable / Temporal | Принято | PoC-3 |
+| [0001](0001-orchestration-engine.md) | Своя state machine на .NET + PostgreSQL вместо pi-durable / Temporal | Принято, подтверждено PoC-3 | PoC-3 ✅ |
 | [0002](0002-factory-tech-stack.md) | Стек фабрики — .NET | Принято | |
 | [0003](0003-factory-database.md) | База данных — PostgreSQL | Принято | |
 | [0004](0004-agent-integration.md) | Claude Code и Codex через CLI по подписке | Принято, подтверждено PoC-1; риск по условиям подписок | PoC-1 ✅ |
@@ -34,7 +34,7 @@
 |---|---|---|---|
 | **PoC-1: Agent Runner** ✅ [результаты](../../poc/README.md) | Запуск `claude -p --output-format stream-json` и `codex exec --json` из .NET по подписке; парсинг стрима, токены, итоговый JSON; подхват `AGENTS.md` в headless; отмена и таймаут | Главный: можно ли вообще так управлять агентами | 0004, 0010 |
 | **PoC-2: Изоляция** | Две задачи одного проекта параллельно в worktree, у каждой свой `podman compose`; конфликты портов, контейнеров, тестовых БД | Параллельность 2 задач на проект | 0013 |
-| **PoC-3: Orchestrator** | State machine на PostgreSQL, 2 воркера, `SKIP LOCKED`, падение посреди шага и восстановление | Надёжность своего движка вместо Temporal | 0001 |
+| **PoC-3: Orchestrator** ✅ [результаты](../../poc/Orchestrator.Poc/README.md) | State machine на PostgreSQL, 3 воркера, `SKIP LOCKED`, падение посреди шага, зависание дольше lease, восстановление | Надёжность своего движка вместо Temporal | 0001 |
 | **PoC-4: Длительность приёмки** | Время Stryker.NET с `--since` и покрытия новых строк на типичном .NET-проекте | Реальная длительность приёмки и фиксов | 0011 |
 
 Порядок: PoC-1 первым (без него остальное не имеет смысла), затем PoC-3, PoC-2, PoC-4.
