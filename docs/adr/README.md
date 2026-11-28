@@ -18,13 +18,13 @@
 | [0006](0006-implement-strategy.md) | Один агент на задачу, большие задачи режутся в Planning | Принято | |
 | [0007](0007-step-context-and-results.md) | Новая сессия на шаг, пакет контекста, JSON-результат | Принято | |
 | [0008](0008-quality-loop.md) | Критик до 3 раундов, судья, фиксы до 3, STOP | Принято | |
-| [0009](0009-project-profile.md) | Профиль `.factory/` в репо, импорт, UI, экспорт файлом | Принято | |
+| [0009](0009-project-profile.md) | Профиль `.factory/` в репо, импорт, UI, экспорт файлом | Принято, уточнено 2026-11-28 | |
 | [0010](0010-agent-rules-file.md) | Единый `AGENTS.md`, Claude получает его через `--append-system-prompt-file` | Пересмотрено по PoC-1 | PoC-1 ✅ |
-| [0011](0011-acceptance-gates.md) | Приёмка: детерминированные гейты, baseline, пороги, метрики по изменённым строкам | Принято, уточнено PoC-4 | PoC-4 ✅ |
+| [0011](0011-acceptance-gates.md) | Приёмка: детерминированные гейты, baseline, пороги, метрики по изменённым строкам | Принято, уточнено PoC-4 и UI (2026-11-28) | PoC-4 ✅ |
 | [0012](0012-task-intake.md) | Приём задач и вопросы через канал источника | Принято | |
-| [0013](0013-scm-and-workspace.md) | SCM Gateway (GitHub, Bitbucket), git worktree на задачу, изоляция сервисов через compose-проект | Принято, подтверждено PoC-2 | PoC-2 ✅ |
-| [0014](0014-extensibility.md) | Hooks и свои шаги проекта | Принято | |
-| [0015](0015-ui-technology.md) | UI: React + TypeScript, данные через контракт Factory API | Принято | |
+| [0013](0013-scm-and-workspace.md) | SCM Gateway (GitHub, Bitbucket), git worktree на задачу, изоляция сервисов через compose-проект | Принято, подтверждено PoC-2, уточнено 2026-11-28 | PoC-2 ✅ |
+| [0014](0014-extensibility.md) | Hooks и свои шаги проекта по этапам; Publish PR необязательный | Принято, уточнено 2026-11-28 | |
+| [0015](0015-ui-technology.md) | UI: React + TypeScript, данные через контракт Factory API; локализация i18next | Принято, уточнено 2026-11-28 | |
 | [0016](0016-evals.md) | Новый eval-датасет, прогон кнопкой в UI | Принято | |
 | [0017](0017-notifications-and-access.md) | Письма через Graph, AD на сервере, локально без авторизации | Принято | |
 
