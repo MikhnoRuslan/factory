@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Дашборд · Dark Factory</title>
+  <link rel="stylesheet" href="assets/factory.css">
+</head>
+<body>
+<div class="app">
+
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark">DF</span> Dark Factory</div>
+    <button class="new-task">
+      <span>+ Новая задача</span><span class="kbd">C</span>
+    </button>
+
+    <a class="nav-item" href="#">
+      <svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 9h3l1 2h4l1-2h3"/><path d="M3.5 3h9L14 9v4H2V9z"/></svg>
+      Inbox <span class="badge-waiting">3</span>
+    </a>
+    <a class="nav-item active" href="dashboard.html">
+      <svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>
+      Дашборд
+    </a>
+    <a class="nav-item" href="#">
+      <svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 4h9M5 8h9M5 12h9"/><circle cx="2.5" cy="4" r=".8" fill="currentColor"/><circle cx="2.5" cy="8" r=".8" fill="currentColor"/><circle cx="2.5" cy="12" r=".8" fill="currentColor"/></svg>
+      Все задачи <span class="count">14</span>
+    </a>
+    <a class="nav-item" href="#">
+      <svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 2v4L2.5 13a1 1 0 0 0 .9 1.5h9.2a1 1 0 0 0 .9-1.5L10 6V2M5 2h6"/></svg>
+      Evals
+    </a>
+
+    <div class="nav-section">Проекты</div>
+    <a class="nav-item" href="#"><span class="project-dot" style="background:#5e6ad2"></span>orders-api <span class="count">2/2</span></a>
+    <a class="nav-item" href="#"><span class="project-dot" style="background:#2f9e5b"></span>billing-service <span class="count">1/2</span></a>
+    <a class="nav-item" href="#"><span class="project-dot" style="background:#c9a20a"></span>docs-portal <span class="count">0/2</span></a>
+
+    <div class="sidebar-foot">
+      <svg class="nav-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>
+      Локальный режим · без входа
+    </div>
+  </aside>
+
+  <!-- Top bar -->
+  <header class="topbar">
+    <span class="page-title">Дашборд</span>
+    <div class="search">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
+      Поиск или команда… <span class="kbd" style="margin-left:auto">Ctrl K</span>
+    </div>
+    <div class="topbar-right">
+      <div class="limits" title="Лимиты подписок">
+        <span class="limit"><span class="chip claude"><span class="dot"></span>Claude</span> 5 ч <span class="meter"><i style="width:38%;background:var(--ex-claude)"></i></span> 38%</span>
+        <span class="limit">7 дн <span class="meter"><i style="width:18%;background:var(--ex-claude)"></i></span> 18%</span>
+        <span class="limit"><span class="chip codex"><span class="dot"></span>Codex</span> 1.2M ток. сегодня</span>
+      </div>
+      <button class="icon-btn" data-action="toggle-theme" title="Сменить тему (T)">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.5 9.5A5.5 5.5 0 1 1 6.5 2.5a4.5 4.5 0 0 0 7 7z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main -->
+  <main class="main">
+
+    <!-- Waiting for me -->
+    <section class="section">
+      <div class="section-head">
+        <span class="st waiting"></span>
+        <span class="section-title">Ждёт меня · 3</span>
+        <a class="link" href="#">Открыть Inbox →</a>
+      </div>
+      <div class="waiting-grid">
+        <div class="wcard stop">
+          <div class="wcard-head"><span class="st failed"></span><span class="wcard-kind">STOP · судья</span><span class="wcard-age">12 мин</span></div>
+          <div class="wcard-title"><span class="mono faint">PAY-142</span> Retry policy для вебхуков</div>
+          <div class="wcard-reason">Критик отклонил 3 раунда, судья не выбрал между раундами 2 и 3: по-разному понят лимит повторов.</div>
+          <div class="wcard-foot"><span class="meta">billing-service</span><button class="btn">Разобрать</button></div>
+        </div>
+        <div class="wcard">
+          <div class="wcard-head"><span class="st waiting"></span><span class="wcard-kind">Вопросы агента · 2</span><span class="wcard-age">5 мин</span></div>
+          <div class="wcard-title"><span class="mono faint">M-58</span> Экспорт заказов в CSV</div>
+          <div class="wcard-reason">Какой формат даты? Нужен ли фильтр по статусу заказа?</div>
+          <div class="wcard-foot"><span class="meta">orders-api · ручная</span><button class="btn">Ответить</button></div>
+        </div>
+        <div class="wcard">
+          <div class="wcard-head"><span class="st waiting"></span><span class="wcard-kind">План на утверждение</span><span class="wcard-age">2 мин</span></div>
+          <div class="wcard-title"><span class="mono faint">M-61</span> Rate limiting для публичного API</div>
+          <div class="wcard-reason">План готов: 4 шага, затронуты middleware и конфигурация. Codex предложил альтернативу.</div>
+          <div class="wcard-foot"><span class="meta">orders-api · ручная</span><button class="btn">Открыть план</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Metrics -->
+    <section class="section">
+      <div class="metrics">
+        <div class="metric"><div class="metric-label">Идут сейчас</div><div class="metric-value">3</div><div class="metric-sub">из 6 слотов по проектам</div></div>
+        <div class="metric"><div class="metric-label">В очереди</div><div class="metric-value">2</div><div class="metric-sub">ждут свободного слота</div></div>
+        <div class="metric"><div class="metric-label">Готово сегодня</div><div class="metric-value">7</div><div class="metric-sub">5 PR смёржено, 2 ждут ревью</div></div>
+        <div class="metric"><div class="metric-label">Токены сегодня</div><div class="metric-value">4.8M</div><div class="metric-sub">Claude 3.6M · Codex 1.2M</div></div>
+      </div>
+    </section>
+
+    <!-- Running now -->
+    <section class="section">
+      <div class="section-head">
+        <span class="section-title">Идут сейчас</span>
+        <span class="faint">обновляется вживую</span>
+        <a class="link" href="#">Все задачи →</a>
+      </div>
+      <div class="panel">
+        <table class="list">
+          <thead>
+            <tr><th style="width:28px"></th><th>ID</th><th>Задача</th><th>Проект</th><th>Шаги</th><th>Сейчас</th><th class="num">Время</th><th class="num">Токены</th></tr>
+          </thead>
+          <tbody>
+            <tr onclick="location.href='task.html'">
+              <td><span class="st running"></span></td>
+              <td class="id">GH-311</td>
+              <td class="title">Пагинация в списке счетов</td>
+              <td class="muted">billing-service</td>
+              <td><div class="pipe" title="Refine · Plan · Approve · Implement · Tests · Critic · Приёмка · PR">
+                <i class="seg done"></i><i class="seg done"></i><i class="seg skipped"></i><i class="seg running"></i><i class="seg"></i><i class="seg"></i><i class="seg"></i><i class="seg"></i></div></td>
+              <td><div class="cell-row"><span class="chip claude"><span class="dot"></span>Implement</span><span class="faint">раунд 2/3</span></div></td>
+              <td class="num mono" data-elapsed="263"></td>
+              <td class="num mono" data-tokens="412000" data-live></td>
+            </tr>
+            <tr>
+              <td><span class="st running"></span></td>
+              <td class="id">M-55</td>
+              <td class="title">Валидация email при регистрации</td>
+              <td class="muted">orders-api</td>
+              <td><div class="pipe"><i class="seg done"></i><i class="seg done"></i><i class="seg done"></i><i class="seg done"></i><i class="seg done"></i><i class="seg running"></i><i class="seg"></i><i class="seg"></i></div></td>
+              <td><div class="cell-row"><span class="chip codex"><span class="dot"></span>Critic</span><span class="faint">раунд 1/3</span></div></td>
+              <td class="num mono" data-elapsed="58"></td>
+              <td class="num mono" data-tokens="230000" data-live></td>
+            </tr>
+            <tr>
+              <td><span class="st running"></span></td>
+              <td class="id">GH-298</td>
+              <td class="title">Кэширование справочника валют</td>
+              <td class="muted">orders-api</td>
+              <td><div class="pipe"><i class="seg done"></i><i class="seg done"></i><i class="seg skipped"></i><i class="seg done"></i><i class="seg done"></i><i class="seg done"></i><i class="seg running"></i><i class="seg"></i></div></td>
+              <td><div class="cell-row"><span class="chip tool"><span class="dot"></span>Приёмка</span><span class="faint">mutation · фикс 1/3</span></div></td>
+              <td class="num mono" data-elapsed="1140"></td>
+              <td class="num mono" data-tokens="655000"></td>
+            </tr>
+            <tr>
+              <td><span class="st"></span></td>
+              <td class="id">GH-305</td>
+              <td class="title">Удалить устаревший эндпоинт /v1/export</td>
+              <td class="muted">orders-api</td>
+              <td><div class="pipe"><i class="seg"></i><i class="seg"></i><i class="seg"></i><i class="seg"></i><i class="seg"></i><i class="seg"></i><i class="seg"></i><i class="seg"></i></div></td>
+              <td><span class="chip neutral">в очереди · нет слота 2/2</span></td>
+              <td class="num mono faint">—</td>
+              <td class="num mono faint">—</td>
+            </tr>
+            <tr>
+              <td><span class="st paused"></span></td>
+              <td class="id">M-49</td>
+              <td class="title">Переименовать поля DTO отчётов</td>
+              <td class="muted">docs-portal</td>
+              <td><div class="pipe"><i class="seg done"></i><i class="seg done"></i><i class="seg done"></i><i class="seg"></i><i class="seg"></i><i class="seg"></i><i class="seg"></i><i class="seg"></i></div></td>
+              <td><span class="chip neutral">пауза · пользователь</span></td>
+              <td class="num mono faint">—</td>
+              <td class="num mono" data-tokens="98000"></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Projects + recent -->
+    <section class="section two-col">
+      <div>
+        <div class="section-head"><span class="section-title">Проекты</span></div>
+        <div class="panel">
+          <table class="list">
+            <thead><tr><th>Проект</th><th>Слоты</th><th class="num">Очередь</th><th class="num">Готово сегодня</th><th class="num">STOP</th><th>Выпуск</th></tr></thead>
+            <tbody>
+              <tr><td><div class="cell-row"><span class="project-dot" style="background:#5e6ad2"></span>orders-api</div></td><td><span class="slots"><i class="on"></i><i class="on"></i></span></td><td class="num">2</td><td class="num">4</td><td class="num faint">0</td><td class="muted">PR only · GitHub</td></tr>
+              <tr><td><div class="cell-row"><span class="project-dot" style="background:#2f9e5b"></span>billing-service</div></td><td><span class="slots"><i class="on"></i><i></i></span></td><td class="num">0</td><td class="num">2</td><td class="num" style="color:var(--st-failed)">1</td><td class="muted">auto-merge · Bitbucket</td></tr>
+              <tr><td><div class="cell-row"><span class="project-dot" style="background:#c9a20a"></span>docs-portal</div></td><td><span class="slots"><i></i><i></i></span></td><td class="num">0</td><td class="num">1</td><td class="num faint">0</td><td class="muted">PR only · GitHub</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <div class="section-head"><span class="section-title">Недавно завершены</span><a class="link" href="#">История →</a></div>
+        <div class="panel">
+          <div class="feed-item"><span class="st done"></span><span class="mono faint">GH-301</span> Логирование корреляционного id <span class="chip done">смёржено</span><span class="when">14 мин</span></div>
+          <div class="feed-item"><span class="st done"></span><span class="mono faint">M-52</span> Фильтр по дате в отчётах <span class="chip neutral">PR ждёт ревью</span><span class="when">40 мин</span></div>
+          <div class="feed-item"><span class="st failed"></span><span class="mono faint">GH-288</span> Миграция на новый SDK оплаты <span class="chip failed">STOP · 3 фикса</span><span class="when">1 ч</span></div>
+          <div class="feed-item"><span class="st done"></span><span class="mono faint">GH-295</span> Health-check для очереди <span class="chip done">смёржено</span><span class="when">2 ч</span></div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+<script src="assets/factory.js"></script>
+</body>
+</html>

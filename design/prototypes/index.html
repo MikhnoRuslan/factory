@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Прототипы · Dark Factory</title>
+  <link rel="stylesheet" href="assets/factory.css">
+</head>
+<body>
+<main class="main" style="max-width:760px;margin:0 auto;padding-top:32px">
+  <div class="section-head">
+    <span class="brand-mark">DF</span>
+    <span class="page-title">Прототипы Factory UI</span>
+    <button class="btn" style="margin-left:auto" data-action="toggle-theme">Сменить тему · T</button>
+  </div>
+  <p class="muted">HTML-макеты экранов. Данные выдуманные, «живые» значения симулируются.</p>
+  <div class="panel">
+    <table class="list">
+      <thead><tr><th>Экран</th><th>Сценарий</th><th>Статус</th></tr></thead>
+      <tbody>
+        <tr onclick="location.href='dashboard.html'"><td>Дашборд</td><td class="muted">«Что происходит?» по всем проектам</td><td><span class="chip done">готов к обсуждению</span></td></tr>
+        <tr><td class="faint">Inbox</td><td class="muted">«Фабрика ждёт меня»</td><td><span class="chip neutral">следующий</span></td></tr>
+        <tr><td class="faint">Задача</td><td class="muted">шаги, live-лог, раунды, токены, отчёт</td><td><span class="chip neutral">план</span></td></tr>
+        <tr><td class="faint">Решение человека</td><td class="muted">3 раунда рядом, вердикт судьи</td><td><span class="chip neutral">план</span></td></tr>
+        <tr><td class="faint">Новая задача</td><td class="muted">текст, уточнение, план</td><td><span class="chip neutral">план</span></td></tr>
+        <tr><td class="faint">Проект</td><td class="muted">доска задач проекта</td><td><span class="chip neutral">план</span></td></tr>
+        <tr><td class="faint">Настройки проекта</td><td class="muted">шаги, модели, пороги</td><td><span class="chip neutral">план</span></td></tr>
+        <tr><td class="faint">Evals</td><td class="muted">прогоны и сравнение</td><td><span class="chip neutral">план</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</main>
+<script src="assets/factory.js"></script>
+</body>
+</html>
