@@ -13,13 +13,13 @@
 | [0001](0001-orchestration-engine.md) | Своя state machine на .NET + PostgreSQL вместо pi-durable / Temporal | Принято | PoC-3 |
 | [0002](0002-factory-tech-stack.md) | Стек фабрики — .NET | Принято | |
 | [0003](0003-factory-database.md) | База данных — PostgreSQL | Принято | |
-| [0004](0004-agent-integration.md) | Claude Code и Codex через CLI по подписке | Принято, риск по условиям подписок | PoC-1 |
+| [0004](0004-agent-integration.md) | Claude Code и Codex через CLI по подписке | Принято, подтверждено PoC-1; риск по условиям подписок | PoC-1 ✅ |
 | [0005](0005-model-roles.md) | Роли моделей: проверяет всегда другой провайдер | Принято | |
 | [0006](0006-implement-strategy.md) | Один агент на задачу, большие задачи режутся в Planning | Принято | |
 | [0007](0007-step-context-and-results.md) | Новая сессия на шаг, пакет контекста, JSON-результат | Принято | |
 | [0008](0008-quality-loop.md) | Критик до 3 раундов, судья, фиксы до 3, STOP | Принято | |
 | [0009](0009-project-profile.md) | Профиль `.factory/` в репо, импорт, UI, экспорт файлом | Принято | |
-| [0010](0010-agent-rules-file.md) | Единый `AGENTS.md`, тонкий `CLAUDE.md` с `@AGENTS.md` | Принято | PoC-1 |
+| [0010](0010-agent-rules-file.md) | Единый `AGENTS.md`, Claude получает его через `--append-system-prompt-file` | Пересмотрено по PoC-1 | PoC-1 ✅ |
 | [0011](0011-acceptance-gates.md) | Приёмка: детерминированные гейты, baseline, пороги | Принято | PoC-4 |
 | [0012](0012-task-intake.md) | Приём задач и вопросы через канал источника | Принято | |
 | [0013](0013-scm-and-workspace.md) | SCM Gateway (GitHub, Bitbucket), git worktree на задачу | Принято | PoC-2 |
@@ -32,8 +32,8 @@
 
 | PoC | Что проверяем | Снимает риск | ADR |
 |---|---|---|---|
-| **PoC-1: Agent Runner** | Запуск `claude -p --output-format stream-json` и `codex exec --json` из .NET по подписке; парсинг стрима, токены, итоговый JSON; подхват `AGENTS.md` в headless; отмена и таймаут | Главный: можно ли вообще так управлять агентами | 0004, 0010 |
-| **PoC-2: Изоляция** | Две задачи одного проекта параллельно в worktree, у каждой свой docker compose; конфликты портов, контейнеров, тестовых БД | Параллельность 2 задач на проект | 0013 |
+| **PoC-1: Agent Runner** ✅ [результаты](../../poc/README.md) | Запуск `claude -p --output-format stream-json` и `codex exec --json` из .NET по подписке; парсинг стрима, токены, итоговый JSON; подхват `AGENTS.md` в headless; отмена и таймаут | Главный: можно ли вообще так управлять агентами | 0004, 0010 |
+| **PoC-2: Изоляция** | Две задачи одного проекта параллельно в worktree, у каждой свой `podman compose`; конфликты портов, контейнеров, тестовых БД | Параллельность 2 задач на проект | 0013 |
 | **PoC-3: Orchestrator** | State machine на PostgreSQL, 2 воркера, `SKIP LOCKED`, падение посреди шага и восстановление | Надёжность своего движка вместо Temporal | 0001 |
 | **PoC-4: Длительность приёмки** | Время Stryker.NET с `--since` и покрытия новых строк на типичном .NET-проекте | Реальная длительность приёмки и фиксов | 0011 |
 

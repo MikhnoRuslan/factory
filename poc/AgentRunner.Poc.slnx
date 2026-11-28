@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="AgentRunner.Poc.Tests/AgentRunner.Poc.Tests.csproj" />
+  <Project Path="AgentRunner.Poc/AgentRunner.Poc.csproj" />
+</Solution>

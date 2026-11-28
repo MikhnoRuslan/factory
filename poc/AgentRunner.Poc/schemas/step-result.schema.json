@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "summary", "files_changed", "rules_marker"],
+  "properties": {
+    "status": { "type": "string", "enum": ["done", "failed"] },
+    "summary": { "type": "string" },
+    "files_changed": { "type": "array", "items": { "type": "string" } },
+    "rules_marker": { "type": "string" }
+  }
+}
