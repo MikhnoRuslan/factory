@@ -1,4 +1,6 @@
 <Solution>
+  <Project Path="Acceptance.Poc.Tests/Acceptance.Poc.Tests.csproj" />
+  <Project Path="Acceptance.Poc/Acceptance.Poc.csproj" />
   <Project Path="AgentRunner.Poc.Tests/AgentRunner.Poc.Tests.csproj" />
   <Project Path="AgentRunner.Poc/AgentRunner.Poc.csproj" />
   <Project Path="Isolation.Poc.Tests/Isolation.Poc.Tests.csproj" />
