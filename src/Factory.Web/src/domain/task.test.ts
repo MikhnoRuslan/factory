@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '../api/types'
-import { byWaitingPriority, pipelineSegments, waitingLink } from './task'
+import { inboxItems, pipelineSegments, waitingLink } from './task'
 
 const base: Task = {
   id: 'T-1', title: 't', description: '', projectId: 'p', source: 'github', status: 'running',
@@ -31,9 +31,10 @@ describe('pipelineSegments', () => {
 describe('waiting helpers', () => {
   const waiting = (id: string, kind: 'stop' | 'answers', since: number): Task => ({ ...base, id, status: 'waiting_human', waiting: { kind, since, summary: '' } })
 
-  it('sorts STOP first, then the oldest', () => {
-    const sorted = [waiting('a', 'answers', 5), waiting('b', 'stop', 9), waiting('c', 'answers', 1)].sort(byWaitingPriority)
-    expect(sorted.map((t) => t.id)).toEqual(['b', 'c', 'a'])
+  it('lists the newest first, PR reviews included', () => {
+    const pr: Task = { ...base, id: 'p', status: 'done', outcome: 'pr_open', updatedAt: 7 }
+    const sorted = inboxItems([waiting('a', 'answers', 5), waiting('b', 'stop', 3), waiting('c', 'answers', 9), pr])
+    expect(sorted.map((t) => t.id)).toEqual(['c', 'p', 'a', 'b'])
   })
 
   it('links STOP to the decision screen and the rest to Inbox', () => {

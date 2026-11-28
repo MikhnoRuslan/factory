@@ -49,6 +49,43 @@ button { font: inherit; }
 .textarea { height: auto; min-height: 90px; padding: 8px 10px; resize: vertical; line-height: 1.5; }
 .input:focus, .select:focus, .textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .input.sm, .select.sm { height: 26px; font-size: 12px; padding: 0 8px; }
+
+/* Select: own chevron 10px from the right edge (the native one sat too far right and low). */
+.select {
+  appearance: none; padding-right: 30px; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b909a' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center; background-size: 12px;
+}
+.select.sm { padding-right: 26px; background-position: right 8px center; }
+
+/* Where the browser supports a customizable select, the open list follows the design system too. */
+@supports (appearance: base-select) {
+  .select, .select::picker(select) { appearance: base-select; }
+  .select { display: inline-flex; align-items: center; gap: 6px; background-image: none; padding-right: 10px; }
+  .select.sm { padding-right: 8px; }
+  .select::picker-icon {
+    content: ""; width: 12px; height: 12px; margin-left: auto; background: var(--text-3);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition: rotate .15s ease;
+  }
+  .select:open::picker-icon { rotate: 180deg; }
+  .select::picker(select) {
+    margin-top: 4px; padding: 4px; min-width: anchor-size(width);
+    border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+  }
+  .select option {
+    display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 5px;
+    font: inherit; font-size: 13px; color: var(--text); background: none; cursor: pointer;
+  }
+  .select.sm option { font-size: 12px; padding: 5px 8px; }
+  .select option:hover, .select option:focus-visible { background: var(--surface-2); outline: none; }
+  /* Forced colours flatten backgrounds: keep the keyboard position visible with a system outline. */
+  @media (forced-colors: active) { .select option:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; } }
+  .select option:checked { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+  .select option::checkmark { order: 1; margin-left: auto; content: "✓"; font-size: 11px; }
+  @media (prefers-reduced-motion: reduce) { .select::picker-icon { transition: none; } }
+}
 .input[aria-invalid="true"], .textarea[aria-invalid="true"] { border-color: var(--st-failed); }
 
 .switch { position: relative; display: inline-flex; width: 30px; height: 18px; flex: none; }
@@ -72,6 +109,9 @@ button { font: inherit; }
 .banner.warn { background: var(--ex-orch-soft); border-color: color-mix(in srgb, var(--ex-orch) 40%, transparent); }
 .banner-title { font-weight: 600; }
 .banner .actions { margin-left: auto; display: flex; gap: 8px; flex: none; }
+/* On a tinted banner the regular button border melts into the background and the button looks shorter than a
+   filled one next to it; a border drawn from the text colour keeps the full height visible. */
+.banner .btn:not(.primary):not(.warn) { border-color: color-mix(in srgb, currentColor 28%, transparent); }
 
 /* ---------- Split layouts ---------- */
 .split { display: grid; grid-template-columns: 380px 1fr; gap: 0; height: 100%; min-height: 0; }
@@ -339,3 +379,25 @@ fieldset.release-grid:disabled { opacity: .55; }
 .memory-dropped { margin: 0; padding-left: 16px; font-size: 12px; color: var(--text-3); }
 .evidence-remove { margin-left: 4px; border: 0; background: none; color: var(--text-3); cursor: pointer; padding: 0 2px; font: inherit; }
 .evidence-remove:hover { color: var(--st-failed); }
+
+/* Diff rows stretch to the longest line so the colour follows horizontal scroll */
+.diff-body { width: max-content; min-width: 100%; }
+
+/* Small square icon button */
+.btn.icon-btn { width: 26px; height: 26px; padding: 0; justify-content: center; color: var(--text-2); }
+.btn.icon-btn:hover { color: var(--text); }
+
+/* A round of the STOP screen over the whole viewport */
+.round-dialog {
+  width: calc(100vw - 48px); height: calc(100vh - 48px); max-width: none; max-height: none; padding: 0;
+  border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--text);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 35%);
+}
+.round-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.round-dialog-inner { display: flex; flex-direction: column; gap: 10px; height: 100%; padding: 16px; overflow: auto; }
+/* The diff keeps at least half of the dialog even when the critic wrote a lot; the rest scrolls. */
+.round-dialog-inner .diff { flex: 1 0 50%; min-height: 50%; }
+.round-wrap { position: relative; }
+.round-wrap > .round { height: 100%; }
+.round-wrap > .round > .row:first-child { padding-right: 30px; }
+.round-expand { position: absolute; top: 9px; right: 9px; }

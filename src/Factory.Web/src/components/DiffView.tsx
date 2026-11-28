@@ -3,6 +3,8 @@ export function DiffView({ diff, maxHeight }: { diff: string; maxHeight?: number
   const lines = diff.split('\n')
   return (
     <div className="diff" style={{ maxHeight }} aria-label="diff">
+      {/* Rows take the width of the longest line, so the add/del colour runs under horizontally scrolled text. */}
+      <div className="diff-body">
       {lines.map((line, i) => {
         const kind = line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : ''
         const sign = kind === 'add' ? '+' : kind === 'del' ? '−' : ''
@@ -14,6 +16,7 @@ export function DiffView({ diff, maxHeight }: { diff: string; maxHeight?: number
           </div>
         )
       })}
+      </div>
     </div>
   )
 }

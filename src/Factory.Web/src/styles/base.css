@@ -91,9 +91,12 @@ a { color: inherit; text-decoration: none; }
 }
 .brand { display: flex; align-items: center; gap: 8px; padding: 4px 8px 10px; font-weight: 600; }
 .brand-mark {
-  width: 20px; height: 20px; border-radius: 5px; background: var(--text);
-  display: grid; place-items: center; color: var(--bg); font-size: 11px; font-weight: 700;
+  width: 22px; height: 22px; border-radius: 6px; background: var(--text);
+  display: grid; place-items: center; color: var(--bg); font-size: 11px; font-weight: 700; line-height: 1; letter-spacing: -0.02em;
 }
+/* The inner block is trimmed to the capitals, so the grid centres the letters, not the line box with its
+   descender space. text-box-trim works on block containers only, hence the wrapper. */
+.brand-mark > span { display: block; text-box: trim-both cap alphabetic; }
 .new-task {
   display: flex; align-items: center; justify-content: space-between; margin: 0 4px 10px;
   padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface);

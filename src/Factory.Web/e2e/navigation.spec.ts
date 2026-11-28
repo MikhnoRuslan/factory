@@ -34,7 +34,7 @@ test('hotkeys navigate between pages', async ({ page }) => {
   await expect(page.getByText(/^Waiting for me/)).toBeVisible()
   await page.keyboard.press('g')
   await page.keyboard.press('i')
-  await expect(page).toHaveURL(/\/inbox$/)
+  await expect(page).toHaveURL(/\/inbox(\?task=[^&]+)?$/) // Inbox pins the selected item in the URL
   await page.keyboard.press('c')
   await expect(page).toHaveURL(/\/tasks\/new$/)
 })

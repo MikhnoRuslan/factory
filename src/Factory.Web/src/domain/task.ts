@@ -60,10 +60,15 @@ export function stepDetail(step: StepRun): string {
   return ''
 }
 
-/** STOP first, then the longest waiting. */
-export function byWaitingPriority(a: Task, b: Task) {
+/** Newest first, like a notification feed: what just arrived is on top. STOP stands out by colour and has its own tab. */
+export function byNewest(a: Task, b: Task) {
+  return (b.waiting?.since ?? 0) - (a.waiting?.since ?? 0)
+}
+
+/** STOP ahead of everything else, otherwise the order is kept; for short lists such as the dashboard's top three. */
+export function stopFirst(items: Task[]): Task[] {
   const rank = (t: Task) => (t.waiting?.kind === 'stop' ? 0 : 1)
-  return rank(a) - rank(b) || (a.waiting?.since ?? 0) - (b.waiting?.since ?? 0)
+  return [...items].sort((a, b) => rank(a) - rank(b))
 }
 
 /** Where to handle a waiting task: STOP has its own screen, the rest is handled in Inbox. */
@@ -76,12 +81,11 @@ export function waitingLink(task: Task) {
  * Shared by Inbox, the sidebar badge and the dashboard so the three never disagree.
  */
 export function inboxItems(tasks: Task[]): Task[] {
-  const waiting = tasks.filter((t) => t.status === 'waiting_human' && t.waiting).sort(byWaitingPriority)
+  const waiting = tasks.filter((t) => t.status === 'waiting_human' && t.waiting)
   const prReview: Task[] = tasks
     .filter((t) => t.status === 'done' && t.outcome === 'pr_open')
-    .sort((a, b) => a.updatedAt - b.updatedAt)
     .map((t) => ({ ...t, waiting: { kind: 'pr_review', since: t.updatedAt, summary: i18n.t('waiting.prReviewSummary') } }))
-  return [...waiting, ...prReview]
+  return [...waiting, ...prReview].sort(byNewest)
 }
 
 export function startOfToday(now = Date.now()) {

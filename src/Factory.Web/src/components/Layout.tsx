@@ -70,7 +70,7 @@ function Sidebar() {
 
   return (
     <aside className="sidebar" aria-label={t('nav.navigation')}>
-      <div className="brand"><span className="brand-mark">DF</span> Dark Factory</div>
+      <div className="brand"><span className="brand-mark"><span>DF</span></span> Dark Factory</div>
       <button className="new-task" onClick={() => navigate('/tasks/new')}>
         <span>{t('nav.newTask')}</span><Kbd>C</Kbd>
       </button>

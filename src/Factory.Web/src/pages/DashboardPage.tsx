@@ -7,7 +7,7 @@ import { TaskTable } from '../components/TaskTable'
 import { ErrorBox, Loading, Metric, StatusIcon } from '../components/ui'
 import { WaitingCard } from '../components/WaitingCard'
 import { formatAgo, formatTokens } from '../domain/format'
-import { inboxItems, startOfToday, totalTokens } from '../domain/task'
+import { inboxItems, startOfToday, stopFirst, totalTokens } from '../domain/task'
 import { useNow } from '../hooks/useNow'
 
 export function DashboardPage() {
@@ -22,7 +22,8 @@ export function DashboardPage() {
   const tasks = tasksQ.data
   const projects = projectsQ.data
 
-  const waiting = inboxItems(tasks)
+  // The dashboard shows only three cards, so a STOP must not drop out of them.
+  const waiting = stopFirst(inboxItems(tasks))
   const today = startOfToday(now)
   const active = tasks.filter((t) => t.status === 'running' || t.status === 'queued' || t.status === 'paused')
   const running = tasks.filter((t) => t.status === 'running')

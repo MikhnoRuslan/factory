@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '../api/context'
@@ -8,7 +9,7 @@ import { ErrorBox, Loading } from '../components/ui'
 import { formatAgo } from '../domain/format'
 import { waitingLabel, inboxItems } from '../domain/task'
 import { useNow } from '../hooks/useNow'
-import { useUrlPagination } from '../hooks/usePagination'
+import { currentSearchParams, useUrlPagination } from '../hooks/usePagination'
 import { Pagination } from '../components/Pagination'
 import { MemoryReviewList } from '../components/MemoryReviewList'
 
@@ -40,6 +41,17 @@ export function InboxPage() {
   const visible: Task[] = items.filter((x) => filter === 'all' || x.waiting?.kind === filter)
   // Turning the page drops the selection, so the detail pane follows the page being shown.
   const listPage = useUrlPagination(visible, 'page', { resets: ['task'] })
+  // Pin the auto-selected item in the URL: with newest-first order a new arrival would otherwise take the top
+  // spot, become the default selection and unmount a half-written answer.
+  const autoSelected = params.get('task') ? undefined : listPage.items[0]?.id
+  useEffect(() => {
+    if (!autoSelected) return
+    setParams(() => {
+      const next = currentSearchParams()
+      next.set('task', autoSelected)
+      return next
+    }, { replace: true })
+  }, [autoSelected, setParams])
 
   if (tasksQ.error) return <main className="main"><ErrorBox error={tasksQ.error} /></main>
   if (!tasksQ.data || !projectsQ.data) return <main className="main"><Loading /></main>
