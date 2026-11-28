@@ -1,14 +1,14 @@
 using System.Globalization;
 using Npgsql;
 using Testcontainers.PostgreSql;
+using Xunit;
 
-[assembly: AssemblyFixture(typeof(Factory.Data.Tests.PostgresFixture))]
-
-namespace Factory.Data.Tests;
+namespace Factory.Testing;
 
 /// <summary>
-/// One PostgreSQL container per test run; every test gets its own empty database in it.
-/// Containers carry the <c>factory.tests=data</c> label, so leftovers are removed by label, never by prune.
+/// One PostgreSQL container per test assembly run; every test gets its own empty database in it. Register it in the
+/// test assembly with <c>[assembly: AssemblyFixture(typeof(PostgresFixture))]</c>.
+/// Containers carry the <c>factory.tests</c> label, so leftovers are removed by label, never by prune.
 /// </summary>
 public sealed class PostgresFixture : IAsyncLifetime
 {
@@ -22,14 +22,14 @@ public sealed class PostgresFixture : IAsyncLifetime
         PodmanOnWindows.Configure();
 
         _container = new PostgreSqlBuilder("docker.io/library/postgres:17-alpine")
-            .WithLabel(ContainerLabel, "data")
+            .WithLabel(ContainerLabel, "true")
             .Build();
 
         await _container.StartAsync(TestContext.Current.CancellationToken);
     }
 
-    /// <summary>Creates an empty database and returns a data source for it.</summary>
-    public async Task<NpgsqlDataSource> CreateDatabaseAsync()
+    /// <summary>Creates an empty database and returns its connection string.</summary>
+    public async Task<string> CreateDatabaseAsync()
     {
         var name = "test_" + Interlocked.Increment(ref _databases).ToString(CultureInfo.InvariantCulture);
         var admin = _container!.GetConnectionString();
@@ -40,7 +40,7 @@ public sealed class PostgresFixture : IAsyncLifetime
             await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         }
 
-        return NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(admin) { Database = name }.ConnectionString);
+        return new NpgsqlConnectionStringBuilder(admin) { Database = name }.ConnectionString;
     }
 
     public async ValueTask DisposeAsync()
@@ -71,25 +71,5 @@ internal static class PodmanOnWindows
         {
             Environment.SetEnvironmentVariable("TESTCONTAINERS_RYUK_DISABLED", "true");
         }
-    }
-}
-
-/// <summary>Base for tests that need a migrated database of their own.</summary>
-public abstract class DatabaseTest(PostgresFixture postgres) : IAsyncLifetime
-{
-    protected NpgsqlDataSource DataSource { get; private set; } = null!;
-
-    protected static CancellationToken Ct => TestContext.Current.CancellationToken;
-
-    public virtual async ValueTask InitializeAsync()
-    {
-        DataSource = await postgres.CreateDatabaseAsync();
-        await new Migrations.MigrationRunner(DataSource).MigrateAsync(Ct);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await DataSource.DisposeAsync();
-        GC.SuppressFinalize(this);
     }
 }

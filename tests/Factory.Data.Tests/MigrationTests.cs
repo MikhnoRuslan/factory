@@ -1,4 +1,5 @@
 using Factory.Data.Migrations;
+using Factory.Testing;
 using Npgsql;
 
 namespace Factory.Data.Tests;
@@ -15,7 +16,7 @@ public sealed class MigrationTests(PostgresFixture postgres) : IAsyncLifetime
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public async ValueTask InitializeAsync() => _db = await postgres.CreateDatabaseAsync();
+    public async ValueTask InitializeAsync() => _db = NpgsqlDataSource.Create(await postgres.CreateDatabaseAsync());
 
     public async ValueTask DisposeAsync() => await _db.DisposeAsync();
 

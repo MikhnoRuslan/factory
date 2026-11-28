@@ -1,9 +1,52 @@
+using Factory.Api.Startup;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
+using Npgsql;
+
+// `dotnet run --project src/Factory.Api -- --check` reports the environment and exits (./factory.ps1 check).
+var checkOnly = args.Contains("--check");
+
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddHealthChecks();
+builder.Services.AddOptions<FactoryOptions>().BindConfiguration(FactoryOptions.Section);
+builder.Services.AddSingleton<IValidateOptions<FactoryOptions>, FactoryOptionsValidator>();
+builder.Services.AddSingleton<IToolProbe, ProcessToolProbe>();
+builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(FactoryStartup.ResolveConnectionString(builder.Configuration)));
+
+builder.Services.AddHealthChecks().AddCheck<FactoryDbHealthCheck>("factory-db", tags: ["ready"]);
 
 var app = builder.Build();
 
-app.MapHealthChecks("/health");
+// Liveness answers without dependencies; readiness includes Factory DB.
+app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") });
 
-await app.RunAsync();
+var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Factory.Startup");
+if (!await FactoryStartup.PrepareAsync(app.Services, app.Configuration, checkOnly, logger, app.Lifetime.ApplicationStopping))
+{
+    logger.CannotStart();
+    return 1;
+}
+
+if (checkOnly)
+{
+    return 0;
+}
+
+await app.StartAsync();
+
+// The configuration check above runs before binding; this one sees what Kestrel actually listens on.
+if (app.Services.GetRequiredService<IOptions<FactoryOptions>>().Value.Mode == FactoryMode.Local)
+{
+    var exposed = FactoryStartup.NonLoopbackAddresses(app.Urls).ToList();
+    if (exposed.Count > 0)
+    {
+        exposed.ForEach(logger.NonLoopbackUrl);
+        logger.CannotStart();
+        await app.StopAsync();
+        return 1;
+    }
+}
+
+await app.WaitForShutdownAsync();
+return 0;

@@ -38,7 +38,7 @@
 |---|---|
 | [`docs/adr/`](docs/adr/README.md) | Архитектурные решения: контекст, сравнение вариантов, решение, последствия |
 | [`docs/diagrams/`](docs/diagrams/) | Схемы для документации (PNG и их исходники) |
-| [`task/`](task/README.md) | План реализации: задачи T-001…T-030 по этапам, MVP отмечен |
+| [`task/`](task/README.md) | План реализации: задачи T-001…T-032 по этапам, MVP отмечен |
 | [`design/`](design/README.md) | Дизайн UI: бриф, спецификации экранов, дизайн-система, HTML-прототипы |
 | [`poc/`](poc/README.md) | Проверочные прототипы на .NET с результатами замеров |
 | [`src/Factory.Web/`](src/Factory.Web/README.md) | Factory UI: React 19, TypeScript, Vite, i18n (en/ru), vitest, Playwright |
@@ -77,14 +77,37 @@ npm run e2e     # сценарии в Chrome
 
 ## Быстрый старт (бэкенд)
 
+Нужны .NET 10 SDK (версия — в `global.json`), PowerShell 7, Podman с `podman-compose` (запущенная Podman machine), Git, CLI `claude` и `codex`.
+
 ```bash
+pwsh ./factory.ps1 check              # проверить окружение, ничего не меняя
+pwsh ./factory.ps1 up                 # Factory DB в podman compose + Factory API на http://localhost:5180
+pwsh ./factory.ps1 up -InfraOnly      # только база
+pwsh ./factory.ps1 status
+pwsh ./factory.ps1 down               # остановить базу; -Purge удаляет и данные
+
 dotnet build                          # всё решение Factory.slnx
 dotnet test                           # тесты из tests/; тесты БД поднимают PostgreSQL в Podman
 dotnet format --verify-no-changes     # проверка стиля, как в CI
-dotnet run --project src/Factory.Api  # http://localhost:5180/health
 ```
 
-Нужен .NET 10 SDK (версия — в `global.json`) и запущенная Podman machine для тестов БД.
+При старте фабрика проверяет git, движок контейнеров, `podman compose`, версии `claude` и `codex`, папку данных и Factory DB, применяет миграции. Все проблемы выводятся разом, с подсказкой, что сделать; если есть ошибки, процесс завершается с кодом 1. Отсутствие отдельных профилей агентов — пока предупреждение: агенты запускаются начиная с T-007.
+
+### Конфигурация
+
+Секция `Factory` (appsettings или переменные `Factory__...`), строка подключения `ConnectionStrings:FactoryDb`.
+
+| Ключ | По умолчанию | Что задаёт |
+|---|---|---|
+| `Factory:Mode` | `Local` | `Local` — без входа, API только на loopback; `Server` — вход через Entra ID (появится в T-025, пока отказ при старте) |
+| `Factory:DataDirectory` | `%LOCALAPPDATA%\DarkFactory` | Сырые логи агентов, worktree, профили агентов |
+| `Factory:Git`, `Factory:ContainerEngine` | `git`, `podman` | `Command`, `MinVersion`, `MaxVersion`; `ContainerEngine:Command = docker` тоже работает |
+| `Factory:Claude` | `claude`, 2.1.332 – <3.0.0 | плюс `ConfigDir` — отдельный профиль Claude Code (`CLAUDE_CONFIG_DIR`), по умолчанию `DataDirectory/claude` |
+| `Factory:Codex` | `codex`, 0.172.0 – <1.0.0 | плюс `Home` — отдельный `CODEX_HOME`, по умолчанию `DataDirectory/codex` |
+| `Factory:Startup:CheckEnvironment`, `MigrateDatabase` | `true` | Проверка окружения и миграции при старте |
+| `ConnectionStrings:FactoryDb` | база из `compose.yml` (порт 55433) | В режиме `Server` обязательна |
+
+Верхняя граница версии CLI — защита от смены формата стрима: новую major-версию сначала проверяем, потом поднимаем `MaxVersion`.
 
 ## Стек
 

@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Factory.Api\Factory.Api.csproj" />
+    <ProjectReference Include="..\Factory.Testing\Factory.Testing.csproj" />
   </ItemGroup>
 
 </Project>

@@ -8,7 +8,7 @@
 
 Ручная задача → Refinement → Planning → утверждение плана → Implement → Write tests → Critic → приёмка → PR в GitHub, с live-статусом в UI.
 
-Задачи MVP отмечены в таблице. Bitbucket, Jira, Graph, security-гейты, настройки в UI, авторизация, evals и AWS идут после MVP.
+Задачи MVP отмечены в таблице. Bitbucket, Jira, Graph, security-гейты, настройки в UI, память проекта, авторизация, evals и AWS идут после MVP.
 
 ## M0 — Фундамент
 
@@ -16,7 +16,7 @@
 |---|---|---|---|
 | [T-001: Скелет решения фабрики](T-001-solution-skeleton.md) | ✅ | — | done |
 | [T-002: Factory DB: схема и миграции](T-002-factory-db.md) | ✅ | T-001 | done |
-| [T-003: Локальный запуск и конфигурация](T-003-local-environment.md) | ✅ | T-001, T-002 | todo |
+| [T-003: Локальный запуск и конфигурация](T-003-local-environment.md) | ✅ | T-001, T-002 | done |
 | [T-029: Проверить условия подписок](T-029-subscription-terms.md) | ✅ | — | todo |
 
 ## M1 — Ядро: оркестрация и агенты
@@ -29,6 +29,8 @@
 | [T-007: Agent Runner: Claude Code и Codex](T-007-agent-runner.md) | ✅ | T-002, T-003 | todo |
 | [T-008: Контракты шагов: пакеты контекста, JSON-схемы, промпты](T-008-step-contracts-and-prompts.md) | ✅ | T-007 | todo |
 | [T-009: Workspace: git worktree на задачу](T-009-workspace-manager.md) | ✅ | T-003 | todo |
+| [T-031: Память проекта: хранение, запись, куратор](T-031-memory-storage-and-learning.md) |  | T-002, T-005, T-008 | todo |
+| [T-032: Память проекта: выдача в пакете контекста и lint](T-032-memory-context-and-lint.md) |  | T-031, T-008 | todo |
 
 ## M2 — Интеграции
 

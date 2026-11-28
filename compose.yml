@@ -1,0 +1,29 @@
+# Factory infrastructure for local runs: `./factory.ps1 up` (podman compose, or docker compose).
+# Only the factory's own services live here; acceptance environments of projects get their own compose projects.
+name: factory
+
+services:
+  db:
+    image: docker.io/library/postgres:17-alpine
+    environment:
+      POSTGRES_DB: factory
+      POSTGRES_USER: factory
+      # Local-only default; the server sets its own password and ConnectionStrings__FactoryDb.
+      POSTGRES_PASSWORD: ${FACTORY_DB_PASSWORD:-factory}
+    ports:
+      # Loopback only. 55433 keeps clear of a local PostgreSQL on 5432.
+      - "127.0.0.1:${FACTORY_DB_PORT:-55433}:5432"
+    volumes:
+      - factory-db:/var/lib/postgresql/data
+    labels:
+      io.dark-factory.component: db
+    healthcheck:
+      # Over TCP: during first-time init the image runs a socket-only server that pg_isready would call ready.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U factory -d factory"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  factory-db:

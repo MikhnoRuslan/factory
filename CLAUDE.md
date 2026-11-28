@@ -31,12 +31,13 @@ npm run build    # tsc -b + vite build
 cd poc && dotnet test   # PoC unit tests, no agents (VSTest, own global.json)
 
 # repo root: backend (Factory.slnx)
+pwsh ./factory.ps1 check|up|down|status   # local run: Factory DB in podman compose (127.0.0.1:55433) + API on 5180
 dotnet build
 dotnet test                         # xUnit v3 on Microsoft.Testing.Platform (global.json)
 dotnet format --verify-no-changes   # CI fails on style
 ```
 
-Backend rules: package versions only in `Directory.Packages.props`; warnings are errors; containers (`Orchestrator`, `AgentRunner`, `Verification`, `Scm`) reference only `Factory.Domain` and `Factory.Data` — `tests/Factory.Architecture.Tests` enforces this, update its table when adding a project. Schema changes go into a new `src/Factory.Data/Migrations/V000N__name.sql`, never into an applied one; new status values need both the CHECK and `DbValues`. DB tests use Testcontainers on Podman (label `factory.tests`).
+Backend rules: package versions only in `Directory.Packages.props`; warnings are errors; containers (`Orchestrator`, `AgentRunner`, `Verification`, `Scm`) reference only `Factory.Domain` and `Factory.Data` — `tests/Factory.Architecture.Tests` enforces this, update its table when adding a project. Schema changes go into a new `src/Factory.Data/Migrations/V000N__name.sql`, never into an applied one; new status values need both the CHECK and `DbValues`. DB tests use Testcontainers on Podman (label `factory.tests`, shared fixture in `tests/Factory.Testing`). Logging uses `[LoggerMessage]` source-generated methods (CA1848 is an error).
 
 ## Working rules
 

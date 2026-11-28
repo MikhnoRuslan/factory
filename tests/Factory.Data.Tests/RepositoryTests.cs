@@ -1,4 +1,5 @@
 using Factory.Domain;
+using Factory.Testing;
 using Npgsql;
 
 namespace Factory.Data.Tests;

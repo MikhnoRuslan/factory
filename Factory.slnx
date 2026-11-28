@@ -12,6 +12,7 @@
     <Project Path="tests/Factory.Architecture.Tests/Factory.Architecture.Tests.csproj" />
     <Project Path="tests/Factory.Api.Tests/Factory.Api.Tests.csproj" />
     <Project Path="tests/Factory.Data.Tests/Factory.Data.Tests.csproj" />
+    <Project Path="tests/Factory.Testing/Factory.Testing.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />
