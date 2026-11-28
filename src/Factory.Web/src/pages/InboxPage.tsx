@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '../api/context'
 import type { Task, WaitingKind } from '../api/types'
@@ -6,23 +6,24 @@ import { WaitingPanel } from '../components/HumanActions'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { ErrorBox, Loading } from '../components/ui'
 import { formatAgo } from '../domain/format'
-import { WAITING_LABEL, inboxItems } from '../domain/task'
+import { waitingLabel, inboxItems } from '../domain/task'
 import { useNow } from '../hooks/useNow'
 import { useUrlPagination } from '../hooks/usePagination'
 import { Pagination } from '../components/Pagination'
 
 type Filter = 'all' | WaitingKind
 
-const FILTERS: { id: Filter; label: string }[] = [
-  { id: 'all', label: 'Все' },
-  { id: 'stop', label: 'STOP' },
-  { id: 'answers', label: 'Вопросы' },
-  { id: 'plan_approval', label: 'Планы' },
-  { id: 'pr_review', label: 'PR' },
-]
+const FILTERS = [
+  { id: 'all', label: 'inbox.tabAll' },
+  { id: 'stop', label: 'inbox.tabStop' },
+  { id: 'answers', label: 'inbox.tabQuestions' },
+  { id: 'plan_approval', label: 'inbox.tabPlans' },
+  { id: 'pr_review', label: 'inbox.tabPr' },
+] as const satisfies readonly { id: Filter; label: string }[]
 
 export function InboxPage() {
-  usePageTitle('Inbox')
+  const { t } = useTranslation()
+  usePageTitle(t('inbox.title'))
   const tasksQ = useQuery((api) => api.listTasks())
   const projectsQ = useQuery((api) => api.listProjects())
   const [params, setParams] = useSearchParams()
@@ -33,8 +34,9 @@ export function InboxPage() {
     setParams({ ...(f !== 'all' && { filter: f }), ...(f === filter && page && { page }), ...(task && { task }) })
   const now = useNow(30_000)
 
-  const items = useMemo(() => inboxItems(tasksQ.data ?? []), [tasksQ.data])
-  const visible: Task[] = items.filter((t) => filter === 'all' || t.waiting?.kind === filter)
+  // Not memoized: the PR-review summary is translated inside inboxItems and must follow a language switch.
+  const items = inboxItems(tasksQ.data ?? [])
+  const visible: Task[] = items.filter((x) => filter === 'all' || x.waiting?.kind === filter)
   // Turning the page drops the selection, so the detail pane follows the page being shown.
   const listPage = useUrlPagination(visible, 'page', { resets: ['task'] })
 
@@ -42,8 +44,8 @@ export function InboxPage() {
   if (!tasksQ.data || !projectsQ.data) return <main className="main"><Loading /></main>
 
   // The detail pane only shows an item of the current filter; otherwise it falls back to the first one.
-  const selected = visible.find((t) => t.id === params.get('task')) ?? listPage.items[0]
-  const count = (f: Filter) => items.filter((t) => f === 'all' || t.waiting?.kind === f).length
+  const selected = visible.find((x) => x.id === params.get('task')) ?? listPage.items[0]
+  const count = (f: Filter) => items.filter((x) => f === 'all' || x.waiting?.kind === f).length
   const projectName = (id: string) => projectsQ.data?.find((p) => p.id === id)?.name ?? id
 
   return (
@@ -53,31 +55,31 @@ export function InboxPage() {
           <div className="tabs" role="tablist" style={{ padding: '0 8px', marginBottom: 0 }}>
             {FILTERS.map((f) => (
               <button key={f.id} role="tab" aria-selected={filter === f.id} className={`tab${filter === f.id ? ' active' : ''}`} onClick={() => select(f.id)}>
-                {f.label} <span className="count">{count(f.id)}</span>
+                {t(f.label)} <span className="count">{count(f.id)}</span>
               </button>
             ))}
           </div>
-          {visible.length === 0 && <div className="empty">Здесь ничего не ждёт вас</div>}
-          {listPage.items.map((t) => {
-            const kind = t.waiting!.kind
+          {visible.length === 0 && <div className="empty">{t('inbox.empty')}</div>}
+          {listPage.items.map((item) => {
+            const kind = item.waiting!.kind
             return (
               <div
-                key={t.id}
-                className={`inbox-item${t.id === selected?.id ? ' selected' : ''}`}
+                key={item.id}
+                className={`inbox-item${item.id === selected?.id ? ' selected' : ''}`}
                 role="button"
                 tabIndex={0}
-                onClick={() => select(filter, t.id)}
-                onKeyDown={(e) => { if (e.key === 'Enter') select(filter, t.id) }}
+                onClick={() => select(filter, item.id)}
+                onKeyDown={(e) => { if (e.key === 'Enter') select(filter, item.id) }}
               >
                 <span className={`st ${kind === 'stop' ? 'failed' : kind === 'pr_review' ? 'done' : 'waiting'}`} aria-hidden style={{ marginTop: 2 }} />
                 <div className="grow">
                   <div className="row">
-                    <span className={`inbox-kind${kind === 'stop' ? ' stop' : ''}`}>{WAITING_LABEL[kind]}</span>
-                    <span className="spacer faint" style={{ fontSize: 12 }}>{formatAgo(t.waiting!.since, now)}</span>
+                    <span className={`inbox-kind${kind === 'stop' ? ' stop' : ''}`}>{waitingLabel(kind)}</span>
+                    <span className="spacer faint" style={{ fontSize: 12 }}>{formatAgo(item.waiting!.since, now)}</span>
                   </div>
-                  <div className="title"><span className="mono faint">{t.id}</span> {t.title}</div>
-                  <div className="reason">{t.waiting!.summary}</div>
-                  <div className="faint" style={{ fontSize: 12 }}>{projectName(t.projectId)}</div>
+                  <div className="title"><span className="mono faint">{item.id}</span> {item.title}</div>
+                  <div className="reason">{item.waiting!.summary}</div>
+                  <div className="faint" style={{ fontSize: 12 }}>{projectName(item.projectId)}</div>
                 </div>
               </div>
             )
@@ -89,24 +91,24 @@ export function InboxPage() {
             <div className="stack" style={{ maxWidth: 820 }}>
               <div className="page-head" style={{ marginBottom: 0 }}>
                 <h1><span className="mono faint">{selected.id}</span> {selected.title}</h1>
-                <div className="actions"><Link className="btn" to={`/tasks/${selected.id}`}>Открыть задачу</Link></div>
+                <div className="actions"><Link className="btn" to={`/tasks/${selected.id}`}>{t('inbox.openTask')}</Link></div>
               </div>
-              <div className="subtitle">{projectName(selected.projectId)} · {selected.source === 'manual' ? 'ручная задача' : selected.source === 'jira' ? 'из Jira' : 'из GitHub'}</div>
+              <div className="subtitle">{projectName(selected.projectId)} · {selected.source === 'manual' ? t('inbox.sourceManual') : selected.source === 'jira' ? t('inbox.sourceJira') : t('inbox.sourceGithub')}</div>
               <div className="card">
-                <div className="card-head">{WAITING_LABEL[selected.waiting!.kind]}</div>
+                <div className="card-head">{waitingLabel(selected.waiting!.kind)}</div>
                 <div className="card-body">
                   {selected.waiting!.kind === 'pr_review'
-                    ? <div className="stack"><div>{selected.waiting!.summary}</div><div><a className="btn primary" href={selected.prUrl ?? '#'}>Открыть PR</a></div></div>
+                    ? <div className="stack"><div>{selected.waiting!.summary}</div><div><a className="btn primary" href={selected.prUrl ?? '#'}>{t('inbox.openPr')}</a></div></div>
                     : <WaitingPanel key={`${selected.id}-${selected.waiting!.since}`} task={selected} />}
                 </div>
               </div>
               <div className="card">
-                <div className="card-head">Задача</div>
+                <div className="card-head">{t('inbox.task')}</div>
                 <div className="card-body muted">{selected.description}</div>
               </div>
             </div>
           ) : (
-            <div className="empty">Выберите элемент слева</div>
+            <div className="empty">{t('inbox.selectItem')}</div>
           )}
         </div>
       </div>

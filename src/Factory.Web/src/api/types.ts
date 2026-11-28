@@ -15,7 +15,37 @@ export interface Project {
   scm: Scm
   mergePolicy: MergePolicy
   maxParallel: number
+  repoUrl: string
+  defaultBranch: string
 }
+
+/** What the factory found in a repository before connecting it (ADR-0009, ADR-0013). */
+export interface RepositoryInfo {
+  repoUrl: string
+  scm: Scm
+  /** Suggested project name: the repository name. */
+  name: string
+  defaultBranch: string
+  branches: string[]
+  /** `.factory/factory.yaml` exists: its profile is imported instead of the default one. */
+  hasFactoryProfile: boolean
+  /** `AGENTS.md` in the repository root, passed to agents as rules (ADR-0010). */
+  hasAgentsMd: boolean
+}
+
+export interface NewProjectInput {
+  repoUrl: string
+  name: string
+  color: string
+  defaultBranch: string
+  /** `repo` imports `.factory/` from the repository; `default` creates the factory's default profile. */
+  profileSource: 'repo' | 'default'
+  mergePolicy: MergePolicy
+  maxParallel: number
+}
+
+/** Why a task waits in the queue; the UI renders it in the current language. */
+export type QueueReason = { code: 'no_free_slot'; running: number; capacity: number } | { code: 'waiting_for_slot' }
 
 export type TaskStatus = 'queued' | 'running' | 'waiting_human' | 'paused' | 'done' | 'stopped' | 'cancelled'
 
@@ -95,7 +125,8 @@ export interface WaitingInfo {
   decision?: DecisionContext
 }
 
-export type TaskOutcome = 'merged' | 'pr_open' | 'stopped' | 'cancelled'
+/** `branch_ready`: acceptance passed and the branch is pushed, but Publish PR is off in the profile. */
+export type TaskOutcome = 'merged' | 'pr_open' | 'branch_ready' | 'stopped' | 'cancelled'
 
 export interface Task {
   id: TaskId
@@ -110,7 +141,7 @@ export interface Task {
   fixCount: number
   steps: StepRun[]
   waiting?: WaitingInfo
-  queueReason?: string
+  queueReason?: QueueReason
   outcome?: TaskOutcome
   stopReason?: string
   prUrl?: string
@@ -126,7 +157,23 @@ export interface LogLine {
 
 export type GateStatus = 'pass' | 'fail' | 'skipped' | 'baseline'
 
+/** Stable gate id: the UI keys on it, while `name` is display data. */
+export type GateKind =
+  | 'build' | 'unit' | 'integration' | 'property' | 'mutation' | 'coverage' | 'lint'
+  | 'sast' | 'sca' | 'secrets' | 'security_review' | 'policies'
+
+/** Acceptance gate in the profile: test gates can be disabled, security gates are mandatory (ADR-0011). */
+export interface GateSetting {
+  kind: GateKind
+  group: 'tests' | 'security'
+  enabled: boolean
+  mandatory: boolean
+  /** Only the agent gate (security review) runs on a model. */
+  model?: string
+}
+
 export interface Gate {
+  kind: GateKind
   name: string
   group: 'build' | 'tests' | 'security'
   status: GateStatus
@@ -165,14 +212,21 @@ export interface StepSetting {
   effort?: 'low' | 'medium' | 'high' | 'xhigh'
 }
 
+/** Pipeline stage a step belongs to (the zones of the "How the factory works" diagram). */
+export type Stage = 'preparation' | 'production' | 'acceptance' | 'release'
+
 export interface CustomStep {
   id: string
   name: string
   kind: 'agent' | 'command'
+  stage: Stage
+  /** A built-in step of the same stage; the custom step runs right after it. */
   after: StepKind
   model?: string
   prompt?: string
   run?: string
+  /** Shown on hover; when empty the UI shows a generic text for custom steps. */
+  description?: string
   enabled: boolean
 }
 
@@ -182,6 +236,7 @@ export interface Profile {
   steps: StepSetting[]
   customSteps: CustomStep[]
   thresholds: { mutation: number; coverage: number; maxRounds: number; maxFixes: number }
+  gates: GateSetting[]
   release: { merge: MergePolicy; reviewers: string[] }
   maxParallel: number
   repoChange?: { detectedAt: number; diff: string }
@@ -212,6 +267,8 @@ export interface DailyStat {
   tokensCodex: number
   merged: number
   prOpen: number
+  /** Finished without a PR because Publish PR is off. */
+  branchReady: number
   stopped: number
 }
 
@@ -233,13 +290,32 @@ export type LiveEvent =
   | { type: 'profile_updated'; projectId: ProjectId }
   | { type: 'eval_updated'; runId: string }
 
+export type ValidationCode =
+  | 'range'
+  | 'fundamental_step'
+  | 'reviewer_login'
+  | 'name_required'
+  | 'name_format'
+  | 'name_unique'
+  | 'unknown_step'
+  | 'after_outside_stage'
+  | 'gate_mandatory'
+  | 'prompt_required'
+  | 'command_required'
+  | 'project_unknown'
+
+/** A profile field error as a code; the UI renders it in the current language. */
 export interface ProfileValidationError {
   path: string
-  message: string
+  code: ValidationCode
+  params?: Record<string, string | number>
 }
 
 export interface FactoryApi {
   listProjects(): Promise<Project[]>
+  /** Reads the repository through the SCM token configured on the server; throws when it is unreachable. */
+  inspectRepository(repoUrl: string): Promise<RepositoryInfo>
+  createProject(input: NewProjectInput): Promise<Project>
   listTasks(): Promise<Task[]>
   getTask(id: TaskId): Promise<Task | undefined>
   getLogs(id: TaskId): Promise<LogLine[]>

@@ -1,0 +1,23 @@
+// Strings of the analytics area.
+export const analytics = {
+  title: 'Analytics',
+  period: 'Period',
+  days: '{{n}} d',
+  tasksFinished: 'Tasks finished',
+  overDays: 'over {{days}} d',
+  reachPr: 'Reach a PR',
+  stopped_one: '{{count}} stopped',
+  stopped_other: '{{count}} stopped',
+  tokens: 'Tokens',
+  perDay: '{{avg}} per day on average',
+  tokensPerTask: 'Tokens per task',
+  finishedTasks: 'finished tasks',
+  tokensPerDay: 'Tokens per day',
+  tokensUnit: 'tokens',
+  byOutcome: 'Tasks by outcome',
+  tasksUnit: 'tasks',
+  merged: 'Merged',
+  prAwaiting: 'PR awaiting review',
+  branchReadySeries: 'Branch, no PR',
+  stoppedSeries: 'Stopped',
+}

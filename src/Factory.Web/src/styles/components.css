@@ -197,3 +197,100 @@ button { font: inherit; }
 .pager-btn:disabled { opacity: .4; cursor: default; }
 .pager-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pager-gap { color: var(--text-3); padding: 0 2px; }
+
+/* Connect a project */
+.nav-section { display: flex; align-items: center; }
+.nav-section-action { margin-left: auto; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 4px; color: var(--text-3); font-size: 15px; line-height: 1; text-decoration: none; }
+.nav-section-action:hover { background: var(--surface-2); color: var(--text); }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.checklist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.checklist li { position: relative; padding-left: 22px; }
+.checklist li::before { position: absolute; left: 0; top: 0; width: 16px; text-align: center; font-weight: 700; }
+.checklist li.ok::before { content: "✓"; color: var(--st-done); }
+.checklist li.warn::before { content: "!"; color: var(--st-waiting); }
+.swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+.swatch { position: relative; width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; box-shadow: inset 0 0 0 2px var(--surface); }
+.swatch:has(input:checked) { border-color: var(--text); }
+.swatch:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+fieldset.field { border: 0; margin: 0; padding: 0; min-width: 0; }
+fieldset.field > legend { padding: 0; margin-bottom: 4px; }
+.radio-segmented label { cursor: pointer; }
+.radio-segmented label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.field .radio-row, .radio-row { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--text); font-weight: 400; cursor: pointer; }
+.radio-row input:disabled + span { color: var(--text-3); cursor: default; }
+.radio-segmented label { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; background: var(--surface); color: var(--text-2); font-size: 12px; }
+.radio-segmented label + label { border-left: 1px solid var(--border); }
+.radio-segmented label.active { background: var(--surface-3); color: var(--text); font-weight: 500; }
+
+/* Language switcher in the top bar */
+.lang-select { width: auto; height: 28px; }
+
+/* Project settings: steps grouped by stage */
+/* No overflow clipping: step tooltips must be able to leave the card. */
+.stage > .stage-head { border-radius: 8px 8px 0 0; }
+.stage.collapsed > .stage-head { border-radius: 8px; }
+.stage-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.stage-head:hover { background: var(--surface-2); }
+.stage-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.stage-head .chevron { display: inline-block; width: 12px; color: var(--text-3); transition: transform .15s ease; transform: rotate(90deg); }
+.stage.collapsed .stage-head .chevron { transform: rotate(0deg); }
+.stage-title { font-weight: 600; }
+.stage:not(.collapsed) .stage-head { border-bottom: 1px solid var(--border); }
+.stage .step-row:last-child, .stage .custom-row:last-child .step-row { border-bottom: none; }
+.custom-row { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.custom-row.invalid { box-shadow: inset 3px 0 0 var(--st-failed); }
+.custom-editor { padding: 4px 12px 12px; border-bottom: 1px solid var(--border); }
+.chip.custom { background: var(--surface-3); color: var(--text-2); }
+.row-actions { justify-content: flex-end; gap: 2px; }
+.btn.sm { height: 24px; padding: 0 8px; font-size: 12px; }
+.icon-btn.danger:hover { color: var(--st-failed); }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.add-step { border-color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .stage-head .chevron { transition: none; } }
+
+/* Acceptance gates and release settings inside their stage */
+.gates { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px 12px 28px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.gates-note { font-size: 12px; color: var(--text-3); }
+.gate-group { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.gate-group-head { display: flex; align-items: baseline; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.gate-group-title { font-weight: 600; }
+.gate-row { display: grid; grid-template-columns: 1fr 180px 44px; gap: 10px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.gate-row:last-child { border-bottom: none; }
+.threshold { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.threshold .input { width: 72px; }
+.verdict { margin: 0; padding: 8px 10px 8px 26px; font-size: 12px; color: var(--text-2); display: flex; flex-direction: column; gap: 2px; }
+.release-grid { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: start; }
+@media (max-width: 720px) { .release-grid { grid-template-columns: 1fr; } .gate-row { grid-template-columns: 1fr 120px 44px; } }
+
+/* Visually hidden inputs (.sr-only, position: absolute) must stay inside the scrolling area:
+   positioned against the body they stretch the document and add a second scrollbar. */
+.main { position: relative; }
+.radio-segmented label { position: relative; }
+
+/* Row tooltip: the whole row is the trigger (hover or focus inside it) */
+.tip-row { position: relative; }
+.tip-bubble {
+  position: absolute; left: 12px; top: calc(100% - 4px); z-index: 30; width: max-content; max-width: 360px;
+  padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text);
+  font: 400 12px/1.4 var(--font); white-space: normal; text-align: left; box-shadow: 0 4px 16px rgb(0 0 0 / 18%);
+  opacity: 0; visibility: hidden; transition: opacity .12s ease .3s; pointer-events: none;
+}
+.tip-row:hover > .tip-bubble, .tip-row:focus-visible > .tip-bubble { opacity: 1; visibility: visible; }
+.tip-row.over-control > .tip-bubble { opacity: 0; visibility: hidden; transition: none; }
+.tip-row.up > .tip-bubble { top: auto; bottom: calc(100% - 4px); }
+/* Following the cursor: just below-right of it, flipped near the right and bottom edges. */
+.tip-row.at-cursor > .tip-bubble { left: var(--tip-x); top: calc(var(--tip-y) + 18px); bottom: auto; transition: opacity .12s ease .3s; }
+.tip-row.at-cursor.up > .tip-bubble { top: calc(var(--tip-y) - 10px); transform: translateY(-100%); }
+.tip-row.at-cursor.flip-x > .tip-bubble { transform: translateX(-100%); }
+.tip-row.at-cursor.up.flip-x > .tip-bubble { transform: translate(-100%, -100%); }
+.tip-row.dismissed > .tip-bubble { opacity: 0; visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .tip-bubble { transition: none; } }
+fieldset.release-grid { border: 0; margin: 0; padding: 0; min-width: 0; }
+fieldset.release-grid:disabled { opacity: .55; }
+
+/* Hints on small elements share the tooltip bubble */
+.hint-host { position: relative; display: inline-flex; align-items: center; }
+.hint-host > .tip-bubble { left: 0; top: calc(100% + 6px); }
+.hint-host.end > .tip-bubble { left: auto; right: 0; }
+.hint-host:hover > .tip-bubble, .hint-host:focus-within > .tip-bubble { opacity: 1; visibility: visible; }
+.nav-section > .hint-host { margin-left: auto; }

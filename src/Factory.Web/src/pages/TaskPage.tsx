@@ -1,17 +1,21 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import { useApi, useQuery } from '../api/context'
-import type { AcceptanceReport, Task } from '../api/types'
+import type { AcceptanceReport, GateKind, Task } from '../api/types'
 import { WaitingPanel } from '../components/HumanActions'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { LogView } from '../components/LogView'
 import { useToast } from '../components/toast-context'
 import { Chip, ErrorBox, ExecutorChip, Loading, StatusIcon, StepIcon } from '../components/ui'
-import { formatAgo, formatDuration, formatTokens } from '../domain/format'
-import { STATUS_LABEL, WAITING_LABEL, isFinished, tokensBy, totalTokens } from '../domain/task'
+import { formatAgoPhrase, formatDuration, formatTokens } from '../domain/format'
+import { statusLabel, stepDetail, waitingLabel, isFinished, tokensBy, totalTokens, stepName, stepDescription } from '../domain/task'
+import { TipRow } from '../components/Tooltip'
+import i18n, { errorText } from '../i18n'
 import { useNow } from '../hooks/useNow'
 
 export function TaskPage() {
+  const { t } = useTranslation()
   const { id = '' } = useParams()
   const api = useApi()
   const toast = useToast()
@@ -23,17 +27,17 @@ export function TaskPage() {
   const [selectedStep, setSelectedStep] = useState<string | null>(null)
   const now = useNow()
   const task = taskQ.data
-  usePageTitle(task ? `${task.id} · ${task.title}` : id, { label: 'Задачи', to: '/tasks' })
+  usePageTitle(task ? `${task.id} · ${task.title}` : id, { label: t('task.crumb'), to: '/tasks' })
 
   if (taskQ.error) return <main className="main"><ErrorBox error={taskQ.error} /></main>
   if (taskQ.loading && !task) return <main className="main"><Loading /></main>
-  if (!task) return <main className="main"><div className="empty">Задача {id} не найдена. <Link to="/tasks">Все задачи</Link></div></main>
+  if (!task) return <main className="main"><div className="empty">{t('task.notFound', { id })} <Link to="/tasks">{t('task.allTasks')}</Link></div></main>
 
   const project = projectsQ.data?.find((p) => p.id === task.projectId)
   const limits = profileQ.data?.thresholds
   const logs = (logsQ.data ?? []).filter((l) => !selectedStep || l.stepId === selectedStep)
   const act = async (fn: () => Promise<void>, message: string) => {
-    try { await fn(); toast(message) } catch (e) { toast(e instanceof Error ? e.message : String(e)) }
+    try { await fn(); toast(message) } catch (e) { toast(errorText(e)) }
   }
 
   return (
@@ -41,21 +45,21 @@ export function TaskPage() {
       <div className="page-head">
         <StatusIcon status={task.status} />
         <h1><span className="mono faint">{task.id}</span> {task.title}</h1>
-        <Chip tone={task.status === 'done' ? 'done' : task.status === 'cancelled' ? 'failed' : task.status === 'waiting_human' ? 'human' : 'neutral'}>{STATUS_LABEL[task.status]}</Chip>
+        <Chip tone={task.status === 'done' ? 'done' : task.status === 'cancelled' ? 'failed' : task.status === 'waiting_human' ? 'human' : 'neutral'}>{statusLabel(task.status)}</Chip>
         <div className="actions">
-          {(task.status === 'running' || task.status === 'queued') && <button className="btn" onClick={() => act(() => api.pauseTask(task.id), 'Пауза: текущий шаг дойдёт до конца')}>Пауза</button>}
-          {task.status === 'paused' && <button className="btn" onClick={() => act(() => api.resumeTask(task.id), 'Задача продолжена')}>Продолжить</button>}
+          {(task.status === 'running' || task.status === 'queued') && <button className="btn" onClick={() => act(() => api.pauseTask(task.id), t('task.paused'))}>{t('task.pause')}</button>}
+          {task.status === 'paused' && <button className="btn" onClick={() => act(() => api.resumeTask(task.id), t('task.resumed'))}>{t('task.resume')}</button>}
           {!isFinished(task) && (
-            <button className="btn danger" onClick={() => { if (window.confirm(`Отменить задачу ${task.id}?`)) void act(() => api.cancelTask(task.id), 'Задача отменена') }}>Отменить</button>
+            <button className="btn danger" onClick={() => { if (window.confirm(t('task.cancelConfirm', { id: task.id }))) void act(() => api.cancelTask(task.id), t('task.cancelled')) }}>{t('task.cancel')}</button>
           )}
-          {task.prUrl && <a className="btn primary" href={task.prUrl}>Открыть PR</a>}
+          {task.prUrl && <a className="btn primary" href={task.prUrl}>{t('task.openPr')}</a>}
         </div>
       </div>
 
       {task.waiting && (
         <div className={`banner ${task.waiting.kind === 'stop' ? 'stop' : 'waiting'}`} style={{ marginBottom: 16 }}>
           <div className="grow">
-            <div className="banner-title" style={{ marginBottom: 8 }}>Ждёт вас: {WAITING_LABEL[task.waiting.kind]}</div>
+            <div className="banner-title" style={{ marginBottom: 8 }}>{t('task.waitingForYou', { kind: waitingLabel(task.waiting.kind) })}</div>
             <WaitingPanel key={`${task.id}-${task.waiting.since}`} task={task} />
           </div>
         </div>
@@ -65,14 +69,15 @@ export function TaskPage() {
       <div className="task-layout">
         <div className="stack">
           <div className="card">
-            <div className="card-head">Шаги <span className="spacer faint">клик по шагу фильтрует лог</span></div>
+            <div className="card-head">{t('task.steps')} <span className="spacer faint">{t('task.stepsHint')}</span></div>
             <div className="card-body timeline" style={{ padding: 6 }}>
-              {task.steps.length === 0 && <div className="empty">Задача ещё не начата{task.queueReason ? `: ${task.queueReason}` : ''}</div>}
+              {task.steps.length === 0 && <div className="empty">{task.queueReason ? t('task.notStartedReason', { reason: queueReasonText(task.queueReason) }) : t('task.notStarted')}</div>}
               {task.steps.map((s) => {
                 const duration = s.startedAt ? (s.finishedAt ?? (s.state === 'running' ? now : s.startedAt)) - s.startedAt : 0
                 return (
-                  <div
+                  <TipRow
                     key={s.id}
+                    text={stepDescription(s)}
                     className={`tl-item${selectedStep === s.id ? ' selected' : ''}`}
                     role="button"
                     tabIndex={0}
@@ -81,9 +86,8 @@ export function TaskPage() {
                   >
                     <StepIcon state={s.state} />
                     <div className="tl-name">
-                      <ExecutorChip executor={s.executor}>{s.name}</ExecutorChip>
-                      {s.round && !s.fix && <span className="faint">раунд {s.round}</span>}
-                      {s.fix && <span className="faint">фикс {s.fix}</span>}
+                      <ExecutorChip executor={s.executor}>{stepName(s)}</ExecutorChip>
+                      {(s.round || s.fix) && <span className="faint">{stepDetail(s)}</span>}
                       {s.verdict && <span className="tl-verdict">{s.verdict}</span>}
                     </div>
                     <div className="tl-meta">
@@ -91,7 +95,7 @@ export function TaskPage() {
                       <span className="mono">{duration > 0 ? formatDuration(duration) : '—'}</span>
                       <span className="mono" style={{ minWidth: 48, textAlign: 'right' }}>{s.tokens > 0 ? formatTokens(s.tokens) : '—'}</span>
                     </div>
-                  </div>
+                  </TipRow>
                 )
               })}
             </div>
@@ -99,8 +103,8 @@ export function TaskPage() {
 
           <div className="card">
             <div className="card-head">
-              Лог агента {selectedStep && <span className="chip neutral">только выбранный шаг</span>}
-              {selectedStep && <button className="btn ghost spacer" onClick={() => setSelectedStep(null)}>Показать всё</button>}
+              {t('task.log')} {selectedStep && <span className="chip neutral">{t('task.selectedStepOnly')}</span>}
+              {selectedStep && <button className="btn ghost spacer" onClick={() => setSelectedStep(null)}>{t('task.showAll')}</button>}
             </div>
             <div className="card-body"><LogView lines={logs} /></div>
           </div>
@@ -110,21 +114,21 @@ export function TaskPage() {
 
         <div className="stack">
           <div className="card">
-            <div className="card-head">Сводка</div>
+            <div className="card-head">{t('task.summary')}</div>
             <div className="card-body stack" style={{ gap: 8 }}>
-              <Row label="Проект">{project ? <Link to={`/projects/${project.id}`}>{project.name}</Link> : task.projectId}</Row>
-              <Row label="Источник">{task.source === 'manual' ? 'ручная' : task.source === 'jira' ? 'Jira' : 'GitHub'}</Row>
-              <Row label="Создана">{formatAgo(task.createdAt, now)} назад</Row>
-              <Row label="Раунд критика">{task.criticRound > 0 ? `${task.criticRound}${limits ? ` из ${limits.maxRounds}` : ''}` : '—'}</Row>
-              <Row label="Фиксы">{task.fixCount > 0 ? `${task.fixCount}${limits ? ` из ${limits.maxFixes}` : ''}` : '—'}</Row>
-              <Row label="Токены"><span className="mono">{formatTokens(totalTokens(task))}</span></Row>
+              <Row label={t('task.project')}>{project ? <Link to={`/projects/${project.id}`}>{project.name}</Link> : task.projectId}</Row>
+              <Row label={t('task.source')}>{t(`source.${task.source}`)}</Row>
+              <Row label={t('task.created')}>{formatAgoPhrase(task.createdAt, now)}</Row>
+              <Row label={t('task.criticRound')}>{task.criticRound > 0 ? (limits ? t('task.nOfMax', { n: task.criticRound, max: limits.maxRounds }) : task.criticRound) : '—'}</Row>
+              <Row label={t('task.fixes')}>{task.fixCount > 0 ? (limits ? t('task.nOfMax', { n: task.fixCount, max: limits.maxFixes }) : task.fixCount) : '—'}</Row>
+              <Row label={t('task.tokens')}><span className="mono">{formatTokens(totalTokens(task))}</span></Row>
               <Row label="· Claude"><span className="mono">{formatTokens(tokensBy(task, 'claude'))}</span></Row>
               <Row label="· Codex"><span className="mono">{formatTokens(tokensBy(task, 'codex'))}</span></Row>
             </div>
           </div>
           <RoundsCard task={task} />
           <div className="card">
-            <div className="card-head">Описание</div>
+            <div className="card-head">{t('task.description')}</div>
             <div className="card-body muted">{task.description}</div>
           </div>
         </div>
@@ -138,18 +142,19 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 function RoundsCard({ task }: { task: Task }) {
+  const { t } = useTranslation()
   const critics = task.steps.filter((s) => s.kind === 'critic' && s.state !== 'running')
   if (critics.length === 0) return null
   return (
     <div className="card">
-      <div className="card-head">Раунды критика</div>
+      <div className="card-head">{t('task.rounds')}</div>
       <div className="card-body stack" style={{ gap: 6 }}>
         {critics.map((c) => {
           const accepted = c.verdict?.startsWith('accept')
           return (
             <div key={c.id} className="row">
               <span className={`st ${accepted ? 'done' : 'failed'}`} aria-hidden />
-              <span>{c.fix ? `фикс ${c.fix}` : `round-${c.round ?? '?'}`}</span>
+              <span>{c.fix ? t('step.fix', { n: c.fix }) : t('step.round', { n: c.round ?? '?' })}</span>
               <span className="faint">{c.verdict}</span>
             </div>
           )
@@ -159,32 +164,39 @@ function RoundsCard({ task }: { task: Task }) {
   )
 }
 
-/** Badge colour comes from the recorded gate result, not from thresholds guessed in the UI. */
-function gateTone(report: AcceptanceReport, namePrefix: string): 'done' | 'failed' | 'neutral' {
-  const gate = report.gates.find((g) => g.name.startsWith(namePrefix))
+/** Queue reasons arrive as codes; the text follows the interface language. */
+function queueReasonText(reason: NonNullable<Task['queueReason']>): string {
+  return reason.code === 'no_free_slot'
+    ? i18n.t('queue.no_free_slot', { running: reason.running, capacity: reason.capacity })
+    : i18n.t('queue.waiting_for_slot')
+}
+
+/** Badge colour comes from the recorded gate result (found by its stable kind, not its display name). */
+function gateTone(report: AcceptanceReport, kind: GateKind): 'done' | 'failed' | 'neutral' {
+  const gate = report.gates.find((g) => g.kind === kind)
   return gate?.status === 'pass' ? 'done' : gate?.status === 'fail' ? 'failed' : 'neutral'
 }
 
 function AcceptanceCard({ report }: { report: AcceptanceReport }) {
+  const { t } = useTranslation()
   const tone = { pass: 'done', fail: 'failed', skipped: 'neutral', baseline: 'neutral' } as const
-  const label = { pass: 'прошёл', fail: 'не прошёл', skipped: 'выключен', baseline: 'как на main' }
   return (
     <div className="card">
       <div className="card-head">
-        Отчёт приёмки · итерация {report.iteration}
+        {t('task.acceptance.title', { n: report.iteration })}
         <span className="spacer row">
-          <Chip tone={gateTone(report, 'Покрытие')}>покрытие новых строк {report.newLineCoverage}%</Chip>
-          <Chip tone={gateTone(report, 'Mutation')}>mutation {report.mutationScore}%</Chip>
+          <Chip tone={gateTone(report, 'coverage')}>{t('task.acceptance.coverage', { v: `${report.newLineCoverage}%` })}</Chip>
+          <Chip tone={gateTone(report, 'mutation')}>{t('task.acceptance.mutation', { v: `${report.mutationScore}%` })}</Chip>
         </span>
       </div>
       <table className="list">
-        <thead><tr><th>Гейт</th><th>Группа</th><th>Результат</th><th>Детали</th><th className="num">Время</th></tr></thead>
+        <thead><tr><th>{t('task.acceptance.gate')}</th><th>{t('task.acceptance.group')}</th><th>{t('task.acceptance.result')}</th><th>{t('task.acceptance.details')}</th><th className="num">{t('task.acceptance.time')}</th></tr></thead>
         <tbody>
           {report.gates.map((g) => (
             <tr key={g.name} style={{ cursor: 'default' }}>
               <td>{g.name}</td>
-              <td className="muted">{g.group === 'security' ? 'security' : g.group === 'build' ? 'сборка' : 'тесты'}</td>
-              <td><Chip tone={tone[g.status]}>{label[g.status]}</Chip></td>
+              <td className="muted">{t(`task.acceptance.groups.${g.group}`)}</td>
+              <td><Chip tone={tone[g.status]}>{t(`task.acceptance.results.${g.status}`)}</Chip></td>
               <td className="muted">{g.detail}</td>
               <td className="num mono">{g.durationSec > 0 ? formatDuration(g.durationSec * 1000) : '—'}</td>
             </tr>
@@ -193,7 +205,7 @@ function AcceptanceCard({ report }: { report: AcceptanceReport }) {
       </table>
       {report.escapedMutants.length > 0 && (
         <div className="card-body">
-          <div className="label" style={{ marginBottom: 6 }}>Выжившие мутанты — уходят в контекст фикса</div>
+          <div className="label" style={{ marginBottom: 6 }}>{t('task.acceptance.escapedMutants')}</div>
           {report.escapedMutants.map((m) => (
             <div key={`${m.file}:${m.line}:${m.mutator}`} className="mono" style={{ fontSize: 12 }}>
               <span className="faint">{m.file}:{m.line}</span> {m.mutator} → {m.replacement}

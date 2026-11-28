@@ -4,6 +4,8 @@ const PORT = 4300
 
 export default defineConfig({
   testDir: './e2e',
+  // The dev server compiles on first load; parallel workers plus page reloads need more than 30 s.
+  timeout: 60_000,
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,

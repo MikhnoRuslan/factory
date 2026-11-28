@@ -1,8 +1,11 @@
 import { useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useQuery } from '../api/context'
 import { formatPercent, formatTokens } from '../domain/format'
 import { inboxItems } from '../domain/task'
+import { LANGUAGES, setLanguage, type Language } from '../i18n'
+import { Hint } from './Tooltip'
 import { useHotkeys } from '../hooks/useHotkeys'
 import { TitleContext, type PageTitle } from '../hooks/usePageTitle'
 import { useTheme } from '../hooks/useTheme'
@@ -10,6 +13,7 @@ import { ChartIcon, FlaskIcon, GearIcon, GridIcon, InboxIcon, ListIcon, MoonIcon
 import { Kbd, StatusIcon } from './ui'
 
 export function Layout() {
+  const { t } = useTranslation()
   const [title, setTitle] = useState<PageTitle>({ title: '' })
   const { theme, toggle } = useTheme()
   const navigate = useNavigate()
@@ -44,9 +48,10 @@ export function Layout() {
           <SearchBox inputRef={searchRef} />
           <div className="topbar-right">
             <LimitsWidget />
-            <button className="icon-btn" onClick={toggle} title="Сменить тему (T)" aria-label="Сменить тему">
+            <LanguageSwitcher />
+            <Hint text={t('nav.toggleThemeHint')} align="end"><button className="icon-btn" onClick={toggle} aria-label={t('nav.toggleTheme')}>
               {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
-            </button>
+            </button></Hint>
           </div>
         </header>
         <Outlet />
@@ -56,6 +61,7 @@ export function Layout() {
 }
 
 function Sidebar() {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const { data: tasks } = useQuery((api) => api.listTasks())
   const { data: projects } = useQuery((api) => api.listProjects())
@@ -63,20 +69,23 @@ function Sidebar() {
   const navClass = ({ isActive }: { isActive: boolean }) => `nav-item${isActive ? ' active' : ''}`
 
   return (
-    <aside className="sidebar" aria-label="Навигация">
+    <aside className="sidebar" aria-label={t('nav.navigation')}>
       <div className="brand"><span className="brand-mark">DF</span> Dark Factory</div>
       <button className="new-task" onClick={() => navigate('/tasks/new')}>
-        <span>+ Новая задача</span><Kbd>C</Kbd>
+        <span>{t('nav.newTask')}</span><Kbd>C</Kbd>
       </button>
       <NavLink className={navClass} to="/inbox">
-        <InboxIcon /> Inbox {waiting > 0 && <span className="badge-waiting" aria-label={`${waiting} ждут`}>{waiting}</span>}
+        <InboxIcon /> {t('nav.inbox')} {waiting > 0 && <span className="badge-waiting" aria-label={t('nav.waitingBadge', { count: waiting })}>{waiting}</span>}
       </NavLink>
-      <NavLink className={navClass} to="/" end><GridIcon /> Дашборд</NavLink>
-      <NavLink className={navClass} to="/tasks" end><ListIcon /> Все задачи <span className="count">{tasks?.length ?? ''}</span></NavLink>
-      <NavLink className={navClass} to="/analytics"><ChartIcon /> Аналитика</NavLink>
-      <NavLink className={navClass} to="/evals"><FlaskIcon /> Evals</NavLink>
+      <NavLink className={navClass} to="/" end><GridIcon /> {t('nav.dashboard')}</NavLink>
+      <NavLink className={navClass} to="/tasks" end><ListIcon /> {t('nav.allTasks')} <span className="count">{tasks?.length ?? ''}</span></NavLink>
+      <NavLink className={navClass} to="/analytics"><ChartIcon /> {t('nav.analytics')}</NavLink>
+      <NavLink className={navClass} to="/evals"><FlaskIcon /> {t('nav.evals')}</NavLink>
 
-      <div className="nav-section">Проекты</div>
+      <div className="nav-section">
+        {t('nav.projects')}
+        <Hint text={t('nav.connectProject')} align="end"><Link className="nav-section-action" to="/projects/new" aria-label={t('nav.connectProject')}>+</Link></Hint>
+      </div>
       {projects?.map((p) => {
         const active = tasks?.filter((t) => t.projectId === p.id && t.status === 'running').length ?? 0
         return (
@@ -87,38 +96,40 @@ function Sidebar() {
         )
       })}
 
-      <div className="sidebar-foot"><GearIcon /> Локальный режим · без входа</div>
+      <div className="sidebar-foot"><GearIcon /> {t('nav.localMode')}</div>
     </aside>
   )
 }
 
 function LimitsWidget() {
+  const { t } = useTranslation()
   const { data } = useQuery((api) => api.getLimits())
   if (!data) return null
   const near = data.claude.status !== 'allowed'
   const color = near ? 'var(--st-waiting)' : 'var(--ex-claude)'
   return (
-    <div className="limits" title="Лимиты подписок">
+    <Hint text={t('limits.title')} align="end"><div className="limits">
       <span className="limit">
-        <span className="chip claude"><span className="dot" />Claude</span> 5 ч
-        <span className="meter" role="meter" aria-valuenow={Math.round(data.claude.fiveHour * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="Claude, окно 5 часов">
+        <span className="chip claude"><span className="dot" />Claude</span> {t('limits.fiveHour')}
+        <span className="meter" role="meter" aria-valuenow={Math.round(data.claude.fiveHour * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={t('limits.fiveHourAria')}>
           <i style={{ width: formatPercent(data.claude.fiveHour), background: color }} />
         </span>
         {formatPercent(data.claude.fiveHour)}
       </span>
       <span className="limit">
-        7 дн
-        <span className="meter" role="meter" aria-valuenow={Math.round(data.claude.sevenDay * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="Claude, окно 7 дней">
+        {t('limits.sevenDay')}
+        <span className="meter" role="meter" aria-valuenow={Math.round(data.claude.sevenDay * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={t('limits.sevenDayAria')}>
           <i style={{ width: formatPercent(data.claude.sevenDay), background: 'var(--ex-claude)' }} />
         </span>
         {formatPercent(data.claude.sevenDay)}
       </span>
-      <span className="limit"><span className="chip codex"><span className="dot" />Codex</span> {formatTokens(data.codex.tokensToday)} ток. сегодня</span>
-    </div>
+      <span className="limit"><span className="chip codex"><span className="dot" />Codex</span> {t('limits.codexToday', { tokens: formatTokens(data.codex.tokensToday) })}</span>
+    </div></Hint>
   )
 }
 
 function SearchBox({ inputRef }: { inputRef: React.RefObject<HTMLInputElement | null> }) {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const { data: tasks } = useQuery((api) => api.listTasks())
   const [query, setQuery] = useState('')
@@ -149,8 +160,8 @@ function SearchBox({ inputRef }: { inputRef: React.RefObject<HTMLInputElement | 
         aria-autocomplete="list"
         aria-activedescendant={open && results[active] ? `search-option-${results[active].id}` : undefined}
         className="search-input"
-        placeholder="Поиск задачи…"
-        aria-label="Поиск задачи"
+        placeholder={t('nav.searchPlaceholder')}
+        aria-label={t('nav.search')}
         value={query}
         onChange={(e) => { setQuery(e.target.value); setOpen(true); setActive(0) }}
         onFocus={() => setOpen(true)}
@@ -164,7 +175,7 @@ function SearchBox({ inputRef }: { inputRef: React.RefObject<HTMLInputElement | 
       />
       <Kbd>Ctrl K</Kbd>
       {open && results.length > 0 && (
-        <div className="search-results" role="listbox" id="search-results" aria-label="Найденные задачи">
+        <div className="search-results" role="listbox" id="search-results" aria-label={t('nav.searchResults')}>
           {results.map((t, i) => (
             <div key={t.id} id={`search-option-${t.id}`} role="option" aria-selected={i === active} className={`search-result${i === active ? ' active' : ''}`} onMouseDown={() => go(t.id)}>
               <StatusIcon status={t.status} /><span className="mono faint">{t.id}</span>{t.title}
@@ -173,5 +184,15 @@ function SearchBox({ inputRef }: { inputRef: React.RefObject<HTMLInputElement | 
         </div>
       )}
     </div>
+  )
+}
+
+function LanguageSwitcher() {
+  const { t, i18n } = useTranslation()
+  return (
+    <Hint text={t('nav.language')} align="end"><select className="select sm lang-select" aria-label={t('nav.language')}
+      value={i18n.resolvedLanguage} onChange={(e) => setLanguage(e.target.value as Language)}>
+      {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
+    </select></Hint>
   )
 }

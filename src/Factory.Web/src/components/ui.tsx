@@ -1,6 +1,9 @@
+import { useTranslation } from 'react-i18next'
+import i18n, { errorText } from '../i18n'
+import { Hint } from './Tooltip'
 import type { ReactNode } from 'react'
 import type { Executor, StepState, TaskStatus } from '../api/types'
-import { EXECUTOR_LABEL, STATUS_LABEL, pipelineSegments } from '../domain/task'
+import { executorLabel, statusLabel, pipelineSegments, stepStateLabel } from '../domain/task'
 import type { Task } from '../api/types'
 
 const STEP_TO_ICON: Record<StepState, string> = {
@@ -23,7 +26,8 @@ const TASK_TO_ICON: Record<TaskStatus, string> = {
 }
 
 export function StatusIcon({ status, title }: { status: TaskStatus; title?: string }) {
-  return <span className={`st ${TASK_TO_ICON[status]}`} role="img" aria-label={title ?? STATUS_LABEL[status]} title={title ?? STATUS_LABEL[status]} />
+  const label = title ?? statusLabel(status)
+  return <Hint text={label}><span className={`st ${TASK_TO_ICON[status]}`} role="img" aria-label={label} /></Hint>
 }
 
 export function StepIcon({ state }: { state: StepState }) {
@@ -35,7 +39,7 @@ export function ExecutorChip({ executor, children }: { executor: Executor; child
   return (
     <span className={`chip ${cls}`}>
       <span className="dot" aria-hidden />
-      {children ?? EXECUTOR_LABEL[executor]}
+      {children ?? executorLabel(executor)}
     </span>
   )
 }
@@ -46,13 +50,13 @@ export function Chip({ tone = 'neutral', children }: { tone?: 'neutral' | 'done'
 
 export function Pipe({ task }: { task: Task }) {
   const segments = pipelineSegments(task)
-  const title = segments.map((s) => `${s.label}: ${s.state}`).join(' · ')
+  const title = segments.map((s) => `${s.label}: ${stepStateLabel(s.state)}`).join(' · ')
   return (
-    <div className="pipe" title={title} aria-label={`Шаги: ${title}`}>
+    <Hint text={title}><div className="pipe" aria-label={i18n.t('app.steps', { list: title })}>
       {segments.map((s) => (
         <i key={s.kind} className={`seg ${s.state === 'todo' ? '' : s.state}`} />
       ))}
-    </div>
+    </div></Hint>
   )
 }
 
@@ -71,18 +75,20 @@ export function Metric({ label, value, sub }: { label: string; value: ReactNode;
 }
 
 export function Loading() {
-  return <div className="empty">Загрузка…</div>
+  const { t } = useTranslation()
+  return <div className="empty">{t('app.loading')}</div>
 }
 
 export function ErrorBox({ error }: { error: Error }) {
-  return <div className="error-box" role="alert">Ошибка: {error.message}</div>
+  const { t } = useTranslation()
+  return <div className="error-box" role="alert">{t('app.error', { message: errorText(error) })}</div>
 }
 
 export function Switch({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) {
   return (
-    <label className="switch" title={label}>
+    <Hint text={label} align="end"><label className="switch">
       <input type="checkbox" role="switch" checked={checked} disabled={disabled} aria-label={label} onChange={(e) => onChange(e.target.checked)} />
       <span />
-    </label>
+    </label></Hint>
   )
 }

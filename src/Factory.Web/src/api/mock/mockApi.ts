@@ -8,7 +8,9 @@ import type {
   Limits,
   LiveEvent,
   LogLine,
+  NewProjectInput,
   NewTaskInput,
+  RepositoryInfo,
   Profile,
   ProfileValidationError,
   Project,
@@ -18,7 +20,10 @@ import type {
   Task,
   TaskId,
 } from '../types'
-import { seed } from './seed'
+import { defaultProfile, seed } from './seed'
+import { projectNameError } from '../../domain/project'
+import { anchorsOf } from '../../domain/profile'
+import { FactoryApiError } from '../errors'
 
 const STEP_KINDS: StepKind[] = ['refinement', 'planning', 'plan_approval', 'implement', 'write_tests', 'critic', 'judge', 'acceptance', 'publish', 'custom']
 
@@ -109,15 +114,75 @@ export class MockFactoryApi implements FactoryApi {
         merged: Math.round((3 + r() * 4) * scale),
         prOpen: Math.round((1 + r() * 2) * scale),
         stopped: Math.round(r() * 1.6 * scale),
+        branchReady: 0, // every seeded project publishes PRs; tasks finished without one would count here
       })
     }
     return out
   }
 
+  // ---------- projects ----------
+  /**
+   * Simulated repository lookup. Mock rules: names containing "private" are unreachable,
+   * names containing "legacy" or "new" have no `.factory/` and no `AGENTS.md`.
+   */
+  async inspectRepository(repoUrl: string): Promise<RepositoryInfo> {
+    // Two accepted forms: https://host/owner/repo[.git] and git@host:owner/repo[.git].
+    const m = /^https:\/\/(?:www\.)?(github\.com|bitbucket\.org)\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(repoUrl.trim())
+      ?? /^git@(github\.com|bitbucket\.org):([\w.-]+)\/([\w.-]+?)(?:\.git)?$/i.exec(repoUrl.trim())
+    // Path segments made of dots only (`..`) are not repositories.
+    if (!m || /^\.+$/.test(m[2]!) || /^\.+$/.test(m[3]!)) throw new FactoryApiError('repo_url_invalid')
+    const [, host, owner, repo] = m as unknown as [string, string, string, string]
+    const normalized = `https://${host.toLowerCase()}/${owner}/${repo}`
+    const existing = this.projects.find((p) => p.repoUrl.toLowerCase() === normalized.toLowerCase())
+    if (existing) throw new FactoryApiError('repo_already_connected', { name: existing.name })
+    if (/private/i.test(repo)) throw new FactoryApiError('repo_unreachable')
+    const bare = /legacy|new/i.test(repo)
+    return {
+      repoUrl: normalized,
+      scm: host.toLowerCase() === 'github.com' ? 'github' : 'bitbucket',
+      name: repo.toLowerCase(),
+      defaultBranch: 'main',
+      branches: ['main', 'develop'],
+      hasFactoryProfile: !bare,
+      hasAgentsMd: !bare,
+    }
+  }
+
+  async createProject(input: NewProjectInput): Promise<Project> {
+    const repo = await this.inspectRepository(input.repoUrl)
+    const id = input.name.trim()
+    const nameError = projectNameError(id)
+    if (nameError) throw new FactoryApiError(nameError, { name: id })
+    if (this.projects.some((p) => p.id === id)) throw new FactoryApiError('project_exists', { name: id })
+    if (!repo.branches.includes(input.defaultBranch)) throw new FactoryApiError('branch_missing', { branch: input.defaultBranch })
+    if (input.profileSource === 'repo' && !repo.hasFactoryProfile) throw new FactoryApiError('factory_profile_missing')
+    // Re-checked after the await: two concurrent requests must not connect one repository twice.
+    if (this.projects.some((p) => p.repoUrl.toLowerCase() === repo.repoUrl.toLowerCase())) throw new FactoryApiError('repo_already_connected', { name: repo.name })
+    if (!Number.isInteger(input.maxParallel) || input.maxParallel < 1 || input.maxParallel > 5) throw new FactoryApiError('parallel_range', { min: 1, max: 5 })
+    // An imported profile brings its own release policy and capacity; the form values apply to the default profile only.
+    const fromRepo = input.profileSource === 'repo'
+    const mergePolicy = fromRepo ? 'pr_only' : input.mergePolicy
+    const maxParallel = fromRepo ? 2 : input.maxParallel
+    const project: Project = {
+      id, name: id, color: input.color, scm: repo.scm, mergePolicy, maxParallel,
+      repoUrl: repo.repoUrl, defaultBranch: input.defaultBranch,
+    }
+    const profile = defaultProfile(id, mergePolicy, maxParallel)
+    if (fromRepo) {
+      // Simulated import of .factory/factory.yaml: the repository sets its own thresholds and reviewers.
+      profile.thresholds.coverage = 85
+      profile.release.reviewers = ['team-lead']
+    }
+    this.projects.push(project)
+    this.profiles[id] = profile
+    this.emit({ type: 'profile_updated', projectId: id })
+    return clone(project)
+  }
+
   // ---------- commands ----------
   async createTask(input: NewTaskInput): Promise<Task> {
-    if (!this.projects.some((p) => p.id === input.projectId)) throw new Error(`unknown project ${input.projectId}`)
-    if (input.title.trim().length === 0) throw new Error('title is required')
+    if (!this.projects.some((p) => p.id === input.projectId)) throw new FactoryApiError('project_unknown', { id: input.projectId })
+    if (input.title.trim().length === 0) throw new FactoryApiError('title_required')
     const now = this.now()
     const task: Task = {
       id: `M-${++this.taskSeq}`,
@@ -126,7 +191,7 @@ export class MockFactoryApi implements FactoryApi {
       projectId: input.projectId,
       source: 'manual',
       status: 'queued',
-      queueReason: 'ждёт свободного слота',
+      queueReason: { code: 'waiting_for_slot' },
       createdAt: now,
       updatedAt: now,
       criticRound: 0,
@@ -141,64 +206,64 @@ export class MockFactoryApi implements FactoryApi {
 
   async answerQuestions(id: TaskId, answers: Record<string, string>) {
     const t = this.require(id)
-    if (t.waiting?.kind !== 'answers') throw new Error('task is not waiting for answers')
+    if (t.waiting?.kind !== 'answers') throw new FactoryApiError('invalid_state', { id })
     t.waiting.questions?.forEach((q) => (q.answer = answers[q.id] ?? ''))
     const refine = t.steps.findLast((s) => s.kind === 'refinement')
-    if (refine) Object.assign(refine, { state: 'done', finishedAt: this.now(), verdict: 'ответы получены' })
+    if (refine) Object.assign(refine, { state: 'done', finishedAt: this.now(), verdict: 'answers received' })
     t.waiting = undefined
     this.resumeWork(t, () => this.startPlanning(t))
   }
 
   async approvePlan(id: TaskId) {
     const t = this.require(id)
-    if (t.waiting?.kind !== 'plan_approval') throw new Error('task is not waiting for plan approval')
+    if (t.waiting?.kind !== 'plan_approval') throw new FactoryApiError('invalid_state', { id })
     const approval = t.steps.findLast((s) => s.kind === 'plan_approval')
-    if (approval) Object.assign(approval, { state: 'done', finishedAt: this.now(), verdict: 'утверждён' })
+    if (approval) Object.assign(approval, { state: 'done', finishedAt: this.now(), verdict: 'approved' })
     t.waiting = undefined
     this.resumeWork(t, () => {
       t.criticRound = 1
-      this.startStep(t, 'implement', { round: 1 }, 'Раунд 1: реализую утверждённый план')
+      this.startStep(t, 'implement', { round: 1 }, 'Round 1: implementing the approved plan')
     })
   }
 
   async requestPlanChanges(id: TaskId, comment: string) {
     const t = this.require(id)
-    if (t.waiting?.kind !== 'plan_approval') throw new Error('task is not waiting for plan approval')
-    if (!comment.trim()) throw new Error('comment is required')
+    if (t.waiting?.kind !== 'plan_approval') throw new FactoryApiError('invalid_state', { id })
+    if (!comment.trim()) throw new FactoryApiError('comment_required')
     const approval = t.steps.findLast((s) => s.kind === 'plan_approval')
-    if (approval) Object.assign(approval, { state: 'done', finishedAt: this.now(), verdict: `правки: ${comment}` })
+    if (approval) Object.assign(approval, { state: 'done', finishedAt: this.now(), verdict: `changes: ${comment}` })
     t.waiting = undefined
     this.resumeWork(t, () => this.startPlanning(t))
   }
 
   async resolveStop(id: TaskId, action: StopAction) {
     const t = this.require(id)
-    if (t.waiting?.kind !== 'stop') throw new Error('task is not stopped')
+    if (t.waiting?.kind !== 'stop') throw new FactoryApiError('invalid_state', { id })
     const rounds = t.waiting.decision?.rounds.map((r) => r.round) ?? []
-    if (action.action === 'take_round' && !rounds.includes(action.round)) throw new Error(`no round ${action.round}`)
-    if (action.action === 'restart' && !action.hint.trim()) throw new Error('hint is required')
+    if (action.action === 'take_round' && !rounds.includes(action.round)) throw new FactoryApiError('round_unknown', { round: action.round })
+    if (action.action === 'restart' && !action.hint.trim()) throw new FactoryApiError('hint_required')
     const now = this.now()
     t.waiting = undefined
     if (action.action === 'cancel') {
-      this.finish(t, 'cancelled', 'cancelled', 'отменена человеком после STOP')
+      this.finish(t, 'cancelled', 'cancelled', 'cancelled by a human after STOP')
       return
     }
-    t.steps.push({ ...this.newStep('judge', 'Решение человека', 'human'), state: 'done', finishedAt: now,
-      verdict: action.action === 'take_round' ? `взят раунд ${action.round}` : 'перезапуск с подсказкой' })
+    t.steps.push({ ...this.newStep('judge', 'Human decision', 'human'), state: 'done', finishedAt: now,
+      verdict: action.action === 'take_round' ? `took round ${action.round}` : 'restart with a hint' })
     if (action.action === 'take_round') {
       t.criticRound = action.round
-      this.resumeWork(t, () => this.startStep(t, 'acceptance', {}, `Приёмка раунда ${action.round}`))
+      this.resumeWork(t, () => this.startStep(t, 'acceptance', {}, `Acceptance of round ${action.round}`))
     } else {
       this.resumeWork(t, () => {
         t.criticRound = 1
-        this.startStep(t, 'implement', { round: 1 }, `Перезапуск с подсказкой человека: ${action.hint}`)
+        this.startStep(t, 'implement', { round: 1 }, `Restart with a human hint: ${action.hint}`)
       })
     }
   }
 
   async pauseTask(id: TaskId) {
     const t = this.require(id)
-    if (t.status !== 'running' && t.status !== 'queued') throw new Error('only running or queued tasks can be paused')
+    if (t.status !== 'running' && t.status !== 'queued') throw new FactoryApiError('invalid_state', { id })
     t.status = 'paused'
     this.touch(t)
     this.admit(t.projectId)
@@ -206,16 +271,16 @@ export class MockFactoryApi implements FactoryApi {
 
   async resumeTask(id: TaskId) {
     const t = this.require(id)
-    if (t.status !== 'paused') throw new Error('task is not paused')
+    if (t.status !== 'paused') throw new FactoryApiError('invalid_state', { id })
     t.status = 'queued'
-    t.queueReason = 'ждёт свободного слота'
+    t.queueReason = { code: 'waiting_for_slot' }
     this.touch(t)
     this.admit(t.projectId)
   }
 
   async cancelTask(id: TaskId) {
     const t = this.require(id)
-    if (t.status === 'done' || t.status === 'cancelled') throw new Error('task is already finished')
+    if (t.status === 'done' || t.status === 'cancelled') throw new FactoryApiError('invalid_state', { id })
     t.waiting = undefined
     t.steps.forEach((s) => { if (s.state === 'running' || s.state === 'waiting') s.state = 'skipped' })
     this.finish(t, 'cancelled', 'cancelled')
@@ -224,45 +289,53 @@ export class MockFactoryApi implements FactoryApi {
   // ---------- profiles ----------
   async getProfile(projectId: string) {
     const p = this.profiles[projectId]
-    if (!p) throw new Error(`unknown project ${projectId}`)
+    if (!p) throw new FactoryApiError('project_unknown', { id: projectId })
     return clone(p)
   }
 
   validateProfile(profile: Profile): ProfileValidationError[] {
     const errors: ProfileValidationError[] = []
     const range = (path: string, v: number, min: number, max: number) => {
-      if (!Number.isFinite(v) || v < min || v > max) errors.push({ path, message: `должно быть от ${min} до ${max}` })
+      if (!Number.isFinite(v) || v < min || v > max) errors.push({ path, code: 'range', params: { min, max } })
     }
-    range('thresholds.mutation', profile.thresholds.mutation, 0, 100)
-    range('thresholds.coverage', profile.thresholds.coverage, 0, 100)
+    // A threshold of a disabled gate is not used, so it must not block saving.
+    const gateOn = (kind: string) => profile.gates.find((g) => g.kind === kind)?.enabled ?? true
+    if (gateOn('mutation')) range('thresholds.mutation', profile.thresholds.mutation, 0, 100)
+    if (gateOn('coverage')) range('thresholds.coverage', profile.thresholds.coverage, 0, 100)
     range('thresholds.maxRounds', profile.thresholds.maxRounds, 1, 5)
     range('thresholds.maxFixes', profile.thresholds.maxFixes, 0, 5)
     range('maxParallel', profile.maxParallel, 1, 5)
-    profile.steps.forEach((s, i) => {
-      if (s.fundamental && !s.enabled) errors.push({ path: `steps[${i}].enabled`, message: `${s.name} — фундаментальный шаг, выключить нельзя` })
+    profile.gates.forEach((g, i) => {
+      if ((g.mandatory || g.group === 'security') && !g.enabled) errors.push({ path: `gates[${i}].enabled`, code: 'gate_mandatory', params: { gate: g.kind } })
     })
-    profile.release.reviewers.forEach((r, i) => {
-      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(r)) errors.push({ path: `release.reviewers[${i}]`, message: `«${r}»: логин из латинских букв, цифр, «_», «.», «-»` })
+    profile.steps.forEach((s, i) => {
+      if (s.fundamental && !s.enabled) errors.push({ path: `steps[${i}].enabled`, code: 'fundamental_step', params: { step: s.name } })
+    })
+    // Reviewers only matter when the PR is published.
+    const publishOn = profile.steps.find((s) => s.kind === 'publish')?.enabled ?? true
+    if (publishOn) profile.release.reviewers.forEach((r, i) => {
+      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(r)) errors.push({ path: `release.reviewers[${i}]`, code: 'reviewer_login', params: { login: r } })
     })
     const names = new Set<string>()
     profile.customSteps.forEach((c: CustomStep, i) => {
       const at = `customSteps[${i}]`
-      if (!c.name.trim()) errors.push({ path: `${at}.name`, message: 'имя обязательно' })
-      else if (!/^[a-z0-9][a-z0-9-]*$/.test(c.name)) errors.push({ path: `${at}.name`, message: 'только строчные латинские буквы, цифры и дефис' })
-      else if (names.has(c.name)) errors.push({ path: `${at}.name`, message: 'имя должно быть уникальным' })
+      if (!c.name.trim()) errors.push({ path: `${at}.name`, code: 'name_required' })
+      else if (!/^[a-z0-9][a-z0-9-]*$/.test(c.name)) errors.push({ path: `${at}.name`, code: 'name_format' })
+      else if (names.has(c.name)) errors.push({ path: `${at}.name`, code: 'name_unique' })
       names.add(c.name)
-      if (!STEP_KINDS.includes(c.after) || c.after === 'custom') errors.push({ path: `${at}.after`, message: 'неизвестный шаг' })
-      if (c.kind === 'agent' && !c.prompt?.trim()) errors.push({ path: `${at}.prompt`, message: 'для шага-агента нужен промпт' })
-      if (c.kind === 'command' && !c.run?.trim()) errors.push({ path: `${at}.run`, message: 'для шага-команды нужна команда' })
+      if (!STEP_KINDS.includes(c.after) || c.after === 'custom') errors.push({ path: `${at}.after`, code: 'unknown_step' })
+      else if (!anchorsOf(c.stage).includes(c.after)) errors.push({ path: `${at}.after`, code: 'after_outside_stage' })
+      if (c.kind === 'agent' && !c.prompt?.trim()) errors.push({ path: `${at}.prompt`, code: 'prompt_required' })
+      if (c.kind === 'command' && !c.run?.trim()) errors.push({ path: `${at}.run`, code: 'command_required' })
     })
     return errors
   }
 
-  async saveProfile(profile: Profile) {
+  async saveProfile(profile: Profile): Promise<ProfileValidationError[]> {
     const errors = this.validateProfile(profile)
     if (errors.length > 0) return errors
     const current = this.profiles[profile.projectId]
-    if (!current) return [{ path: 'projectId', message: 'неизвестный проект' }]
+    if (!current) return [{ path: 'projectId', code: 'project_unknown' }]
     this.profiles[profile.projectId] = { ...clone(profile), version: current.version + 1, repoChange: current.repoChange }
     this.emit({ type: 'profile_updated', projectId: profile.projectId })
     this.admit(profile.projectId)
@@ -286,14 +359,14 @@ export class MockFactoryApi implements FactoryApi {
 
   // ---------- evals ----------
   async startEvalRun(): Promise<EvalRun> {
-    if (this.evalRuns.some((r) => r.status === 'running')) throw new Error('an eval run is already in progress')
+    if (this.evalRuns.some((r) => r.status === 'running')) throw new FactoryApiError('eval_running')
     const prev = this.evalRuns.find((r) => r.status === 'done')
     const run: EvalRun = {
       id: `run-${this.evalRuns.length + 1}`,
       datasetVersion: 'v1',
       startedAt: this.now(),
       status: 'running',
-      config: 'Текущая конфигурация фабрики',
+      config: 'Current factory configuration',
       cases: [],
     }
     this.evalRuns.unshift(run)
@@ -343,8 +416,10 @@ export class MockFactoryApi implements FactoryApi {
       if (t.status !== 'queued') continue
       const running = this.tasks.filter((x) => x.projectId === projectId && x.status === 'running').length
       if (running >= this.capacity(projectId)) {
-        if (t.queueReason !== `нет свободного слота ${running}/${this.capacity(projectId)}`) {
-          t.queueReason = `нет свободного слота ${running}/${this.capacity(projectId)}`
+        const capacity = this.capacity(projectId)
+        const r = t.queueReason
+        if (r?.code !== 'no_free_slot' || r.running !== running || r.capacity !== capacity) {
+          t.queueReason = { code: 'no_free_slot', running, capacity }
           this.touch(t)
         }
         continue
@@ -363,7 +438,7 @@ export class MockFactoryApi implements FactoryApi {
   /** A human action finished; the task needs a slot again before the agent continues. */
   private resumeWork(t: Task, work: () => void) {
     t.status = 'queued'
-    t.queueReason = 'ждёт свободного слота'
+    t.queueReason = { code: 'waiting_for_slot' }
     this.pendingOnResume.set(t.id, work)
     this.touch(t)
     this.admit(t.projectId)
@@ -379,42 +454,42 @@ export class MockFactoryApi implements FactoryApi {
 
   // ---------- simulated agent flows ----------
   private startRefinement(t: Task) {
-    this.startStep(t, 'refinement', {}, 'Читаю задачу и код проекта, формулирую вопросы')
+    this.startStep(t, 'refinement', {}, 'Reading the task and the project code, drafting questions')
     this.later(() => this.whenActive(t.id, (cur) => {
       const s = cur.steps.findLast((x) => x.kind === 'refinement')!
-      Object.assign(s, { state: 'waiting', verdict: '2 вопроса', tokens: 17_000 })
+      Object.assign(s, { state: 'waiting', verdict: '2 questions', tokens: 17_000 })
       this.wait(cur, {
         kind: 'answers',
         since: this.now(),
-        summary: 'Агенту нужны уточнения, прежде чем планировать.',
+        summary: 'The agent needs clarifications before planning.',
         questions: [
-          { id: 'q1', text: 'Какие роли пользователей должны видеть результат?' },
-          { id: 'q2', text: 'Нужна ли обратная совместимость с текущим API?' },
+          { id: 'q1', text: 'Which user roles should see the result?' },
+          { id: 'q2', text: 'Is backward compatibility with the current API required?' },
         ],
       })
     }))
   }
 
   private startPlanning(t: Task) {
-    const planning = this.startStep(t, 'planning', {}, 'Составляю план; Codex готовит альтернативный')
+    const planning = this.startStep(t, 'planning', {}, 'Drafting the plan; Codex prepares an alternative')
     this.later(() => this.whenActive(t.id, (cur) => {
-      Object.assign(planning, { state: 'done', finishedAt: this.now(), tokens: 88_000, verdict: 'план из 3 шагов' })
+      Object.assign(planning, { state: 'done', finishedAt: this.now(), tokens: 88_000, verdict: '3-step plan' })
       // ADR-0012: only manual (free-text) tasks need a human to approve the plan.
       if (cur.source !== 'manual') {
         cur.criticRound = Math.max(1, cur.criticRound)
-        this.startStep(cur, 'implement', { round: cur.criticRound }, `Раунд ${cur.criticRound}: реализую план`)
+        this.startStep(cur, 'implement', { round: cur.criticRound }, `Round ${cur.criticRound}: implementing the plan`)
         return
       }
       cur.steps.push({ ...this.newStep('plan_approval', 'Plan approval', 'human'), state: 'waiting' })
       this.wait(cur, {
         kind: 'plan_approval',
         since: this.now(),
-        summary: 'План готов, ждёт утверждения.',
+        summary: 'The plan is ready and waiting for approval.',
         plan: {
-          summary: `Реализовать «${cur.title}» минимальным изменением в существующем модуле.`,
-          steps: ['Изменить модель и сервис', 'Добавить эндпоинт или параметр', 'Тесты на основные и граничные случаи'],
+          summary: `Implement “${cur.title}” with a minimal change to the existing module.`,
+          steps: ['Change the model and the service', 'Add an endpoint or a parameter', 'Tests for the main and edge cases'],
           files: ['src/Domain/…', 'src/Api/…', 'tests/…'],
-          risks: ['Затрагивает публичный контракт API'],
+          risks: ['Touches the public API contract'],
         },
       })
     }))
@@ -427,7 +502,7 @@ export class MockFactoryApi implements FactoryApi {
     const ticks = STEP_TICKS[s.kind]
     if (!ticks || age < ticks) return
     this.stepAge.delete(s.id)
-    const verdicts: Partial<Record<StepKind, string>> = { critic: 'accept', acceptance: 'все гейты зелёные', publish: 'PR открыт' }
+    const verdicts: Partial<Record<StepKind, string>> = { critic: 'accept', acceptance: 'all gates green', publish: 'PR opened' }
     Object.assign(s, { state: 'done', finishedAt: this.now(), verdict: verdicts[s.kind] ?? s.verdict })
     if (s.kind === 'acceptance') this.markAcceptancePassed(t.id)
     this.continueAfter(t, s)
@@ -438,11 +513,15 @@ export class MockFactoryApi implements FactoryApi {
     const r = this.acceptance[id]
     if (!r) return
     r.iteration += 1
-    const thresholds = this.profiles[this.find(id)?.projectId ?? '']?.thresholds
-    r.gates = r.gates.map((g) => (g.status === 'fail' ? { ...g, status: 'pass' } : g))
-    r.escapedMutants = []
-    r.mutationScore = Math.max(r.mutationScore, thresholds?.mutation ?? 50)
-    r.newLineCoverage = Math.max(r.newLineCoverage, thresholds?.coverage ?? 80)
+    const profile = this.profiles[this.find(id)?.projectId ?? '']
+    const on = (kind: string) => profile?.gates.find((g) => g.kind === kind)?.enabled ?? true
+    // Gates switched off in the profile are skipped, not turned green.
+    r.gates = r.gates.map((g) => (!on(g.kind) ? { ...g, status: 'skipped' } : g.status === 'fail' ? { ...g, status: 'pass' } : g))
+    if (on('mutation')) {
+      r.escapedMutants = []
+      r.mutationScore = Math.max(r.mutationScore, profile?.thresholds.mutation ?? 50)
+    }
+    if (on('coverage')) r.newLineCoverage = Math.max(r.newLineCoverage, profile?.thresholds.coverage ?? 80)
   }
 
   private continueAfter(t: Task, s: StepRun) {
@@ -453,7 +532,7 @@ export class MockFactoryApi implements FactoryApi {
         break
       case 'plan_approval':
         t.criticRound = Math.max(1, t.criticRound)
-        this.startStep(t, 'implement', { round: t.criticRound }, `Раунд ${t.criticRound}: реализую утверждённый план`)
+        this.startStep(t, 'implement', { round: t.criticRound }, `Round ${t.criticRound}: implementing the approved plan`)
         break
       case 'implement':
         if (enabled('write_tests')) this.startStep(t, 'write_tests', { round: s.round, fix: s.fix })
@@ -469,7 +548,8 @@ export class MockFactoryApi implements FactoryApi {
         this.startStep(t, 'acceptance', { fix: s.fix })
         break
       case 'acceptance':
-        this.startStep(t, 'publish', {})
+        if (enabled('publish')) this.startStep(t, 'publish', {})
+        else this.finish(t, 'done', 'branch_ready') // no PR: the branch is pushed for a human to take over
         break
       case 'publish': {
         const merge = this.profiles[t.projectId]?.release.merge ?? 'pr_only'
@@ -486,7 +566,7 @@ export class MockFactoryApi implements FactoryApi {
   private startStep(t: Task, kind: StepKind, extra: { round?: number; fix?: number }, message?: string) {
     const names: Record<StepKind, string> = {
       refinement: 'Refinement', planning: 'Planning', plan_approval: 'Plan approval', implement: 'Implement', write_tests: 'Write tests',
-      critic: 'Critic', judge: 'Judge', acceptance: 'Приёмка', publish: 'Publish PR', custom: 'Свой шаг',
+      critic: 'Critic', judge: 'Judge', acceptance: 'Acceptance', publish: 'Publish PR', custom: 'Custom step',
     }
     const executor: Record<StepKind, StepRun['executor']> = {
       refinement: 'claude', planning: 'claude', plan_approval: 'human', implement: 'claude', write_tests: 'claude',
@@ -560,7 +640,7 @@ export class MockFactoryApi implements FactoryApi {
 
   private require(id: TaskId) {
     const t = this.find(id)
-    if (!t) throw new Error(`unknown task ${id}`)
+    if (!t) throw new FactoryApiError('task_unknown', { id })
     return t
   }
 
@@ -581,9 +661,9 @@ function randomToolLine(kind: StepKind) {
   const lines: Partial<Record<StepKind, string[]>> = {
     implement: ['Read src/…/Service.cs', 'Edit src/…/Service.cs', 'Bash dotnet build', 'Bash dotnet test --filter Unit', 'Grep "TODO" src'],
     write_tests: ['Write tests/…/ServiceTests.cs', 'Bash dotnet test --filter New'],
-    critic: ['exec git diff base..HEAD', 'exec rg "public" src', 'сверяю с планом пункт 2'],
-    acceptance: ['stryker: проверено 12/79 мутантов', 'integration: 140/386', 'semgrep ci: 0 находок'],
-    publish: ['push factory/<task>', 'создаю PR'],
+    critic: ['exec git diff base..HEAD', 'exec rg "public" src', 'checking item 2 against the plan'],
+    acceptance: ['stryker: 12/79 mutants checked', 'integration: 140/386', 'semgrep ci: 0 findings'],
+    publish: ['push factory/<task>', 'opening the PR'],
     refinement: ['Read README.md', 'Grep "Controller" src'],
     planning: ['Read src/Program.cs', 'Glob **/*Options.cs'],
   }
@@ -603,7 +683,8 @@ export function toYaml(p: Profile): string {
   const custom = p.customSteps.length === 0
     ? 'custom_steps: []'
     : 'custom_steps:\n' + p.customSteps
-      .map((c) => `  - name: ${q(c.name)}\n    after: ${c.after}\n    kind: ${c.kind}\n    enabled: ${c.enabled}` +
+      .map((c) => `  - name: ${q(c.name)}\n    stage: ${c.stage}\n    after: ${c.after}\n    kind: ${c.kind}\n    enabled: ${c.enabled}` +
+        (c.description ? `\n    description: ${q(c.description)}` : '') +
         (c.kind === 'agent' ? `\n    model: ${q(c.model ?? 'sonnet-5.5')}\n    prompt: ${q(c.prompt ?? '')}` : `\n    run: ${q(c.run ?? '')}`))
       .join('\n')
   return `version: 1
@@ -612,8 +693,9 @@ ${steps}
 acceptance:
   max_fixes: ${p.thresholds.maxFixes}
   tests:
-    mutation: { enabled: true, min_score: ${p.thresholds.mutation} }
-    coverage: { enabled: true, min_new_lines: ${p.thresholds.coverage} }
+${p.gates.filter((g) => g.group === 'tests').map((g) => `    ${g.kind}: { enabled: ${g.enabled}${g.kind === 'mutation' ? `, min_score: ${p.thresholds.mutation}` : ''}${g.kind === 'coverage' ? `, min_new_lines: ${p.thresholds.coverage}` : ''} }`).join('\n')}
+  security:
+${p.gates.filter((g) => g.group === 'security').map((g) => `    ${g.kind}: { enabled: ${g.enabled}${g.model ? `, model: ${q(g.model)}` : ''} }`).join('\n')}
 critic:
   max_rounds: ${p.thresholds.maxRounds}
 tasks:

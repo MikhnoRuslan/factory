@@ -1,12 +1,15 @@
+import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useApi } from '../api/context'
 import type { Task } from '../api/types'
-import { WAITING_LABEL } from '../domain/task'
+import { waitingLabel } from '../domain/task'
+import { errorText } from '../i18n'
 import { useToast } from './toast-context'
 
 /** Inline form for agent questions (manual tasks: answered in UI). */
 export function QuestionsForm({ task }: { task: Task }) {
+  const { t } = useTranslation()
   const api = useApi()
   const toast = useToast()
   const questions = task.waiting?.questions ?? []
@@ -23,7 +26,9 @@ export function QuestionsForm({ task }: { task: Task }) {
         setBusy(true)
         try {
           await api.answerQuestions(task.id, answers)
-          toast('Ответы отправлены, агент продолжает')
+          toast(t('human.answersSent'))
+        } catch (err) {
+          toast(errorText(err))
         } finally {
           setBusy(false)
         }
@@ -38,13 +43,13 @@ export function QuestionsForm({ task }: { task: Task }) {
             style={{ minHeight: 60 }}
             value={answers[q.id] ?? ''}
             onChange={(e) => setAnswers((a) => ({ ...a, [q.id]: e.target.value }))}
-            placeholder="Ваш ответ"
+            placeholder={t('human.answerPlaceholder')}
           />
         </div>
       ))}
       <div className="row">
-        <button className="btn primary" type="submit" disabled={!complete || busy}>Отправить ответы</button>
-        {!complete && <span className="faint">Ответьте на все вопросы</span>}
+        <button className="btn primary" type="submit" disabled={!complete || busy}>{t('human.sendAnswers')}</button>
+        {!complete && <span className="faint">{t('human.answerAll')}</span>}
       </div>
     </form>
   )
@@ -52,6 +57,7 @@ export function QuestionsForm({ task }: { task: Task }) {
 
 /** Plan review with approve / request changes. */
 export function PlanReview({ task }: { task: Task }) {
+  const { t } = useTranslation()
   const api = useApi()
   const toast = useToast()
   const plan = task.waiting?.plan
@@ -61,42 +67,42 @@ export function PlanReview({ task }: { task: Task }) {
 
   const run = async (fn: () => Promise<void>, message: string) => {
     setBusy(true)
-    try { await fn(); toast(message) } finally { setBusy(false) }
+    try { await fn(); toast(message) } catch (err) { toast(errorText(err)) } finally { setBusy(false) }
   }
 
   return (
     <div className="stack">
       <div>{plan.summary}</div>
       <div>
-        <div className="label">Шаги</div>
+        <div className="label">{t('human.steps')}</div>
         <ol style={{ margin: '4px 0 0', paddingLeft: 20 }}>{plan.steps.map((s) => <li key={s}>{s}</li>)}</ol>
       </div>
       <div className="row wrap">
-        <span className="label">Файлы:</span>
+        <span className="label">{t('human.files')}</span>
         {plan.files.map((f) => <span key={f} className="chip neutral mono">{f}</span>)}
       </div>
       {plan.risks.length > 0 && (
         <div>
-          <div className="label">Риски</div>
+          <div className="label">{t('human.risks')}</div>
           <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>{plan.risks.map((r) => <li key={r}>{r}</li>)}</ul>
         </div>
       )}
       {plan.alternative && (
         <div className="banner info">
           <div>
-            <div className="banner-title">Альтернатива от Codex</div>
+            <div className="banner-title">{t('human.codexAlternative')}</div>
             <div>{plan.alternative.summary}</div>
             <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>{plan.alternative.differences.map((d) => <li key={d}>{d}</li>)}</ul>
           </div>
         </div>
       )}
       <div className="field">
-        <label htmlFor={`${task.id}-plan-comment`}>Комментарий к правкам (если план нужно переделать)</label>
+        <label htmlFor={`${task.id}-plan-comment`}>{t('human.changesComment')}</label>
         <textarea id={`${task.id}-plan-comment`} className="textarea" style={{ minHeight: 56 }} value={comment} onChange={(e) => setComment(e.target.value)} />
       </div>
       <div className="row">
-        <button className="btn primary" disabled={busy} onClick={() => run(() => api.approvePlan(task.id), 'План утверждён, начинается реализация')}>Утвердить план</button>
-        <button className="btn" disabled={busy || !comment.trim()} onClick={() => run(() => api.requestPlanChanges(task.id, comment.trim()), 'Правки отправлены, агент переделывает план')}>Отправить правки</button>
+        <button className="btn primary" disabled={busy} onClick={() => run(() => api.approvePlan(task.id), t('human.planApproved'))}>{t('human.approvePlan')}</button>
+        <button className="btn" disabled={busy || !comment.trim()} onClick={() => run(() => api.requestPlanChanges(task.id, comment.trim()), t('human.changesSent'))}>{t('human.sendChanges')}</button>
       </div>
     </div>
   )
@@ -104,6 +110,7 @@ export function PlanReview({ task }: { task: Task }) {
 
 /** The body of a waiting task, shown both in Inbox and on the task page. */
 export function WaitingPanel({ task }: { task: Task }) {
+  const { t } = useTranslation()
   const w = task.waiting
   if (!w) return null
   if (w.kind === 'answers') return <QuestionsForm task={task} />
@@ -112,9 +119,9 @@ export function WaitingPanel({ task }: { task: Task }) {
     return (
       <div className="stack">
         <div>{w.summary}</div>
-        <div><Link className="btn warn" to={`/tasks/${task.id}/decision`}>Разобрать: 3 раунда рядом</Link></div>
+        <div><Link className="btn warn" to={`/tasks/${task.id}/decision`}>{t('human.reviewStop')}</Link></div>
       </div>
     )
   }
-  return <div>{WAITING_LABEL[w.kind]}: {w.summary}</div>
+  return <div>{waitingLabel(w.kind)}: {w.summary}</div>
 }

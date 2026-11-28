@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import { niceScale } from '../domain/chart'
 import { useElementWidth } from '../hooks/useElementWidth'
@@ -37,6 +38,7 @@ export function StackedBarChart({ title, bars, series, format, unitLabel }: {
   format: (v: number) => string
   unitLabel: string
 }) {
+  const { t } = useTranslation()
   const [hover, setHover] = useState<number | null>(null)
   const [asTable, setAsTable] = useState(false)
   const { ref, width: W } = useElementWidth<HTMLDivElement>()
@@ -55,19 +57,19 @@ export function StackedBarChart({ title, bars, series, format, unitLabel }: {
     <div className="card chart-card">
       <div className="chart-head">
         <span className="chart-title">{title}</span>
-        <div className="legend" aria-label="Легенда">
+        <div className="legend" aria-label={t('chart.legend')}>
           {series.map((s) => <span key={s.name}><i style={{ background: s.color }} />{s.name}</span>)}
         </div>
-        <div className="segmented spacer" role="group" aria-label="Вид">
-          <button className={!asTable ? 'active' : ''} aria-pressed={!asTable} onClick={() => setAsTable(false)}>График</button>
-          <button className={asTable ? 'active' : ''} aria-pressed={asTable} onClick={() => setAsTable(true)}>Таблица</button>
+        <div className="segmented spacer" role="group" aria-label={t('chart.view')}>
+          <button className={!asTable ? 'active' : ''} aria-pressed={!asTable} onClick={() => setAsTable(false)}>{t('chart.chart')}</button>
+          <button className={asTable ? 'active' : ''} aria-pressed={asTable} onClick={() => setAsTable(true)}>{t('chart.table')}</button>
         </div>
       </div>
 
       {asTable ? (
         <>
         <table className="list">
-          <thead><tr><th>Дата</th>{series.map((s) => <th key={s.name} className="num">{s.name}</th>)}<th className="num">Всего, {unitLabel}</th></tr></thead>
+          <thead><tr><th>{t('chart.date')}</th>{series.map((s) => <th key={s.name} className="num">{s.name}</th>)}<th className="num">{t('chart.totalUnit', { unit: unitLabel })}</th></tr></thead>
           <tbody>
             {rows.items.map(({ b, total }) => (
               <tr key={b.label} style={{ cursor: 'default' }}>
@@ -82,7 +84,7 @@ export function StackedBarChart({ title, bars, series, format, unitLabel }: {
         </>
       ) : (
         <div className="chart" ref={ref} style={{ position: 'relative' }} onMouseLeave={() => setHover(null)}>
-          <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${title}: столбчатая диаграмма по дням`}>
+          <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t('chart.aria', { title })}>
             {ticks.map((t) => (
               <g key={t}>
                 <line className="grid-line" x1={PAD.left} x2={W - PAD.right} y1={y(t)} y2={y(t)} />
@@ -120,7 +122,7 @@ export function StackedBarChart({ title, bars, series, format, unitLabel }: {
               {series.map((s, j) => (
                 <div key={s.name} className="tt-row"><span><i style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: s.color, marginRight: 6 }} />{s.name}</span><span className="mono">{format(bars[hover]!.values[j] ?? 0)}</span></div>
               ))}
-              <div className="tt-row" style={{ borderTop: '1px solid var(--border)', marginTop: 4, paddingTop: 4 }}><span>Всего</span><span className="mono">{format(totals[hover]!)}</span></div>
+              <div className="tt-row" style={{ borderTop: '1px solid var(--border)', marginTop: 4, paddingTop: 4 }}><span>{t('chart.total')}</span><span className="mono">{format(totals[hover]!)}</span></div>
             </div>
           )}
         </div>

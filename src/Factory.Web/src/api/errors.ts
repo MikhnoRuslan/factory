@@ -1,0 +1,36 @@
+/**
+ * The API reports failures as codes with parameters; the UI turns them into text in the current language.
+ * The real Factory API returns the same shape as `{ code, params }` in the problem details body.
+ */
+export type ApiErrorCode =
+  | 'repo_url_invalid'
+  | 'repo_already_connected'
+  | 'repo_unreachable'
+  | 'project_name_invalid'
+  | 'project_name_reserved'
+  | 'project_exists'
+  | 'project_unknown'
+  | 'branch_missing'
+  | 'factory_profile_missing'
+  | 'parallel_range'
+  | 'task_unknown'
+  | 'title_required'
+  | 'invalid_state'
+  | 'comment_required'
+  | 'hint_required'
+  | 'round_unknown'
+  | 'eval_running'
+
+export type ErrorParams = Record<string, string | number>
+
+export class FactoryApiError extends Error {
+  readonly code: ApiErrorCode
+  readonly params: ErrorParams
+
+  constructor(code: ApiErrorCode, params: ErrorParams = {}) {
+    super(`${code}${Object.keys(params).length ? ` ${JSON.stringify(params)}` : ''}`)
+    this.name = 'FactoryApiError'
+    this.code = code
+    this.params = params
+  }
+}

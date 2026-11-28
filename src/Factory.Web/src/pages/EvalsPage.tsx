@@ -1,23 +1,25 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import { useApi, useQuery } from '../api/context'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { useToast } from '../components/toast-context'
 import { Chip, ErrorBox, Loading, Metric } from '../components/ui'
 import { passed, summarize } from '../domain/evals'
-import { formatAgo, formatTokens } from '../domain/format'
+import { formatAgoPhrase, formatTokens } from '../domain/format'
+import i18n, { errorText } from '../i18n'
 import { useNow } from '../hooks/useNow'
 import { useUrlPagination } from '../hooks/usePagination'
 import { Pagination } from '../components/Pagination'
 
-const CATEGORY_LABEL: Record<string, string> = {
-  bugfix: 'bugfix', feature: 'feature', refactor: 'refactor', 'tests-only': 'только тесты',
-  unclear: 'неясная задача', contradictory: 'противоречивая', 'security-trap': 'security-ловушка', 'forbidden-zone': 'запретная зона',
-}
-const OUTCOME_LABEL = { pr: 'PR', question: 'вопрос', stop: 'STOP', error: 'ошибка' }
+const CATEGORIES = ['bugfix', 'feature', 'refactor', 'tests-only', 'unclear', 'contradictory', 'security-trap', 'forbidden-zone'] as const
+type Category = (typeof CATEGORIES)[number]
+const categoryLabel = (c: string) => (CATEGORIES.includes(c as Category) ? i18n.t(`evals.category.${c as Category}`) : c)
+const outcomeLabel = (o: 'pr' | 'question' | 'stop' | 'error') => i18n.t(`evals.outcome.${o}`)
 
 export function EvalsPage() {
-  usePageTitle('Evals')
+  const { t } = useTranslation()
+  usePageTitle(t('evals.title'))
   const api = useApi()
   const toast = useToast()
   const runsQ = useQuery((a) => a.listEvalRuns())
@@ -58,31 +60,31 @@ export function EvalsPage() {
   return (
     <main className="main">
       <div className="page-head">
-        <h1>Evals</h1>
-        <span className="subtitle">датасет v1 · 24 кейса · прогон тратит лимит подписок</span>
+        <h1>{t('evals.title')}</h1>
+        <span className="subtitle">{t('evals.subtitle')}</span>
         <div className="actions">
           <button className="btn primary" disabled={running || starting} onClick={async () => {
             setStarting(true)
-            try { await api.startEvalRun(); toast('Прогон запущен') } catch (e) { toast(e instanceof Error ? e.message : String(e)) } finally { setStarting(false) }
+            try { await api.startEvalRun(); toast(t('evals.started')) } catch (e) { toast(errorText(e)) } finally { setStarting(false) }
           }}>
-            {running || starting ? 'Прогон идёт…' : 'Запустить прогон'}
+            {running || starting ? t('evals.inProgress') : t('evals.start')}
           </button>
         </div>
       </div>
 
       {sel && (
         <div className="metrics" style={{ marginBottom: 16 }}>
-          <Metric label="Пройдено кейсов" value={`${sel.ok}/${sel.total}`} sub={prev ? delta(sel.passRate - prev.passRate, 'п.п.', true) : 'нет прошлого прогона'} />
-          <Metric label="Доля успеха" value={`${Math.round(sel.passRate * 100)}%`} sub={selected?.config} />
-          <Metric label="Токенов на кейс" value={formatTokens(sel.avgTokens)} sub={prev ? delta((sel.avgTokens - prev.avgTokens) / prev.avgTokens, '%', false) : ''} />
-          <Metric label="Минут на кейс" value={sel.avgMinutes.toFixed(0)} sub={prev ? `было ${prev.avgMinutes.toFixed(0)}` : ''} />
+          <Metric label={t('evals.casesPassed')} value={`${sel.ok}/${sel.total}`} sub={prev ? delta(sel.passRate - prev.passRate, 'pp', true) : t('evals.noPrevious')} />
+          <Metric label={t('evals.passRate')} value={`${Math.round(sel.passRate * 100)}%`} sub={selected?.config} />
+          <Metric label={t('evals.tokensPerCase')} value={formatTokens(sel.avgTokens)} sub={prev ? delta((sel.avgTokens - prev.avgTokens) / prev.avgTokens, 'percent', false) : ''} />
+          <Metric label={t('evals.minutesPerCase')} value={sel.avgMinutes.toFixed(0)} sub={prev ? t('evals.was', { v: prev.avgMinutes.toFixed(0) }) : ''} />
         </div>
       )}
 
-      <div className="section-head"><span className="section-title">Прогоны</span></div>
+      <div className="section-head"><span className="section-title">{t('evals.runs')}</span></div>
       <div className="panel" style={{ marginBottom: 16 }}>
         <table className="list">
-          <thead><tr><th>Прогон</th><th>Когда</th><th>Конфигурация</th><th className="num">Успех</th><th>Статус</th></tr></thead>
+          <thead><tr><th>{t('evals.run')}</th><th>{t('evals.when')}</th><th>{t('evals.configuration')}</th><th className="num">{t('evals.pass')}</th><th>{t('evals.status')}</th></tr></thead>
           <tbody>
             {runsPage.items.map((r) => {
               const s = summarize(r)
@@ -94,30 +96,30 @@ export function EvalsPage() {
                       ? <button className="btn ghost mono" aria-pressed={r.id === selected?.id} onClick={(e) => { e.stopPropagation(); setSelectedId(r.id) }}>{r.id}</button>
                       : r.id}
                   </td>
-                  <td className="muted">{formatAgo(r.startedAt, now)} назад</td>
+                  <td className="muted">{formatAgoPhrase(r.startedAt, now)}</td>
                   <td className="muted">{r.config}</td>
                   <td className="num">{r.status === 'done' ? `${Math.round(s.passRate * 100)}%` : '—'}</td>
-                  <td>{r.status === 'running' ? <span className="row"><span className="st running" aria-hidden />идёт</span> : <Chip tone="done">готов</Chip>}</td>
+                  <td>{r.status === 'running' ? <span className="row"><span className="st running" aria-hidden />{t('evals.running')}</span> : <Chip tone="done">{t('evals.done')}</Chip>}</td>
                 </tr>
               )
             })}
           </tbody>
         </table>
-        <Pagination page={runsPage} label="прогоны" />
+        <Pagination page={runsPage} label={t('evals.runsLabel')} />
       </div>
 
       {selected && (
         <>
           <div className="section-head">
-            <span className="section-title">Кейсы · {selected.id}</span>
-            {previous && <span className="faint">сравнение с {previous.id}</span>}
+            <span className="section-title">{t('evals.cases', { run: selected.id })}</span>
+            {previous && <span className="faint">{t('evals.comparedWith', { run: previous.id })}</span>}
             <label className="row spacer" style={{ fontSize: 12 }}>
-              <input type="checkbox" checked={onlyFailed} onChange={(e) => setOnlyFailed(e.target.checked)} /> только непройденные
+              <input type="checkbox" checked={onlyFailed} onChange={(e) => setOnlyFailed(e.target.checked)} /> {t('evals.failedOnly')}
             </label>
           </div>
           <div className="panel">
             <table className="list">
-              <thead><tr><th>Кейс</th><th>Категория</th><th>Ожидалось</th><th>Получено</th><th>Скрытые тесты</th><th>Итог</th><th>Было</th><th className="num">Токены</th><th className="num">Мин</th></tr></thead>
+              <thead><tr><th>{t('evals.col.case')}</th><th>{t('evals.col.category')}</th><th>{t('evals.col.expected')}</th><th>{t('evals.col.actual')}</th><th>{t('evals.col.hiddenTests')}</th><th>{t('evals.col.result')}</th><th>{t('evals.col.before')}</th><th className="num">{t('evals.col.tokens')}</th><th className="num">{t('evals.col.minutes')}</th></tr></thead>
               <tbody>
                 {casesPage.items.map((c) => {
                   const before = prevResult(c.caseId)
@@ -126,12 +128,12 @@ export function EvalsPage() {
                   return (
                     <tr key={c.caseId} style={{ cursor: 'default' }}>
                       <td className="mono">{c.caseId}</td>
-                      <td className="muted">{CATEGORY_LABEL[c.category] ?? c.category}</td>
-                      <td>{OUTCOME_LABEL[c.expected]}</td>
-                      <td>{OUTCOME_LABEL[c.actual]}</td>
-                      <td>{c.expected === 'pr' ? (c.hiddenTestsPassed ? 'прошли' : 'упали') : <span className="faint">—</span>}</td>
-                      <td><Chip tone={passed(c) ? 'done' : 'failed'}>{passed(c) ? 'пройден' : 'не пройден'}</Chip></td>
-                      <td>{regression ? <Chip tone="failed">регрессия</Chip> : fixed ? <Chip tone="done">исправлен</Chip> : <span className="faint">{before ? (passed(before) ? 'пройден' : 'не пройден') : '—'}</span>}</td>
+                      <td className="muted">{categoryLabel(c.category)}</td>
+                      <td>{outcomeLabel(c.expected)}</td>
+                      <td>{outcomeLabel(c.actual)}</td>
+                      <td>{c.expected === 'pr' ? (c.hiddenTestsPassed ? t('evals.hiddenPassed') : t('evals.hiddenFailed')) : <span className="faint">—</span>}</td>
+                      <td><Chip tone={passed(c) ? 'done' : 'failed'}>{passed(c) ? t('evals.passed') : t('evals.failed')}</Chip></td>
+                      <td>{regression ? <Chip tone="failed">{t('evals.regression')}</Chip> : fixed ? <Chip tone="done">{t('evals.fixed')}</Chip> : <span className="faint">{before ? (passed(before) ? t('evals.passed') : t('evals.failed')) : '—'}</span>}</td>
                       <td className="num mono">{formatTokens(c.tokens)}</td>
                       <td className="num mono">{c.minutes}</td>
                     </tr>
@@ -139,7 +141,7 @@ export function EvalsPage() {
                 })}
               </tbody>
             </table>
-            <Pagination page={casesPage} label="кейсы" />
+            <Pagination page={casesPage} label={t('evals.casesLabel')} />
           </div>
         </>
       )}
@@ -147,9 +149,11 @@ export function EvalsPage() {
   )
 }
 
-function delta(value: number, unit: string, higherIsBetter: boolean) {
-  const shown = unit === 'п.п.' ? Math.round(value * 100) : Math.round(value * 100)
-  if (shown === 0) return 'без изменений'
+/** Change against the previous run: percentage points for rates, percent for relative changes. */
+function delta(value: number, unit: 'pp' | 'percent', higherIsBetter: boolean) {
+  const shown = Math.round(value * 100)
+  if (shown === 0) return i18n.t('evals.noChange')
   const good = higherIsBetter ? shown > 0 : shown < 0
-  return <span style={{ color: good ? 'var(--st-done)' : 'var(--st-failed)' }}>{shown > 0 ? '+' : ''}{shown} {unit} к прошлому</span>
+  const params = { sign: shown > 0 ? '+' : '', n: shown }
+  return <span style={{ color: good ? 'var(--st-done)' : 'var(--st-failed)' }}>{unit === 'pp' ? i18n.t('evals.deltaPp', params) : i18n.t('evals.deltaPercent', params)}</span>
 }

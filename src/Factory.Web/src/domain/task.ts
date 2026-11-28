@@ -1,19 +1,13 @@
+import i18n from '../i18n'
 import type { Executor, StepKind, StepRun, StepState, Task, TaskStatus, WaitingKind } from '../api/types'
 
 /** The 8 segments of the mini pipeline shown in task lists. */
-export const PIPELINE: { kind: StepKind; label: string }[] = [
-  { kind: 'refinement', label: 'Refine' },
-  { kind: 'planning', label: 'Plan' },
-  { kind: 'plan_approval', label: 'Approve' },
-  { kind: 'implement', label: 'Implement' },
-  { kind: 'write_tests', label: 'Tests' },
-  { kind: 'critic', label: 'Critic' },
-  { kind: 'acceptance', label: 'Приёмка' },
-  { kind: 'publish', label: 'PR' },
-]
+type PipelineKind = Exclude<StepKind, 'judge' | 'custom'>
+export const PIPELINE: PipelineKind[] = ['refinement', 'planning', 'plan_approval', 'implement', 'write_tests', 'critic', 'acceptance', 'publish']
 
 export function pipelineSegments(task: Task): { kind: StepKind; label: string; state: StepState }[] {
-  return PIPELINE.map(({ kind, label }) => {
+  return PIPELINE.map((kind) => {
+    const label = i18n.t(`pipeline.${kind}`)
     // Judge is shown inside the critic segment: a failed judge means the critic loop ended in STOP.
     const runs = task.steps.filter((s) => s.kind === kind || (kind === 'critic' && s.kind === 'judge'))
     const last = runs.at(-1)
@@ -35,44 +29,35 @@ export function tokensBy(task: Task, executor: Executor): number {
   return task.steps.filter((s) => s.executor === executor).reduce((sum, s) => sum + s.tokens, 0)
 }
 
-export const STATUS_LABEL: Record<TaskStatus, string> = {
-  queued: 'В очереди',
-  running: 'Идёт',
-  waiting_human: 'Ждёт человека',
-  paused: 'Пауза',
-  done: 'Готово',
-  stopped: 'STOP',
-  cancelled: 'Отменена',
+// Labels are looked up at render time, so they follow the current interface language.
+export const statusLabel = (status: TaskStatus) => i18n.t(`status.${status}`)
+export const waitingLabel = (kind: WaitingKind) => i18n.t(`waiting.${kind}`)
+export const waitingAction = (kind: WaitingKind) => i18n.t(`waitingAction.${kind}`)
+export const executorLabel = (executor: Executor) => i18n.t(`executor.${executor}`)
+export const stepStateLabel = (state: StepState) => i18n.t(`stepState.${state}`)
+
+/**
+ * Display name of a step: built-in steps are named by kind in the interface language,
+ * custom steps keep the name the project gave them.
+ */
+export function stepName(step: { kind: StepKind; name: string; executor?: Executor }): string {
+  if (step.kind === 'custom') return step.name
+  if (step.kind === 'judge' && step.executor === 'human') return i18n.t('stepName.humanDecision')
+  return i18n.t(`stepName.${step.kind}`)
 }
 
-export const WAITING_LABEL: Record<WaitingKind, string> = {
-  stop: 'STOP',
-  answers: 'Вопросы агента',
-  plan_approval: 'План на утверждение',
-  pr_review: 'PR на ревью',
-}
-
-export const WAITING_ACTION: Record<WaitingKind, string> = {
-  stop: 'Разобрать',
-  answers: 'Ответить',
-  plan_approval: 'Открыть план',
-  pr_review: 'Открыть PR',
-}
-
-export const EXECUTOR_LABEL: Record<Executor, string> = {
-  claude: 'Claude',
-  codex: 'Codex',
-  tool: 'Инструмент',
-  human: 'Человек',
-  orchestrator: 'Orchestrator',
+/** What a step does, for tooltips; custom steps use their own description or a generic text. */
+export function stepDescription(step: { kind: StepKind; executor?: Executor; description?: string; customKind?: 'agent' | 'command' }): string {
+  if (step.kind === 'custom') return step.description?.trim() || i18n.t(step.customKind === 'command' ? 'stepInfo.customCommand' : 'stepInfo.customAgent')
+  if (step.kind === 'judge' && step.executor === 'human') return i18n.t('stepInfo.humanDecision')
+  return i18n.t(`stepInfo.${step.kind}`)
 }
 
 export function stepDetail(step: StepRun): string {
-  const parts: string[] = []
   // The limits live in the project profile; lists show the current number only.
-  if (step.fix) parts.push(`фикс ${step.fix}`)
-  else if (step.round) parts.push(`раунд ${step.round}`)
-  return parts.join(' · ')
+  if (step.fix) return i18n.t('step.fix', { n: step.fix })
+  if (step.round) return i18n.t('step.round', { n: step.round })
+  return ''
 }
 
 /** STOP first, then the longest waiting. */
@@ -95,7 +80,7 @@ export function inboxItems(tasks: Task[]): Task[] {
   const prReview: Task[] = tasks
     .filter((t) => t.status === 'done' && t.outcome === 'pr_open')
     .sort((a, b) => a.updatedAt - b.updatedAt)
-    .map((t) => ({ ...t, waiting: { kind: 'pr_review', since: t.updatedAt, summary: 'Приёмка пройдена, PR ждёт ревью человека.' } }))
+    .map((t) => ({ ...t, waiting: { kind: 'pr_review', since: t.updatedAt, summary: i18n.t('waiting.prReviewSummary') } }))
   return [...waiting, ...prReview]
 }
 

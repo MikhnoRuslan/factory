@@ -1,0 +1,33 @@
+import type { Messages } from '../../types'
+import type { decision as en } from '../en/decision'
+
+export const decision: Messages<typeof en> = {
+  title: 'Решение по STOP',
+  notFound: 'Задача {{id}} не найдена.',
+  notPending: 'Задача {{id}} не ждёт решения.',
+  openTask: 'Открыть задачу',
+  needsDecision: 'STOP · нужно ваше решение',
+  whyStopped: 'Почему остановлено',
+  rounds: 'Раунды',
+  round: 'Раунд {{n}}',
+  critic: 'Критик',
+  rejectRemarks_one: 'reject · {{count}} замеч.',
+  rejectRemarks_few: 'reject · {{count}} замеч.',
+  rejectRemarks_many: 'reject · {{count}} замеч.',
+  rejectRemarks_other: 'reject · {{count}} замеч.',
+  judge: 'Судья',
+  judgeUndecided: 'не смог выбрать',
+  judgePrefers: 'предлагает раунд {{n}}',
+  yourDecision: 'Ваше решение',
+  chooseRound: 'Выберите раунд выше',
+  takeRound: 'Взять раунд {{n}}',
+  tookRound: 'Взят раунд {{n}}, задача идёт в приёмку',
+  takeRoundHint: 'раунд уйдёт в приёмку как есть',
+  hint: 'Подсказка агенту для перезапуска',
+  hintPlaceholder: 'Например: после последней попытки отправлять сообщение в dead-letter, лимит брать из конфигурации',
+  restart: 'Перезапустить с подсказкой',
+  restarted: 'Задача перезапущена с подсказкой',
+  cancel: 'Отменить задачу',
+  cancelConfirm: 'Отменить задачу {{id}}?',
+  cancelled: 'Задача отменена',
+}

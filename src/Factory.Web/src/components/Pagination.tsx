@@ -1,8 +1,10 @@
 import { useRef } from 'react'
+import { useTranslation } from 'react-i18next'
 import { pageWindow, type Page } from '../hooks/usePagination'
 
 /** Pager under a list. Hidden when everything fits on one page; `compact` is for narrow kanban columns. */
 export function Pagination({ page, label, compact }: { page: Page<unknown>; label: string; compact?: boolean }) {
+  const { t } = useTranslation()
   const ref = useRef<HTMLElement>(null)
   if (page.pageCount <= 1) return null
   const go = (p: number) => {
@@ -15,17 +17,17 @@ export function Pagination({ page, label, compact }: { page: Page<unknown>; labe
     if (list.getBoundingClientRect().top < viewportTop) list.scrollIntoView({ block: 'start' })
   }
   return (
-    <nav ref={ref} className={`pager${compact ? ' compact' : ''}`} aria-label={`Страницы: ${label}`}>
-      {!compact && <span className="pager-range">{page.from}–{page.to} из {page.total}</span>}
-      <button className="pager-btn" onClick={() => go(page.page - 1)} disabled={page.page === 1} aria-label="Предыдущая страница">‹</button>
+    <nav ref={ref} className={`pager${compact ? ' compact' : ''}`} aria-label={t('pagination.pages', { label })}>
+      {!compact && <span className="pager-range">{t('pagination.range', { from: page.from, to: page.to, total: page.total })}</span>}
+      <button className="pager-btn" onClick={() => go(page.page - 1)} disabled={page.page === 1} aria-label={t('pagination.previous')}>‹</button>
       {compact
         ? <span className="pager-range">{page.page} / {page.pageCount}</span>
         : pageWindow(page.page, page.pageCount).map((p, i) =>
           p === null
             ? <span key={`gap-${i}`} className="pager-gap" aria-hidden>…</span>
             : <button key={p} className={`pager-btn${p === page.page ? ' active' : ''}`} aria-current={p === page.page ? 'page' : undefined}
-              aria-label={`Страница ${p}`} onClick={() => go(p)}>{p}</button>)}
-      <button className="pager-btn" onClick={() => go(page.page + 1)} disabled={page.page === page.pageCount} aria-label="Следующая страница">›</button>
+              aria-label={t('pagination.page', { n: p })} onClick={() => go(p)}>{p}</button>)}
+      <button className="pager-btn" onClick={() => go(page.page + 1)} disabled={page.page === page.pageCount} aria-label={t('pagination.next')}>›</button>
     </nav>
   )
 }

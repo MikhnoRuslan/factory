@@ -1,11 +1,13 @@
-import { Link, type RouteObject } from 'react-router-dom'
+import type { RouteObject } from 'react-router-dom'
 import { KeyedByParam } from './components/KeyedByParam'
 import { Layout } from './components/Layout'
+import { NotFound } from './components/NotFound'
 import { AnalyticsPage } from './pages/AnalyticsPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { DecisionPage } from './pages/DecisionPage'
 import { EvalsPage } from './pages/EvalsPage'
 import { InboxPage } from './pages/InboxPage'
+import { NewProjectPage } from './pages/NewProjectPage'
 import { NewTaskPage } from './pages/NewTaskPage'
 import { ProjectPage } from './pages/ProjectPage'
 import { ProjectSettingsPage } from './pages/ProjectSettingsPage'
@@ -22,11 +24,12 @@ export const routes: RouteObject[] = [
       { path: '/tasks/new', element: <NewTaskPage /> },
       { path: '/tasks/:id', element: <KeyedByParam><TaskPage /></KeyedByParam> },
       { path: '/tasks/:id/decision', element: <KeyedByParam><DecisionPage /></KeyedByParam> },
+      { path: '/projects/new', element: <NewProjectPage /> },
       { path: '/projects/:id', element: <KeyedByParam><ProjectPage /></KeyedByParam> },
       { path: '/projects/:id/settings', element: <KeyedByParam><ProjectSettingsPage /></KeyedByParam> },
       { path: '/evals', element: <EvalsPage /> },
       { path: '/analytics', element: <AnalyticsPage /> },
-      { path: '*', element: <main className="main"><div className="empty">Страница не найдена. <Link to="/">На дашборд</Link></div></main> },
+      { path: '*', element: <NotFound /> },
     ],
   },
 ]
