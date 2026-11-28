@@ -29,7 +29,8 @@
 | Архитектура: 18 ADR | готово, [docs/adr](docs/adr/README.md) |
 | PoC 1–4: Agent Runner, изоляция, Orchestrator, длительность приёмки | готово, [poc/](poc/README.md) |
 | Factory UI на React с мок-API | готово, [src/Factory.Web](src/Factory.Web/README.md) |
-| Бэкенд: Orchestrator, Factory API, Agent Runner, гейты | не начат, план в [task/](task/README.md) |
+| Бэкенд: скелет решения, сборка, CI | готово, [Factory.slnx](Factory.slnx) |
+| Бэкенд: Orchestrator, Factory API, Agent Runner, гейты | в работе, план в [task/](task/README.md) |
 
 ## Структура репозитория
 
@@ -41,6 +42,23 @@
 | [`design/`](design/README.md) | Дизайн UI: бриф, спецификации экранов, дизайн-система, HTML-прототипы |
 | [`poc/`](poc/README.md) | Проверочные прототипы на .NET с результатами замеров |
 | [`src/Factory.Web/`](src/Factory.Web/README.md) | Factory UI: React 19, TypeScript, Vite, i18n (en/ru), vitest, Playwright |
+| `src/Factory.*` | Бэкенд фабрики на .NET 10, решение [`Factory.slnx`](Factory.slnx) |
+| `tests/` | Тесты бэкенда (xUnit v3 на Microsoft.Testing.Platform) |
+
+### Проекты бэкенда
+
+Проекты повторяют контейнеры C4 L2. Контейнеры не ссылаются друг на друга: Orchestrator раздаёт шаги воркерам через очередь в Factory DB, общий у них только `Factory.Domain`. Правило проверяет `tests/Factory.Architecture.Tests`.
+
+| Проект | Что в нём |
+|---|---|
+| `Factory.Domain` | Модель задачи, шага и маршрута; ни от чего не зависит |
+| `Factory.Orchestrator` | State machine задачи, очередь шагов, lease, допуск задач ([ADR-0001](docs/adr/0001-orchestration-engine.md)) |
+| `Factory.AgentRunner` | Запуск Claude Code и Codex через CLI, разбор стрима, результат по схеме ([ADR-0004](docs/adr/0004-agent-integration.md)) |
+| `Factory.Verification` | Гейты приёмки в изолированном окружении ([ADR-0011](docs/adr/0011-acceptance-gates.md)) |
+| `Factory.Scm` | GitHub и Bitbucket: ветки, PR, merge policy |
+| `Factory.Api` | Factory API и хост процесса: пока все воркеры работают в нём |
+
+Общие настройки сборки — в `Directory.Build.props` (nullable, предупреждения как ошибки, анализаторы), версии пакетов — в `Directory.Packages.props`, стиль — в `.editorconfig`. PoC в `poc/` от этих настроек отключены. CI (`.github/workflows/ci.yml`) на каждый push и PR проверяет формат, собирает и тестирует бэкенд, линтит, тестирует и собирает UI.
 
 Схемы C4, pipeline и детальные разборы этапов лежат на Miro-борде. Ссылка — в [docs/adr/README.md](docs/adr/README.md).
 
@@ -54,7 +72,18 @@ npm test        # юнит-тесты
 npm run e2e     # сценарии в Chrome
 ```
 
-Нужен Node.js 22+. Для PoC — .NET 10 SDK и Podman. Подробности — в README соответствующих папок.
+Нужен Node.js 22.22.2+ или 24.15+ (минимум jsdom из lock-файла). Для PoC — .NET 10 SDK и Podman. Подробности — в README соответствующих папок.
+
+## Быстрый старт (бэкенд)
+
+```bash
+dotnet build                          # всё решение Factory.slnx
+dotnet test                           # тесты из tests/
+dotnet format --verify-no-changes     # проверка стиля, как в CI
+dotnet run --project src/Factory.Api  # http://localhost:5180/health
+```
+
+Нужен .NET 10 SDK (версия — в `global.json`).
 
 ## Стек
 

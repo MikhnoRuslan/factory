@@ -2,7 +2,7 @@
 
 Autonomous multi-project coding pipeline: task (UI / Jira / GitHub) → Refinement → Planning → Plan approval → Implement → Write tests → Critic → Judge → Acceptance gates → Publish PR, plus project memory. Claude Code and Codex run as CLIs on subscriptions; the factory core is .NET + PostgreSQL. Overview and diagram: [README.md](README.md).
 
-**Status (2026-11-28):** design, ADRs, 4 PoCs and the React UI on a mock API are done. The backend (Orchestrator, Factory API, Agent Runner, gates) is not started; its plan is in `task/`.
+**Status (2026-11-28):** design, ADRs, 4 PoCs and the React UI on a mock API are done. The backend solution skeleton (`Factory.slnx`, T-001) and CI are in place; Orchestrator, Factory API, Agent Runner and gates are next, plan in `task/`.
 
 ## Where things are
 
@@ -28,8 +28,15 @@ npm test         # vitest
 npm run e2e      # Playwright in local Chrome; ~2 min
 npm run lint     # oxlint
 npm run build    # tsc -b + vite build
-cd poc && dotnet test   # PoC unit tests, no agents
+cd poc && dotnet test   # PoC unit tests, no agents (VSTest, own global.json)
+
+# repo root: backend (Factory.slnx)
+dotnet build
+dotnet test                         # xUnit v3 on Microsoft.Testing.Platform (global.json)
+dotnet format --verify-no-changes   # CI fails on style
 ```
+
+Backend rules: package versions only in `Directory.Packages.props`; warnings are errors; containers (`Orchestrator`, `AgentRunner`, `Verification`, `Scm`) reference only `Factory.Domain` — `tests/Factory.Architecture.Tests` enforces this, update its table when adding a project.
 
 ## Working rules
 

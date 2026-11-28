@@ -1,0 +1,5 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Task, step and pipeline model shared by all containers. Depends on no other factory project. -->
+
+</Project>

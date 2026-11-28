@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dotnet:
+    name: .NET build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore Factory.slnx
+
+      - name: Check formatting
+        run: dotnet format Factory.slnx --verify-no-changes --no-restore
+
+      - name: Build
+        run: dotnet build Factory.slnx --configuration Release --no-restore
+
+      - name: Test
+        run: dotnet test --solution Factory.slnx --configuration Release --no-build
+
+  web:
+    name: Web lint, test and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/Factory.Web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/Factory.Web/package-lock.json
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build

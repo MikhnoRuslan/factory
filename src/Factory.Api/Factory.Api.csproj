@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- Host process for now: Factory API plus the workers, wired in Program.cs. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Factory.Domain\Factory.Domain.csproj" />
+    <ProjectReference Include="..\Factory.Orchestrator\Factory.Orchestrator.csproj" />
+    <ProjectReference Include="..\Factory.AgentRunner\Factory.AgentRunner.csproj" />
+    <ProjectReference Include="..\Factory.Verification\Factory.Verification.csproj" />
+    <ProjectReference Include="..\Factory.Scm\Factory.Scm.csproj" />
+  </ItemGroup>
+
+</Project>

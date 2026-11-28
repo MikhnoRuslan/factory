@@ -1,0 +1,3 @@
+<Project>
+  <!-- PoC projects are reference code: they keep their own settings and do not inherit the factory's Directory.Build.props. -->
+</Project>

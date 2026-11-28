@@ -1,0 +1,5 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Checks dependencies between factory projects by reading src/*/*.csproj, so it references none of them. -->
+
+</Project>

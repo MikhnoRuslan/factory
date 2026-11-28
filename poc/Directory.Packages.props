@@ -1,0 +1,6 @@
+<Project>
+  <!-- PoC projects pin package versions in their own .csproj files. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+</Project>
