@@ -9,6 +9,9 @@ namespace Factory.AgentRunner;
 
 public sealed record AgentWorkerOptions
 {
+    /// <summary>Off in tests that only need the API (<c>Factory:AgentRunner:Enabled</c>).</summary>
+    public bool Enabled { get; init; } = true;
+
     /// <summary>Agent steps this process runs at once; each holds a CLI session and a worktree.</summary>
     public int Concurrency { get; init; } = 2;
 
@@ -26,6 +29,11 @@ public sealed partial class AgentWorker(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!options.Enabled)
+        {
+            return;
+        }
+
         if (services.GetService<IStepContracts>() is null)
         {
             LogNoContracts();
@@ -121,6 +129,8 @@ public static class AgentWorkerServiceCollectionExtensions
         services.AddSingleton<IAgentBackend, CodexBackend>();
         services.AddSingleton<ProfileRepository>();
         services.AddSingleton<AgentRunRepository>();
+        services.AddSingleton<HumanActionRepository>();
+        services.AddSingleton<IStepContracts, Steps.StepContracts>();
         // Built on demand: it needs IStepContracts, which arrive with T-008; the worker asks for it only when they exist.
         services.AddSingleton(provider => ActivatorUtilities.CreateInstance<AgentStepRunner>(provider));
         services.AddHostedService<AgentWorker>();

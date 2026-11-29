@@ -314,7 +314,7 @@ public sealed class AgentStepRunnerTests(PostgresFixture postgres) : IAsyncLifet
         public Task<StepInvocation> BuildAsync(StepContext context, CancellationToken cancellationToken) =>
             Task.FromResult(new StepInvocation($"Do {context.Claim.Step.ToKey()} for: {context.Task.Title}", Schema));
 
-        public StepVerdict ReadVerdict(StepRef completed, JsonElement result) =>
+        public StepVerdict ReadVerdict(StepContext context, JsonElement result) =>
             Enum.Parse<StepVerdict>(result.GetProperty("verdict").GetString()!.Replace("_", "", StringComparison.Ordinal), ignoreCase: true);
     }
 }

@@ -47,6 +47,32 @@ public sealed class LiveAgentTests
         await RunAsync(new CodexBackend(Options), "gpt-6.2-sol", "low");
     }
 
+    [Theory]
+    [InlineData("claude", "sonnet-5.5")]
+    [InlineData("codex", "gpt-6.2-sol")]
+    public async Task Planning_answer_matches_the_factorys_schema(string agent, string model)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("FACTORY_LIVE_AGENTS") == "1", "Set FACTORY_LIVE_AGENTS=1 to run real agents.");
+        IAgentBackend backend = agent == "claude" ? new ClaudeCodeBackend(Options) : new CodexBackend(Options);
+        var root = Path.Combine(Path.GetTempPath(), "factory-live-" + Guid.NewGuid().ToString("N")[..8]);
+        var repo = Path.Combine(root, "repo");
+        Directory.CreateDirectory(Path.Combine(repo, ".factory-run", "context"));
+        await File.WriteAllTextAsync(Path.Combine(repo, "Calc.cs"), "public static class Calc\n{\n    public static int Add(int a, int b) => a - b;\n}\n", Ct);
+        await File.WriteAllTextAsync(Path.Combine(repo, ".factory-run", "context", "task.md"), "# Fix Add\n\nCalc.Add subtracts; it must add.\n", Ct);
+        var schema = Steps.StepContracts.Schema(Domain.Pipeline.StepRef.Planning);
+        var prompt = Steps.StepContracts.BasePrompt(Domain.Pipeline.StepRef.Planning)
+            + "\n\n## Files for this step\n\n- `.factory-run/context/task.md`: the task.\n\nAnswer with JSON that matches the schema you were given.";
+
+        var result = await backend.RunAsync(
+            new AgentRequest(repo, prompt, model, "low", schema, AgentAccess.ReadOnly, null, TimeSpan.FromMinutes(5), Path.Combine(root, "raw.jsonl.gz")),
+            _ => { },
+            Ct);
+
+        Assert.True(result.Outcome == RunOutcome.Succeeded, $"{result.Outcome}: {result.Error}");
+        Assert.True(Json.Schema.JsonSchema.FromText(schema).Evaluate(result.StructuredOutput!.Value).IsValid, result.StructuredOutput.Value.GetRawText());
+        Assert.Contains("Calc.cs", result.StructuredOutput.Value.GetProperty("files").GetRawText(), StringComparison.Ordinal);
+    }
+
     private static async Task RunAsync(IAgentBackend backend, string model, string effort)
     {
         var root = Path.Combine(Path.GetTempPath(), "factory-live-" + Guid.NewGuid().ToString("N")[..8]);

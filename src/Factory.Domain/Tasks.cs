@@ -70,8 +70,14 @@ public sealed record FactoryTask
     public TaskOutcome? Outcome { get; init; }
     public StopCode? StopCode { get; init; }
 
-    /// <summary>The critic round a human took after a STOP; acceptance and publish work on its commit.</summary>
+    /// <summary>The critic round the judge or a human took; acceptance and publish work on its commit.</summary>
     public int? ChosenRound { get; init; }
+
+    /// <summary>
+    /// The commit the worktree must be moved to before the next step: the taken round's commit, or the base commit
+    /// after a restart. Cleared once the worktree is there.
+    /// </summary>
+    public string? ResetTo { get; init; }
 
     /// <summary>The stop message for logs; the UI renders <see cref="StopCode"/>.</summary>
     public string? StopReason { get; init; }

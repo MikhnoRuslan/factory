@@ -149,7 +149,8 @@ public sealed class CrashRecoveryTests(PostgresFixture postgres) : OrchestratorT
 
         foreach (var (id, kind) in waiting)
         {
-            await ActAsync(id, kind == "answers" ? HumanActionKind.AnswerQuestions : HumanActionKind.ApprovePlan);
+            await ActAsync(id, kind == "answers" ? HumanActionKind.AnswerQuestions : HumanActionKind.ApprovePlan,
+                kind == "answers" ? new System.Text.Json.Nodes.JsonObject { ["answers"] = new System.Text.Json.Nodes.JsonObject() } : null);
         }
     }
 

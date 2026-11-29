@@ -27,7 +27,7 @@ public interface IStepContracts
 {
     Task<StepInvocation> BuildAsync(StepContext context, CancellationToken cancellationToken);
 
-    StepVerdict ReadVerdict(StepRef completed, JsonElement result);
+    StepVerdict ReadVerdict(StepContext context, JsonElement result);
 }
 
 public enum StepRunResult
@@ -93,7 +93,8 @@ public sealed class AgentStepRunner(
             return await FailAsync(claim, worker, $"no agent backend for {spec.Executor} with model '{spec.Model}'", cancellationToken);
         }
 
-        var invocation = await contracts.BuildAsync(new StepContext(claim, task, project, profile, prepared.Workspace), cancellationToken);
+        var context = new StepContext(claim, task, project, profile, prepared.Workspace);
+        var invocation = await contracts.BuildAsync(context, cancellationToken);
         var access = WritesCode(claim.Step, profile) ? AgentAccess.Write : AgentAccess.ReadOnly;
         var rules = Path.Combine(prepared.Workspace.Path, "AGENTS.md");
         var request = new AgentRequest(
@@ -120,7 +121,7 @@ public sealed class AgentStepRunner(
                 return await FailAsync(claim, worker, $"the answer did not match the result schema twice: {result.Error}", cancellationToken);
             }
 
-            var verdict = contracts.ReadVerdict(claim.Step, output.Value);
+            var verdict = contracts.ReadVerdict(context, output.Value);
             var stored = JsonNode.Parse(output.Value.GetRawText())!.AsObject();
             if (access == AgentAccess.Write)
             {

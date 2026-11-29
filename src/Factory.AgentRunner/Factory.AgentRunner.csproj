@@ -6,6 +6,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Steps\Schemas\*.json" LogicalName="Factory.AgentRunner.Schemas.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Steps\Prompts\*.md" LogicalName="Factory.AgentRunner.Prompts.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Factory.Domain\Factory.Domain.csproj" />
     <ProjectReference Include="..\Factory.Data\Factory.Data.csproj" />
     <ProjectReference Include="..\Factory.Workspace\Factory.Workspace.csproj" />

@@ -168,6 +168,9 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
 
         switch (action.Kind)
         {
+            case HumanActionKind.AnswerQuestions when task.WaitingKind == WaitingKind.Answers && !AreAnswers(payload["answers"]):
+                return "invalid_payload";
+
             case HumanActionKind.AnswerQuestions when task.WaitingKind == WaitingKind.Answers:
             case HumanActionKind.ApprovePlan when task.WaitingKind == WaitingKind.PlanApproval:
                 // Back to admission at the step the route resumes with; the answers stay in the journal for the next
@@ -245,8 +248,25 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
             return "round_unknown";
         }
 
-        // The decision always names a next step; the task goes back to admission with it.
+        // The decision always names a next step; the task goes back to admission with it. Taking a round moves the
+        // worktree to that round's commit; a restart starts from the base commit, and later steps see only the rounds
+        // after it (the event records where the restart begins).
         var next = (Decision.RunNext)decision;
+        string? resetTo;
+        if (resolution is StopResolution.TakeRound take)
+        {
+            resetTo = await Transitions.RoundCommitAsync(connection, transaction, task.Id, take.Round, cancellationToken);
+            if (resetTo is null)
+            {
+                return "round_unknown";
+            }
+        }
+        else
+        {
+            resetTo = task.BaseCommit;
+            detail["after_step_run"] = await Transitions.LastStepRunAsync(connection, transaction, task.Id, cancellationToken);
+        }
+
         var resumed = task with
         {
             Status = FactoryTaskStatus.Queued,
@@ -255,6 +275,7 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
             FixCount = next.NewState.FixCount,
             InFix = next.NewState.InFix,
             ChosenRound = resolution is StopResolution.TakeRound taken ? taken.Round : null,
+            ResetTo = resetTo,
             StopCode = null,
             StopReason = null,
         };
@@ -312,6 +333,10 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
         command.Parameters.AddWithValue("task_id", taskId);
         return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
+
+    /// <summary>Answers are an object of question id to answer text.</summary>
+    private static bool AreAnswers(JsonNode? answers) =>
+        answers is JsonObject map && map.All(a => a.Value is JsonValue value && value.TryGetValue<string>(out _));
 
     /// <summary>A string field of a payload, or null when it is missing or not a string.</summary>
     private static string? Text(JsonObject payload, string name) =>

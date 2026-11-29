@@ -18,7 +18,7 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         """
         id, project_id, source, external_ref, title, description, status, next_step, waiting_kind, waiting::text,
         waiting_since, pause_requested, critic_round, fix_count, in_fix, profile_version, branch, base_commit,
-        outcome, stop_reason, pr_url, created_at, updated_at, finished_at, stop_code, chosen_round
+        outcome, stop_reason, pr_url, created_at, updated_at, finished_at, stop_code, chosen_round, reset_to
         """;
 
     /// <summary>
@@ -97,6 +97,15 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         return await reader.ReadAsync(cancellationToken)
             ? (reader.GetString(0), reader.GetString(1))
             : throw new InvalidOperationException($"Task {taskId} does not exist.");
+    }
+
+    /// <summary>The worktree reached the commit it had to move to; a newer request (another one set meanwhile) stays.</summary>
+    public async Task ClearResetAsync(long taskId, string commit, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand("UPDATE tasks SET reset_to = NULL WHERE id = @id AND reset_to = @commit");
+        command.Parameters.AddWithValue("id", taskId);
+        command.Parameters.AddWithValue("commit", commit);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>Statuses of the given tasks; ids that do not exist are left out.</summary>
@@ -325,5 +334,6 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         FinishedAt = reader.IsDBNull(23) ? null : reader.GetFieldValue<DateTimeOffset>(23),
         StopCode = reader.IsDBNull(24) ? null : DbValues.StopCode.FromDb(reader.GetString(24)),
         ChosenRound = reader.IsDBNull(25) ? null : reader.GetInt32(25),
+        ResetTo = reader.IsDBNull(26) ? null : reader.GetString(26),
     };
 }

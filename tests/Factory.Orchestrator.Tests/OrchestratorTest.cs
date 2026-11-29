@@ -102,12 +102,18 @@ public abstract class OrchestratorTest(PostgresFixture postgres) : IAsyncLifetim
             var run = runs.GetValueOrDefault(claim.Step);
             runs[claim.Step] = run + 1;
             var verdict = verdicts?.Invoke(claim.Step, run) ?? RouteSimulator.Success(claim.Step);
-            Assert.True(await Broker.CompleteAsync(claim, "w1", verdict, cancellationToken: Ct));
+            Assert.True(await Broker.CompleteAsync(claim, "w1", verdict, FakeCommitResult(claim), Ct));
             path.Add(claim.Step);
         }
 
         return path;
     }
+
+    /// <summary>Code-changing steps report the commit they made, as the agent runner does; rounds are taken by it.</summary>
+    protected static string? FakeCommitResult(ClaimedStep claim) =>
+        claim.Step.Kind is StepKind.Implement or StepKind.WriteTests
+            ? $$"""{"commit":"{{claim.StepRunId.ToString("x40", System.Globalization.CultureInfo.InvariantCulture)}}"}"""
+            : null;
 
     protected Task<HumanAction> ActAsync(long taskId, HumanActionKind kind, JsonObject? payload = null) =>
         Actions.AddAsync(taskId, kind, payload?.ToJsonString(), "local", Ct);

@@ -156,6 +156,19 @@ public sealed class AgentRunRepository(NpgsqlDataSource dataSource)
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// The latest acceptance report of a task (ADR-0011) written after step run <paramref name="afterStepRun"/> (the
+    /// start of the current attempt): gates, coverage, surviving mutants.
+    /// </summary>
+    public async Task<string?> LatestAcceptanceReportAsync(long taskId, long afterStepRun = 0, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            "SELECT report::text FROM acceptance_reports WHERE task_id = @task_id AND step_run_id > @after ORDER BY step_run_id DESC, iteration DESC LIMIT 1");
+        command.Parameters.AddWithValue("task_id", taskId);
+        command.Parameters.AddWithValue("after", afterStepRun);
+        return (string?)await command.ExecuteScalarAsync(cancellationToken);
+    }
+
     private static string Kind(AgentLogKind kind) => kind switch
     {
         AgentLogKind.Tool => "tool",

@@ -46,7 +46,8 @@ builder.Services.AddFactoryAgentRunner(
     {
         DataDirectory = provider.GetRequiredService<IOptions<FactoryOptions>>().Value.DataDirectory,
         Lease = provider.GetRequiredService<IOptions<OrchestratorOptions>>().Value.Lease,
-    });
+    },
+    new AgentWorkerOptions { Enabled = builder.Configuration.GetValue("Factory:AgentRunner:Enabled", true) });
 
 builder.Services.AddHealthChecks().AddCheck<FactoryDbHealthCheck>("factory-db", tags: ["ready"]);
 

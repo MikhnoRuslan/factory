@@ -1,0 +1,56 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "verdict",
+    "summary",
+    "details",
+    "learnings",
+    "memory_cited"
+  ],
+  "properties": {
+    "verdict": {
+      "enum": [
+        "pass",
+        "fail"
+      ]
+    },
+    "summary": {
+      "type": "string"
+    },
+    "details": {
+      "type": "string"
+    },
+    "learnings": {
+      "description": "Facts about the project worth remembering for later tasks, each with evidence (a file and line, a command output, a ticket). Empty when there is nothing new.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "area",
+          "text",
+          "evidence"
+        ],
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "memory_cited": {
+      "description": "Ids of the project memory facts this answer relied on.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

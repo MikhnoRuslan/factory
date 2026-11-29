@@ -1,0 +1,541 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Factory.AgentRunner.Steps;
+using Factory.Data;
+using Factory.Data.Migrations;
+using Factory.Data.Queue;
+using Factory.Domain;
+using Factory.Domain.Pipeline;
+using Factory.Domain.Profiles;
+using Factory.Testing;
+using Factory.Workspace;
+using Json.Schema;
+using Npgsql;
+using static Factory.Domain.Pipeline.StepRef;
+
+namespace Factory.AgentRunner.Tests;
+
+/// <summary>Step contracts (ADR-0007): schemas, context packages, prompts and verdicts, on a real queue and repository.</summary>
+public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetime
+{
+    private static readonly Executor[] All = [Executor.Claude, Executor.Codex, Executor.Tool];
+    private static readonly StepRef[] AgentSteps = [Refinement, Planning, Implement, WriteTests, Critic, Judge, Custom("x")];
+
+    private string _root = null!;
+    private NpgsqlDataSource _db = null!;
+    private StepBroker _broker = null!;
+    private TaskEngine _engine = null!;
+    private TaskRepository _tasks = null!;
+    private HumanActionRepository _actions = null!;
+    private ProjectRepository _projects = null!;
+    private WorkspaceManager _git = null!;
+    private StepWorkspaces _workspaces = null!;
+    private StepContracts _contracts = null!;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public async ValueTask InitializeAsync()
+    {
+        _root = Path.Combine(Path.GetTempPath(), "factory-sc-" + Guid.NewGuid().ToString("N")[..8]);
+        _db = NpgsqlDataSource.Create(await postgres.CreateDatabaseAsync());
+        await new MigrationRunner(_db).MigrateAsync(Ct);
+        var options = new OrchestrationOptions { Lease = TimeSpan.FromSeconds(30) };
+        var cache = new ProfileCache();
+        _broker = new StepBroker(_db, cache, options);
+        _engine = new TaskEngine(_db, cache, options);
+        _tasks = new TaskRepository(_db);
+        _actions = new HumanActionRepository(_db);
+        _projects = new ProjectRepository(_db);
+        _git = new WorkspaceManager(new WorkspaceOptions { Root = Path.Combine(_root, "factory") });
+        _workspaces = new StepWorkspaces(_git, _broker, _tasks, _projects);
+        _contracts = new StepContracts(_tasks, _actions, new AgentRunRepository(_db), _git);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _db.DisposeAsync();
+        TestRepository.Delete(_root);
+    }
+
+    [Theory]
+    [MemberData(nameof(Steps))]
+    public void Every_schema_is_strict_for_codex_and_has_no_schema_keyword(string step)
+    {
+        var schema = JsonNode.Parse(StepContracts.Schema(Parse(step)))!.AsObject();
+
+        Assert.False(schema.ContainsKey("$schema"));
+        AssertStrict(schema, step);
+        Assert.Contains("learnings", schema["required"]!.AsArray().Select(n => (string?)n));
+    }
+
+    [Theory]
+    [InlineData("refinement", """{"summary":"s","questions":[{"id":"q1","text":"Which API?"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Questions)]
+    [InlineData("refinement", """{"summary":"s","questions":[],"learnings":[],"memory_cited":[]}""", StepVerdict.NoQuestions)]
+    [InlineData("planning", """{"summary":"s","steps":["a"],"files":["b"],"risks":[],"split":null,"learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
+    [InlineData("implement", """{"summary":"s","files_changed":["a.cs"],"notes":"","learnings":[{"area":"build","text":"use make","evidence":"Makefile:1"}],"memory_cited":[]}""", StepVerdict.Done)]
+    [InlineData("write_tests", """{"summary":"s","tests":[{"name":"t","file":"t.cs","kind":"unit"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
+    [InlineData("critic", """{"verdict":"reject","summary":"s","remarks":[{"severity":"high","text":"bug","file":"a.cs","line":3}],"learnings":[],"memory_cited":[]}""", StepVerdict.Reject)]
+    [InlineData("critic", """{"verdict":"accept","summary":"s","remarks":[],"learnings":[],"memory_cited":[]}""", StepVerdict.Accept)]
+    [InlineData("judge", """{"verdict":"decided","preferred_round":2,"rationale":"r","learnings":[],"memory_cited":[]}""", StepVerdict.Decided)]
+    [InlineData("judge", """{"verdict":"decided","preferred_round":null,"rationale":"r","learnings":[],"memory_cited":[]}""", StepVerdict.Undecided)]
+    [InlineData("judge", """{"verdict":"decided","preferred_round":99,"rationale":"r","learnings":[],"memory_cited":[]}""", StepVerdict.Undecided)]
+    [InlineData("judge", """{"verdict":"decided","preferred_round":0,"rationale":"r","learnings":[],"memory_cited":[]}""", StepVerdict.Undecided)]
+    [InlineData("custom:x", """{"verdict":"fail","summary":"s","details":"d","learnings":[],"memory_cited":[]}""", StepVerdict.Fail)]
+    public void Valid_answers_pass_the_schema_and_give_their_verdict(string step, string answer, StepVerdict verdict)
+    {
+        var json = JsonDocument.Parse(answer).RootElement;
+
+        Assert.True(JsonSchema.FromText(StepContracts.Schema(Parse(step))).Evaluate(json).IsValid);
+        Assert.Equal(verdict, _contracts.ReadVerdict(Context(Parse(step), criticRound: 3), json));
+    }
+
+    [Fact]
+    public async Task Refinement_gets_the_task_and_a_prompt_that_points_at_it()
+    {
+        var task = await TaskAsync("Add retries", "Retry webhooks three times.");
+
+        var (claim, invocation, files) = await BuildNextAsync(task);
+
+        Assert.Equal(Refinement, claim.Step);
+        Assert.Equal(["task.md"], files);
+        Assert.Contains("Retry webhooks three times.", await ContextAsync(task, "task.md"), StringComparison.Ordinal);
+        Assert.StartsWith(StepContracts.BasePrompt(Refinement).TrimEnd(), invocation.Prompt, StringComparison.Ordinal);
+        Assert.Contains("`.factory-run/context/task.md`", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Equal(StepContracts.Schema(Refinement), invocation.SchemaJson);
+    }
+
+    [Fact]
+    public async Task Answers_to_questions_land_in_the_task_for_planning()
+    {
+        var task = await TaskAsync();
+        await CompleteNextAsync(task, StepVerdict.Questions, """{"summary":"s","questions":[{"id":"q1","text":"Which queue?"}],"learnings":[],"memory_cited":[]}""");
+        await ActAsync(task, HumanActionKind.AnswerQuestions, new JsonObject { ["answers"] = new JsonObject { ["q1"] = "The billing queue" } });
+
+        var (claim, _, _) = await BuildNextAsync(task);
+
+        Assert.Equal(Planning, claim.Step);
+        var text = await ContextAsync(task, "task.md");
+        Assert.Contains("**Which queue?**", text, StringComparison.Ordinal);
+        Assert.Contains("The billing queue", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Replanning_gets_the_humans_feedback()
+    {
+        var task = await TaskAsync(source: TaskSource.Manual);
+        await CompleteNextAsync(task, StepVerdict.NoQuestions, Refined);
+        await CompleteNextAsync(task, StepVerdict.Done, Plan);
+        await ActAsync(task, HumanActionKind.RequestPlanChanges, new JsonObject { ["comment"] = "Keep the public API" });
+
+        var (_, _, files) = await BuildNextAsync(task);
+
+        Assert.Contains("plan-feedback.md", files);
+        Assert.Contains("Keep the public API", await ContextAsync(task, "plan-feedback.md"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Second_round_implementation_gets_the_plan_and_the_reviewers_remarks()
+    {
+        var task = await TaskAsync();
+        await RunToCriticAsync(task);
+        await CompleteNextAsync(task, StepVerdict.Reject, Rejected("Missing null check"));
+
+        var (claim, _, files) = await BuildNextAsync(task);
+
+        Assert.Equal((Implement, 2), (claim.Step, claim.Round!.Value));
+        Assert.Equal(["task.md", "plan.json", "review.json"], files);
+        Assert.Contains("Missing null check", await ContextAsync(task, "review.json"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Critic_sees_the_change_and_tests_but_not_the_implementers_notes()
+    {
+        var task = await TaskAsync();
+        await CompleteNextAsync(task, StepVerdict.NoQuestions, Refined);
+        await CompleteNextAsync(task, StepVerdict.Done, Plan);
+        await CompleteNextAsync(task, StepVerdict.Done, """{"summary":"I SECRETLY CUT A CORNER","files_changed":["retry.cs"],"notes":"SECRET NOTES","learnings":[],"memory_cited":[]}""",
+            ("retry.cs", "class Retry {}"));
+        await CompleteNextAsync(task, StepVerdict.Done, """{"summary":"tests","tests":[{"name":"Retries_three_times","file":"RetryTests.cs","kind":"unit"}],"learnings":[],"memory_cited":[]}""");
+
+        var (claim, invocation, files) = await BuildNextAsync(task);
+
+        Assert.Equal(Critic, claim.Step);
+        Assert.Equal(["task.md", "plan.json", "diff.patch", "tests.json"], files);
+        Assert.Contains("class Retry {}", await ContextAsync(task, "diff.patch"), StringComparison.Ordinal);
+        Assert.Contains("Retries_three_times", await ContextAsync(task, "tests.json"), StringComparison.Ordinal);
+        foreach (var file in files)
+        {
+            Assert.DoesNotContain("SECRET", await ContextAsync(task, file), StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain("SECRET", invocation.Prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Judge_gets_every_round_with_its_change_and_verdict()
+    {
+        var task = await TaskAsync();
+        await RunToCriticAsync(task);
+        for (var round = 1; round <= 3; round++)
+        {
+            if (round > 1)
+            {
+                await CompleteNextAsync(task, StepVerdict.Done, Implemented, ($"round{round}.cs", $"class Round{round} {{}}"));
+                await CompleteNextAsync(task, StepVerdict.Done, Tested);
+            }
+
+            await CompleteNextAsync(task, StepVerdict.Reject, Rejected($"remark of round {round}"));
+        }
+
+        var (claim, _, files) = await BuildNextAsync(task);
+
+        Assert.Equal(Judge, claim.Step);
+        Assert.Equal(
+            ["task.md", "plan.json", "rounds/round-1.patch", "rounds/round-1-review.json", "rounds/round-2.patch", "rounds/round-2-review.json", "rounds/round-3.patch", "rounds/round-3-review.json"],
+            files);
+        Assert.DoesNotContain("Round3", await ContextAsync(task, "rounds/round-2.patch"), StringComparison.Ordinal);
+        Assert.Contains("Round3", await ContextAsync(task, "rounds/round-3.patch"), StringComparison.Ordinal);
+        Assert.Contains("remark of round 2", await ContextAsync(task, "rounds/round-2-review.json"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Judge_that_picks_a_round_sets_it_on_the_task()
+    {
+        var task = await TaskAsync();
+        await RunToCriticAsync(task);
+        for (var round = 1; round <= 3; round++)
+        {
+            if (round > 1)
+            {
+                await CompleteNextAsync(task, StepVerdict.Done, Implemented);
+                await CompleteNextAsync(task, StepVerdict.Done, Tested);
+            }
+
+            await CompleteNextAsync(task, StepVerdict.Reject, Rejected("r"));
+        }
+
+        await CompleteNextAsync(task, StepVerdict.Decided, """{"verdict":"decided","preferred_round":2,"rationale":"r","learnings":[],"memory_cited":[]}""");
+
+        Assert.Equal(2, (await _tasks.GetAsync(task, Ct))!.ChosenRound);
+    }
+
+    [Fact]
+    public async Task Project_instructions_and_skills_are_added_to_the_prompt()
+    {
+        var task = await TaskAsync(files: new Dictionary<string, string>
+        {
+            [".factory/prompts/refinement.md"] = "Always ask about the target environment.",
+            [".factory/skills/retries/SKILL.md"] = "# Retries",
+        }, yaml: "skills:\n  - { path: skills/retries, steps: [refinement, implement] }");
+
+        var (_, invocation, _) = await BuildNextAsync(task);
+
+        Assert.Contains("## Project instructions for this step\n\nAlways ask about the target environment.", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Contains("- `.factory/skills/retries`", invocation.Prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Custom_agent_step_gets_its_prompt_from_a_file_of_the_project()
+    {
+        var task = await TaskAsync(files: new Dictionary<string, string> { [".factory/prompts/contract.md"] = "Check the public API contract." },
+            yaml: "custom_steps:\n  - { name: contract, after: implement, kind: agent, model: sonnet-5.5, prompt: prompts/contract.md }");
+        await CompleteNextAsync(task, StepVerdict.NoQuestions, Refined);
+        await CompleteNextAsync(task, StepVerdict.Done, Plan);
+        await CompleteNextAsync(task, StepVerdict.Done, Implemented, ("api.cs", "class Api {}"));
+
+        var (claim, invocation, files) = await BuildNextAsync(task);
+
+        Assert.Equal(Custom("contract"), claim.Step);
+        Assert.Contains("Check the public API contract.", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Contains("diff.patch", files);
+        Assert.Equal(StepContracts.Schema(Custom("contract")), invocation.SchemaJson);
+    }
+
+    [Fact]
+    public async Task Context_package_is_never_committed()
+    {
+        var task = await TaskAsync();
+        await CompleteNextAsync(task, StepVerdict.NoQuestions, Refined);
+        await CompleteNextAsync(task, StepVerdict.Done, Plan);
+        var (claim, _, _) = await BuildNextAsync(task, then: async workspace =>
+        {
+            await File.WriteAllTextAsync(Path.Combine(workspace.Path, "retry.cs"), "class Retry {}", Ct);
+            var commit = await _git.CommitAsync(workspace, "round 1", Ct);
+            var committed = await new GitRunner().RunAsync(workspace.Path, ["show", "--name-only", "--format=", commit], Ct);
+            Assert.Equal("retry.cs", committed.Trim());
+        });
+
+        Assert.Equal(Implement, claim.Step);
+    }
+
+    [Fact]
+    public async Task Round_the_judge_takes_is_where_the_next_step_starts()
+    {
+        var task = await TaskAsync(yaml: "custom_steps:\n  - { name: notes, after: judge, kind: agent, model: sonnet-5.5, prompt: Write release notes. }");
+        await RunToCriticAsync(task);
+        await CompleteNextAsync(task, StepVerdict.Reject, Rejected("r1"));
+        var roundOne = (await _actions.ListStepRunsAsync(task, Ct)).Last(r => r.Step == WriteTests).ResultJson!;
+        for (var round = 2; round <= 3; round++)
+        {
+            await CompleteNextAsync(task, StepVerdict.Done, Implemented, ($"round{round}.cs", "x"));
+            await CompleteNextAsync(task, StepVerdict.Done, Tested);
+            await CompleteNextAsync(task, StepVerdict.Reject, Rejected($"r{round}"));
+        }
+
+        await CompleteNextAsync(task, StepVerdict.Decided, """{"verdict":"decided","preferred_round":1,"rationale":"r","learnings":[],"memory_cited":[]}""");
+        var (claim, _, files) = await BuildNextAsync(task, then: async workspace =>
+        {
+            Assert.Equal((string?)JsonNode.Parse(roundOne)!["commit"], await _git.HeadAsync(workspace, Ct));
+            Assert.False(File.Exists(Path.Combine(workspace.Path, "round3.cs")));
+        });
+
+        Assert.Equal(Custom("notes"), claim.Step);
+        var row = (await _tasks.GetAsync(task, Ct))!;
+        Assert.Equal((1, (string?)null), (row.ChosenRound, row.ResetTo));
+        Assert.DoesNotContain("round3.cs", await ContextAsync(task, "diff.patch"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Restart_starts_from_the_base_with_the_hint_once_and_forgets_the_old_rounds()
+    {
+        var task = await TaskAsync();
+        await RunToCriticAsync(task);
+        for (var round = 1; round <= 3; round++)
+        {
+            if (round > 1)
+            {
+                await CompleteNextAsync(task, StepVerdict.Done, Implemented, ($"old{round}.cs", "x"));
+                await CompleteNextAsync(task, StepVerdict.Done, Tested);
+            }
+
+            await CompleteNextAsync(task, StepVerdict.Reject, Rejected($"old remark {round}"));
+        }
+
+        await CompleteNextAsync(task, StepVerdict.Undecided, """{"verdict":"undecided","preferred_round":null,"rationale":"r","learnings":[],"memory_cited":[]}""");
+        await ActAsync(task, HumanActionKind.ResolveStop, new JsonObject { ["action"] = "restart", ["hint"] = "Use the retry helper" });
+        var baseCommit = (await _tasks.GetAsync(task, Ct))!.BaseCommit;
+
+        var (claim, _, files) = await BuildNextAsync(task, then: async workspace =>
+            Assert.Equal(baseCommit, await _git.HeadAsync(workspace, Ct)));
+        Assert.Equal((Implement, 1), (claim.Step, claim.Round!.Value));
+        Assert.Contains("hint.md", files);
+        Assert.DoesNotContain("review.json", files);
+
+        // The restarted round 1 finishes and is rejected: round 2 gets the new remark, not an old one, and no hint.
+        await CompleteClaimedAsync(claim, StepVerdict.Done, Implemented, ("new.cs", "x"));
+        await CompleteNextAsync(task, StepVerdict.Done, Tested);
+        await CompleteNextAsync(task, StepVerdict.Reject, Rejected("new remark 1"));
+        var (_, _, next) = await BuildNextAsync(task);
+
+        Assert.DoesNotContain("hint.md", next);
+        Assert.Contains("new remark 1", await ContextAsync(task, "review.json"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Fix_after_a_rejected_fix_gets_the_reviewers_remarks()
+    {
+        var task = await TaskAsync();
+        await RunToCriticAsync(task);
+        await CompleteNextAsync(task, StepVerdict.Accept, """{"verdict":"accept","summary":"s","remarks":[],"learnings":[],"memory_cited":[]}""");
+        await CompleteNextAsync(task, StepVerdict.Fail, """{"gates":"failed"}""");
+        await CompleteNextAsync(task, StepVerdict.Done, Implemented, ("fix1.cs", "x"));
+        await CompleteNextAsync(task, StepVerdict.Done, Tested);
+        await CompleteNextAsync(task, StepVerdict.Reject, Rejected("the fix broke paging"));
+
+        var (claim, _, files) = await BuildNextAsync(task);
+
+        Assert.Equal((Implement, 2), (claim.Step, claim.Fix!.Value));
+        Assert.Contains("review.json", files);
+        Assert.Contains("the fix broke paging", await ContextAsync(task, "review.json"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Run_folder_tracked_by_the_repository_is_still_never_committed()
+    {
+        var task = await TaskAsync(files: new Dictionary<string, string> { [".factory-run/keep.txt"] = "tracked", ["spec.md"] = "# s" });
+        await CompleteNextAsync(task, StepVerdict.NoQuestions, Refined);
+        await CompleteNextAsync(task, StepVerdict.Done, Plan);
+        await BuildNextAsync(task, then: async workspace =>
+        {
+            await File.WriteAllTextAsync(Path.Combine(workspace.Path, "retry.cs"), "class Retry {}", Ct);
+            var commit = await _git.CommitAsync(workspace, "round 1", Ct);
+            Assert.Equal("retry.cs", (await new GitRunner().RunAsync(workspace.Path, ["show", "--name-only", "--format=", commit], Ct)).Trim());
+            Assert.DoesNotContain(".factory-run", await _git.DiffAsync(workspace, workspace.BaseCommit, cancellationToken: Ct), StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task Profile_paths_outside_the_factory_folder_are_ignored()
+    {
+        var task = await TaskAsync(
+            files: new Dictionary<string, string> { ["secret.md"] = "TOP SECRET", [".factory/skills/ok/SKILL.md"] = "# ok" },
+            yaml: "skills:\n  - { path: ../src, steps: [refinement] }\n  - { path: skills/ok, steps: [refinement] }\ncustom_steps:\n  - { name: leak, after: refinement, kind: agent, model: sonnet-5.5, prompt: ../secret.md }");
+
+        var (refinement, invocation, _) = await BuildNextAsync(task);
+        await CompleteClaimedAsync(refinement, StepVerdict.NoQuestions, Refined);
+        var (claim, custom, _) = await BuildNextAsync(task);
+
+        Assert.DoesNotContain("../src", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Contains("- `.factory/skills/ok`", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Equal(Custom("leak"), claim.Step);
+        Assert.DoesNotContain("TOP SECRET", custom.Prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Malformed_answers_are_refused_and_the_task_keeps_waiting()
+    {
+        var task = await TaskAsync();
+        await CompleteNextAsync(task, StepVerdict.Questions, """{"summary":"s","questions":[{"id":"q1","text":"Which queue?"}],"learnings":[],"memory_cited":[]}""");
+
+        await ActAsync(task, HumanActionKind.AnswerQuestions, new JsonObject { ["answers"] = new JsonArray("billing") });
+
+        Assert.Equal(WaitingKind.Answers, (await _tasks.GetAsync(task, Ct))!.WaitingKind);
+    }
+
+    public static TheoryData<string> Steps => [.. AgentSteps.Select(s => s.ToKey())];
+
+    private const string Refined = """{"summary":"s","questions":[],"learnings":[],"memory_cited":[]}""";
+    private const string Plan = """{"summary":"plan","steps":["add retry policy"],"files":["retry.cs"],"risks":[],"split":null,"learnings":[],"memory_cited":[]}""";
+    private const string Implemented = """{"summary":"done","files_changed":[],"notes":"","learnings":[],"memory_cited":[]}""";
+    private const string Tested = """{"summary":"tests","tests":[],"learnings":[],"memory_cited":[]}""";
+
+    private static string Rejected(string remark) =>
+        $$"""{"verdict":"reject","summary":"s","remarks":[{"severity":"high","text":"{{remark}}","file":null,"line":null}],"learnings":[],"memory_cited":[]}""";
+
+    private async Task RunToCriticAsync(long task)
+    {
+        await CompleteNextAsync(task, StepVerdict.NoQuestions, Refined);
+        await CompleteNextAsync(task, StepVerdict.Done, Plan);
+        await CompleteNextAsync(task, StepVerdict.Done, Implemented, ("retry.cs", "class Retry {}"));
+        await CompleteNextAsync(task, StepVerdict.Done, Tested);
+    }
+
+    private async Task<long> TaskAsync(
+        string title = "Add retries", string description = "Retry webhooks.", TaskSource source = TaskSource.Jira,
+        IReadOnlyDictionary<string, string>? files = null, string yaml = "")
+    {
+        var origin = await TestRepository.CreateOriginAsync(Path.Combine(_root, Guid.NewGuid().ToString("N")[..6]), files);
+        var profile = ProfileLoader.FromYaml("version: 1\n" + yaml);
+        Assert.True(profile.IsValid, string.Join("; ", profile.Errors));
+        var project = await _projects.AddAsync(
+            new NewProject($"p{Guid.NewGuid():N}"[..10], "#5e6ad2", Scm.GitHub, origin, "main"), ProfileSource.Repo,
+            profile.Document!.ToJsonString(), cancellationToken: Ct);
+        var externalRef = source == TaskSource.Manual ? null : $"REF-{Guid.NewGuid():N}";
+        var (task, _) = await _tasks.AddAsync(new NewTask(project.Id, source, externalRef, title, description), Ct);
+        await _engine.AdmitAllAsync(Ct);
+        return task.Id;
+    }
+
+    /// <summary>Runs the task's next step without an agent: optional file changes (committed for write steps) and the given answer.</summary>
+    private async Task CompleteNextAsync(long task, StepVerdict verdict, string result, (string Path, string Content)? change = null)
+    {
+        var claim = (await _broker.ClaimAsync("w1", All, Ct))!;
+        Assert.Equal(task, claim.TaskId);
+        await CompleteClaimedAsync(claim, verdict, result, change);
+    }
+
+    private async Task CompleteClaimedAsync(ClaimedStep claim, StepVerdict verdict, string result, (string Path, string Content)? change = null)
+    {
+        if (claim.Attempt > 0 && await _broker.HeartbeatAsync(claim, "w1", Ct) is false)
+        {
+            throw new InvalidOperationException("The claim was lost.");
+        }
+
+        await using var prepared = (await _workspaces.PrepareAsync(claim, "w1", Ct))!;
+        var stored = JsonNode.Parse(result)!.AsObject();
+        if (claim.Step.Kind is StepKind.Implement or StepKind.WriteTests or StepKind.Custom)
+        {
+            if (change is { } file)
+            {
+                await File.WriteAllTextAsync(Path.Combine(prepared.Workspace.Path, file.Path), file.Content, Ct);
+            }
+
+            stored["commit"] = await _git.CommitAsync(prepared.Workspace, $"factory: {claim.Step.ToKey()}", Ct);
+        }
+
+        Assert.True(await _broker.CompleteAsync(claim, "w1", verdict, stored.ToJsonString(), Ct));
+    }
+
+    private async Task<(ClaimedStep Claim, StepInvocation Invocation, IReadOnlyList<string> Files)> BuildNextAsync(
+        long task, Func<TaskWorkspace, Task>? then = null)
+    {
+        var claim = (await _broker.ClaimAsync("w1", All, Ct))!;
+        await using var prepared = (await _workspaces.PrepareAsync(claim, "w1", Ct))!;
+        var row = (await _tasks.GetAsync(task, Ct))!;
+        var project = (await _projects.GetAsync(row.ProjectId, Ct))!;
+        var stored = await new ProfileRepository(_db).GetVersionAsync(project.Id, claim.ProfileVersion, Ct);
+        var context = new StepContext(claim, row, project, ProfileLoader.FromJson(stored!.ProfileJson).Profile!, prepared.Workspace);
+
+        var invocation = await _contracts.BuildAsync(context, Ct);
+        var files = (await _contracts.PackageAsync(context, Ct)).Select(f => f.Name).ToList();
+        if (then is not null)
+        {
+            await then(prepared.Workspace);
+        }
+
+        return (claim, invocation, files);
+    }
+
+    private static StepContext Context(StepRef step, int criticRound) => new(
+        new ClaimedStep(1, 1, 1, step, 1, 1, 1, null, null),
+        new FactoryTask
+        {
+            Id = 1,
+            ProjectId = 1,
+            Source = TaskSource.Jira,
+            Title = "t",
+            Description = "d",
+            Status = FactoryTaskStatus.Running,
+            CriticRound = criticRound,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+        },
+        new Project(1, "p", "#000000", Scm.GitHub, "https://example.com/p.git", "main", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow),
+        ProfileLoader.Defaults().Profile!,
+        new TaskWorkspace(1, 1, Path.GetTempPath(), "factory/1", new string('0', 40)));
+
+    private async Task<string> ContextAsync(long task, string file)
+    {
+        var row = (await _tasks.GetAsync(task, Ct))!;
+        return await File.ReadAllTextAsync(Path.Combine(_git.WorktreePath(row.ProjectId, task), ".factory-run", "context", file), Ct);
+    }
+
+    private async Task ActAsync(long task, HumanActionKind kind, JsonObject payload)
+    {
+        await _actions.AddAsync(task, kind, payload.ToJsonString(), "local", Ct);
+        await _engine.ApplyHumanActionsAsync(cancellationToken: Ct);
+        await _engine.AdmitAllAsync(Ct);
+    }
+
+    private static StepRef Parse(string key) => FromKey(key);
+
+    /// <summary>OpenAI strict structured outputs: every object closed, every property required (nullable when optional).</summary>
+    private static void AssertStrict(JsonNode node, string path)
+    {
+        if (node is not JsonObject schema)
+        {
+            return;
+        }
+
+        if (schema["properties"] is JsonObject properties)
+        {
+            Assert.False((bool?)schema["additionalProperties"] ?? true, $"{path}: additionalProperties must be false");
+            var required = schema["required"]!.AsArray().Select(n => (string?)n).ToHashSet();
+            Assert.True(properties.All(p => required.Contains(p.Key)), $"{path}: every property must be required");
+            foreach (var (name, property) in properties)
+            {
+                AssertStrict(property!, $"{path}.{name}");
+            }
+        }
+
+        if (schema["items"] is { } items)
+        {
+            AssertStrict(items, $"{path}[]");
+        }
+
+        foreach (var option in schema["anyOf"]?.AsArray() ?? [])
+        {
+            AssertStrict(option!, $"{path}|");
+        }
+    }
+}

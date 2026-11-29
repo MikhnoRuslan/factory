@@ -76,6 +76,7 @@ internal static class Transitions
                 stop_code = @stop_code,
                 stop_reason = @stop_reason,
                 chosen_round = @chosen_round,
+                reset_to = @reset_to,
                 finished_at = CASE WHEN @status IN ('done', 'stopped', 'cancelled') THEN coalesce(finished_at, now()) END,
                 updated_at = now()
             WHERE id = @id
@@ -96,6 +97,7 @@ internal static class Transitions
         command.Parameters.Add(Text("stop_code", task.StopCode is { } code ? DbValues.StopCode.ToDb(code) : null));
         command.Parameters.Add(Text("stop_reason", task.StopReason));
         command.Parameters.Add(new NpgsqlParameter("chosen_round", NpgsqlDbType.Integer) { Value = (object?)task.ChosenRound ?? DBNull.Value });
+        command.Parameters.Add(Text("reset_to", task.ResetTo));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -179,6 +181,14 @@ internal static class Transitions
             StopCode = null,
             StopReason = null,
         };
+
+        // The judge picked a round: the next steps work on its commit (ADR-0008).
+        if (from?.Step == StepRef.Judge && decision is Decision.RunNext
+            && PreferredRound(from.ResultJson) is { } round && round <= task.CriticRound
+            && await RoundCommitAsync(connection, transaction, task.Id, round, cancellationToken) is { } commit)
+        {
+            next = next with { ChosenRound = round, ResetTo = commit };
+        }
 
         switch (decision)
         {
@@ -393,6 +403,46 @@ internal static class Transitions
 
         return waiting.ToJsonString();
     }
+
+    /// <summary>
+    /// The commit a critic round ended with: the last code-changing step of that round outside fixes, after the latest
+    /// restart (a restart starts the rounds again).
+    /// </summary>
+    public static async Task<string?> RoundCommitAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, long taskId, int round, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT result->>'commit' FROM step_runs
+            WHERE task_id = @task_id AND round = @round AND fix IS NULL AND status = 'succeeded' AND result ? 'commit'
+              AND id > coalesce((SELECT max((detail->>'after_step_run')::bigint) FROM task_events
+                                 WHERE task_id = @task_id AND kind = 'resolve_stop' AND detail ? 'after_step_run'), 0)
+            ORDER BY id DESC LIMIT 1
+            """,
+            connection,
+            transaction);
+        command.Parameters.AddWithValue("task_id", taskId);
+        command.Parameters.AddWithValue("round", round);
+        return (string?)await command.ExecuteScalarAsync(cancellationToken);
+    }
+
+    /// <summary>The newest step run of the task: everything after it belongs to a restarted attempt.</summary>
+    public static async Task<long> LastStepRunAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, long taskId, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("SELECT coalesce(max(id), 0) FROM step_runs WHERE task_id = @task_id", connection, transaction);
+        command.Parameters.AddWithValue("task_id", taskId);
+        return (long)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    private static int? PreferredRound(string? resultJson) =>
+        resultJson is not null
+        && JsonNode.Parse(resultJson) is JsonObject result
+        && result["preferred_round"] is JsonValue value
+        && value.TryGetValue<int>(out var round)
+        && round > 0
+            ? round
+            : null;
 
     private static NpgsqlParameter Text(string name, string? value) =>
         new(name, NpgsqlDbType.Text) { Value = (object?)value ?? DBNull.Value };

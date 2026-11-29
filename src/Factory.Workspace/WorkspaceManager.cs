@@ -146,7 +146,9 @@ public sealed partial class WorkspaceManager
     /// </summary>
     public async Task<string> CommitAsync(TaskWorkspace workspace, string message, CancellationToken cancellationToken = default)
     {
+        // The factory's own files are never committed, even if a repository tracks or un-ignores the folder.
         await _git.RunAsync(workspace.Path, ["add", "--all"], cancellationToken);
+        await _git.RunAsync(workspace.Path, ["reset", "--quiet", "--", RunFolder], cancellationToken);
         await _git.RunAsync(workspace.Path,
         [
             "-c", $"user.name={_options.AuthorName}", "-c", $"user.email={_options.AuthorEmail}",
@@ -230,10 +232,17 @@ public sealed partial class WorkspaceManager
     /// clone killed half-way). Branches of the remote land in <c>refs/remotes/origin/*</c> only: a branch named like a
     /// task branch on the remote never becomes a local task branch.
     /// </summary>
+    /// <summary>
+    /// Files the factory writes into a worktree and never commits: the step's context package and the generated
+    /// compose copy (ADR-0007, ADR-0013). Listed in the repository's own exclude file, shared by all its worktrees.
+    /// </summary>
+    public const string RunFolder = ".factory-run";
+
     private async Task EnsureRepositoryAsync(string repository, string repoUrl, CancellationToken cancellationToken)
     {
         if (await IsRepositoryAsync(repository, cancellationToken))
         {
+            await EnsureExcludedAsync(repository, cancellationToken);
             return;
         }
 
@@ -247,7 +256,25 @@ public sealed partial class WorkspaceManager
         await GitDirAsync(partial, cancellationToken, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
         await GitDirAsync(partial, cancellationToken, "fetch", "--quiet", "origin");
         Directory.Move(partial, repository);
+        await EnsureExcludedAsync(repository, cancellationToken);
     }
+
+    private static async Task EnsureExcludedAsync(string repository, CancellationToken cancellationToken)
+    {
+        var exclude = Path.Combine(repository, "info", "exclude");
+        var line = $"/{RunFolder}/";
+        if (File.Exists(exclude) && (await File.ReadAllLinesAsync(exclude, cancellationToken)).Contains(line))
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(exclude)!);
+        await File.AppendAllTextAsync(exclude, $"\n# Dark Factory: never committed\n{line}\n", cancellationToken);
+    }
+
+    /// <summary>The change between two commits as a patch; <paramref name="to"/> null means the worktree's HEAD.</summary>
+    public Task<string> DiffAsync(TaskWorkspace workspace, string from, string? to = null, CancellationToken cancellationToken = default) =>
+        _git.RunAsync(workspace.Path, ["diff", "--no-color", "--no-ext-diff", RequireCommit(from), to is null ? "HEAD" : RequireCommit(to), "--", ".", $":(exclude){RunFolder}"], cancellationToken);
 
     /// <summary>Fetches and returns the default branch's commit; the caller holds the repository lock.</summary>
     private async Task<string> FetchBaseAsync(string repository, string defaultBranch, CancellationToken cancellationToken)

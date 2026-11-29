@@ -48,6 +48,12 @@ public sealed class StepWorkspaces(WorkspaceManager workspaces, StepBroker broke
             {
                 await workspaces.ResetAsync(workspace, start, cancellationToken);
             }
+            else if ((await tasks.GetAsync(claim.TaskId, cancellationToken))?.ResetTo is { } target)
+            {
+                // A round was taken (its commit) or the work restarted (the base commit): the next step starts there.
+                await workspaces.ResetAsync(workspace, target, cancellationToken);
+                await tasks.ClearResetAsync(claim.TaskId, target, cancellationToken);
+            }
 
             var head = await workspaces.HeadAsync(workspace, cancellationToken);
             if (!await broker.RecordStartCommitAsync(claim, worker, head, cancellationToken))

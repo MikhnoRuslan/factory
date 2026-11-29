@@ -1,0 +1,67 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "questions",
+    "learnings",
+    "memory_cited"
+  ],
+  "properties": {
+    "summary": {
+      "description": "The task in your own words: what changes and why.",
+      "type": "string"
+    },
+    "questions": {
+      "description": "Questions a human must answer before planning; empty when the task is clear.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "learnings": {
+      "description": "Facts about the project worth remembering for later tasks, each with evidence (a file and line, a command output, a ticket). Empty when there is nothing new.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "area",
+          "text",
+          "evidence"
+        ],
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "memory_cited": {
+      "description": "Ids of the project memory facts this answer relied on.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}
