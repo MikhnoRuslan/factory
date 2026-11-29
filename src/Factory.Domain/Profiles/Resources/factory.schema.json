@@ -90,7 +90,7 @@
           "additionalProperties": false,
           "properties": {
             "enabled": { "type": "boolean" },
-            "model": { "$ref": "#/$defs/text" },
+            "model": { "$ref": "#/$defs/model" },
             "effort": { "$ref": "#/$defs/effort" },
             "timeout": { "$ref": "#/$defs/duration" },
             "alt_plan": {
@@ -99,7 +99,7 @@
               "additionalProperties": false,
               "properties": {
                 "enabled": { "type": "boolean" },
-                "model": { "$ref": "#/$defs/text" },
+                "model": { "$ref": "#/$defs/model" },
                 "effort": { "$ref": "#/$defs/effort" }
               }
             }
@@ -120,7 +120,7 @@
           "additionalProperties": false,
           "properties": {
             "enabled": { "type": "boolean" },
-            "model": { "$ref": "#/$defs/text" },
+            "model": { "$ref": "#/$defs/model" },
             "effort": { "$ref": "#/$defs/effort" },
             "timeout": { "$ref": "#/$defs/duration" },
             "max_rounds": { "description": "Critic rounds before the judge, 1-5 (ADR-0008).", "type": "integer" }
@@ -187,7 +187,7 @@
               "additionalProperties": false,
               "properties": {
                 "enabled": { "type": "boolean" },
-                "model": { "$ref": "#/$defs/text" },
+                "model": { "$ref": "#/$defs/model" },
                 "effort": { "$ref": "#/$defs/effort" },
                 "block_on": {
                   "type": "array",
@@ -234,7 +234,7 @@
           "kind": { "enum": ["agent", "command"] },
           "enabled": { "type": "boolean" },
           "description": { "type": "string" },
-          "model": { "$ref": "#/$defs/text" },
+          "model": { "$ref": "#/$defs/model" },
           "effort": { "$ref": "#/$defs/effort" },
           "prompt": { "description": "kind: agent. Prompt text or a file under .factory/prompts/.", "type": "string" },
           "run": { "description": "kind: command. A script under .factory/hooks/ or a command.", "type": "string" },
@@ -279,6 +279,11 @@
   },
   "$defs": {
     "text": { "type": "string", "minLength": 1 },
+    "model": {
+      "description": "A model name such as opus-5.5 or gpt-6.2-sol: letters, digits, dots, dashes, colons.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
     "effort": { "enum": ["low", "medium", "high", "xhigh"] },
     "duration": { "description": "Up to 24h, like 90s, 45m or 2h.", "type": "string", "pattern": "^[1-9][0-9]{0,4}[smh]$" },
     "switch": {
@@ -291,7 +296,7 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
-        "model": { "$ref": "#/$defs/text" },
+        "model": { "$ref": "#/$defs/model" },
         "effort": { "$ref": "#/$defs/effort" },
         "timeout": { "$ref": "#/$defs/duration" }
       }

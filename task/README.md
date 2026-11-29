@@ -26,7 +26,7 @@
 | [T-004: Маршрут задачи (Pipeline)](T-004-pipeline-routing.md) | ✅ | T-001 | done |
 | [T-005: Orchestrator: очередь шагов, lease, допуск задач](T-005-orchestrator-engine.md) | ✅ | T-002, T-004 | done |
 | [T-006: Профиль проекта `.factory/`](T-006-project-profile.md) | ✅ | T-002 | done |
-| [T-007: Agent Runner: Claude Code и Codex](T-007-agent-runner.md) | ✅ | T-002, T-003 | todo |
+| [T-007: Agent Runner: Claude Code и Codex](T-007-agent-runner.md) | ✅ | T-002, T-003 | done |
 | [T-008: Контракты шагов: пакеты контекста, JSON-схемы, промпты](T-008-step-contracts-and-prompts.md) | ✅ | T-007 | todo |
 | [T-009: Workspace: git worktree на задачу](T-009-workspace-manager.md) | ✅ | T-003 | done |
 | [T-031: Память проекта: хранение, запись, куратор](T-031-memory-storage-and-learning.md) |  | T-002, T-005, T-008 | todo |

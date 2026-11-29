@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Factory.AgentRunner\Factory.AgentRunner.csproj" />
+    <ProjectReference Include="..\Factory.Testing\Factory.Testing.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Streams\*.jsonl" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

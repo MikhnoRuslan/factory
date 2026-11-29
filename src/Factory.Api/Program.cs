@@ -10,6 +10,14 @@ var checkOnly = args.Contains("--check");
 
 var builder = WebApplication.CreateBuilder(args);
 
+// `--login claude|codex` (./factory.ps1 login) signs the factory's agent profiles in and exits; no database needed.
+var login = Array.IndexOf(args, "--login");
+if (login >= 0)
+{
+    var factory = builder.Configuration.GetSection(FactoryOptions.Section).Get<FactoryOptions>() ?? new FactoryOptions();
+    return await AgentLogin.RunAsync(factory, login + 1 < args.Length ? args[login + 1] : "claude");
+}
+
 builder.Services.AddOptions<FactoryOptions>().BindConfiguration(FactoryOptions.Section);
 builder.Services.AddSingleton<IValidateOptions<FactoryOptions>, FactoryOptionsValidator>();
 builder.Services.AddSingleton<IToolProbe, ProcessToolProbe>();
@@ -21,6 +29,24 @@ builder.Services.AddFactoryWorkspaces(provider =>
     var factory = provider.GetRequiredService<IOptions<FactoryOptions>>().Value;
     return new Factory.Workspace.WorkspaceOptions { Root = Path.Combine(factory.DataDirectory, "workspaces"), GitCommand = factory.Git.Command };
 });
+builder.Services.AddFactoryAgentRunner(
+    provider =>
+    {
+        var factory = provider.GetRequiredService<IOptions<FactoryOptions>>().Value;
+        return new Factory.AgentRunner.Agents.AgentOptions
+        {
+            // Resolved here: on Windows the Codex CLI is a .cmd shim that a bare name does not start.
+            ClaudeCommand = ExecutableResolver.Resolve(factory.Claude.Command) ?? factory.Claude.Command,
+            ClaudeConfigDir = factory.ResolveClaudeConfigDir(),
+            CodexCommand = ExecutableResolver.Resolve(factory.Codex.Command) ?? factory.Codex.Command,
+            CodexHome = factory.ResolveCodexHome(),
+        };
+    },
+    provider => new AgentRunnerOptions
+    {
+        DataDirectory = provider.GetRequiredService<IOptions<FactoryOptions>>().Value.DataDirectory,
+        Lease = provider.GetRequiredService<IOptions<OrchestratorOptions>>().Value.Lease,
+    });
 
 builder.Services.AddHealthChecks().AddCheck<FactoryDbHealthCheck>("factory-db", tags: ["ready"]);
 

@@ -66,7 +66,8 @@ public sealed class ProfileValidationTests
 
     [Theory]
     [InlineData("timeout: 45 minutes", "steps.implement.timeout", ProfileErrorCodes.Format)]
-    [InlineData("model: \"\"", "steps.implement.model", ProfileErrorCodes.Empty)]
+    [InlineData("model: \"\"", "steps.implement.model", ProfileErrorCodes.Format)]
+    [InlineData("model: \"gpt&calc\"", "steps.implement.model", ProfileErrorCodes.Format)]
     public void Malformed_strings_are_errors(string field, string path, string code)
     {
         var error = Single(LoadWith($"steps:\n  implement: {{ {field} }}"));

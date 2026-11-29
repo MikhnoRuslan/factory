@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"th-1"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"rg --files","aggregated_output":"Calc.cs\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_3","type":"file_change","changes":[{"path":"C:\\repo\\Calc.cs","kind":"update"}],"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_9","type":"agent_message","text":"{\"status\":\"done\"}"}}
+{"type":"turn.completed","usage":{"input_tokens":147333,"cached_input_tokens":127360,"cache_write_input_tokens":0,"output_tokens":425,"reasoning_output_tokens":10}}

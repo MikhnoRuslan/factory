@@ -9,18 +9,26 @@
     down    Stop Factory DB. Data stays in the factory-db volume; -Purge deletes it too.
     status  Show the factory's containers.
     check   Check git, the container engine, the agent CLIs and the database connection, change nothing.
+    login   Sign the factory's own agent profiles in to the subscriptions, once: -Agent claude or codex.
+            The factory never uses your personal profile (ADR-0004): its Claude Code profile is
+            Factory:Claude:ConfigDir or <DataDirectory>/claude, its Codex home Factory:Codex:Home or
+            <DataDirectory>/codex, resolved by the API exactly as the agent worker resolves them.
 
     The container engine is podman unless FACTORY_CONTAINER_ENGINE says docker.
 
 .EXAMPLE
     ./factory.ps1 up
     ./factory.ps1 down -Purge
+    ./factory.ps1 login -Agent claude
 #>
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('up', 'down', 'status', 'check')]
+    [ValidateSet('up', 'down', 'status', 'check', 'login')]
     [string] $Command = 'up',
+
+    [ValidateSet('claude', 'codex')]
+    [string] $Agent = 'claude',
 
     [switch] $InfraOnly,
 
@@ -116,6 +124,11 @@ switch ($Command) {
     }
     'check' {
         dotnet run --project $apiProject --launch-profile http -- --check
+        exit $LASTEXITCODE
+    }
+    'login' {
+        # The host resolves the profile folders and CLI commands from the same configuration the agent worker uses.
+        dotnet run --project $apiProject --launch-profile http -- --login $Agent
         exit $LASTEXITCODE
     }
 }

@@ -1,0 +1,7 @@
+{"type":"system","subtype":"init","cwd":"C:\\repo","session_id":"s1","model":"claude-sonnet-5-5","apiKeySource":"none","tools":["Read","Edit"]}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.06,"status":"allowed"},"seven_day":{"utilization":0.18,"status":"allowed"}}},"session_id":"s1"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Looking at Calc.cs"}]},"session_id":"s1"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t0","name":"Read","input":{"file_path":"C:\\repo\\Calc.cs"}}]},"session_id":"s1"}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t0","content":"public static int Add(int a, int b) => a - b;"}]},"session_id":"s1"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"C:\\repo\\Calc.cs","old_string":"a - b","new_string":"a + b"}}]},"session_id":"s1"}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.1922,"usage":{"input_tokens":8,"cache_creation_input_tokens":43507,"cache_read_input_tokens":125538,"output_tokens":578},"result":"{}","structured_output":{"status":"done","summary":"Fixed","files_changed":["Calc.cs"],"rules_marker":"AGENTS-OK-7731"}}
