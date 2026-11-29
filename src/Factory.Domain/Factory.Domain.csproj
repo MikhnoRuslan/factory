@@ -1,5 +1,13 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Task, step and pipeline model shared by all containers. Depends on no other factory project. -->
+  <!-- Task, step, pipeline and project profile model shared by all containers. Depends on no other factory project. -->
+  <ItemGroup>
+    <PackageReference Include="JsonSchema.Net" />
+    <PackageReference Include="YamlDotNet" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Profiles\Resources\*" LogicalName="Factory.Domain.Profiles.%(Filename)%(Extension)" />
+  </ItemGroup>
 
 </Project>

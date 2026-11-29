@@ -991,7 +991,7 @@ function q(v: string) {
 
 export function toYaml(p: Profile): string {
   const steps = p.steps
-    .map((s) => `  ${s.kind}: { enabled: ${s.enabled}${s.model ? `, model: ${q(s.model)}` : ''}${s.effort ? `, effort: ${s.effort}` : ''} }`)
+    .map((s) => `  ${s.kind}: { enabled: ${s.enabled}${s.model ? `, model: ${q(s.model)}` : ''}${s.effort ? `, effort: ${s.effort}` : ''}${s.kind === 'critic' ? `, max_rounds: ${p.thresholds.maxRounds}` : ''} }`)
     .join('\n')
   const custom = p.customSteps.length === 0
     ? 'custom_steps: []'
@@ -1000,7 +1000,10 @@ export function toYaml(p: Profile): string {
         (c.description ? `\n    description: ${q(c.description)}` : '') +
         (c.kind === 'agent' ? `\n    model: ${q(c.model ?? 'sonnet-5.5')}\n    prompt: ${q(c.prompt ?? '')}` : `\n    run: ${q(c.run ?? '')}`))
       .join('\n')
+  // Same layout as the backend's factory.yaml (T-006): critic rounds under steps, parallelism under tasks.
   return `version: 1
+tasks:
+  max_parallel: ${p.maxParallel}
 steps:
 ${steps}
 acceptance:
@@ -1009,10 +1012,6 @@ acceptance:
 ${p.gates.filter((g) => g.group === 'tests').map((g) => `    ${g.kind}: { enabled: ${g.enabled}${g.kind === 'mutation' ? `, min_score: ${p.thresholds.mutation}` : ''}${g.kind === 'coverage' ? `, min_new_lines: ${p.thresholds.coverage}` : ''} }`).join('\n')}
   security:
 ${p.gates.filter((g) => g.group === 'security').map((g) => `    ${g.kind}: { enabled: ${g.enabled}${g.model ? `, model: ${q(g.model)}` : ''} }`).join('\n')}
-critic:
-  max_rounds: ${p.thresholds.maxRounds}
-tasks:
-  max_parallel: ${p.maxParallel}
 memory:
   budget_tokens: ${p.memory.budgetTokens}
   lint: ${p.memory.lint}

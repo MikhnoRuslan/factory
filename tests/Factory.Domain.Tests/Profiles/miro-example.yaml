@@ -1,0 +1,78 @@
+# The example from the "Формат .factory" frame on the Miro board; it must stay valid.
+version: 1
+
+project:
+  name: my-service
+  default_branch: main
+
+scm:
+  provider: github            # github | bitbucket
+  repo: org/my-service
+
+tasks:
+  sources: [manual, jira, github]
+  jira:   { project_key: ABC, trigger_label: factory }
+  github: { trigger_label: factory }
+  max_parallel: 2
+
+environment:
+  restore: dotnet restore --locked-mode
+  build: dotnet build --no-restore
+  services:
+    file: docker-compose.test.yml   # фабрика запускает свою копию: без container_name, случайные порты
+    env:                            # адреса сервисов для тестов
+      TEST_PG: "Host=localhost;Port={db:5432};Username=postgres;Password=test"
+
+steps:                        # фундаментальные шаги выключить нельзя
+  refinement: { model: opus-5.5, effort: high }
+  planning:
+    model: opus-5.5
+    effort: xhigh
+    alt_plan: { model: gpt-6.2-astra, effort: high }
+  plan_approval: { manual_tasks_only: true }
+  implement:   { model: opus-5.5, effort: high, timeout: 45m }
+  write_tests: { enabled: true, model: sonnet-5.5, effort: high }
+  critic:      { enabled: true, model: gpt-6.2-sol, effort: high, max_rounds: 3 }
+  judge:       { enabled: true, model: gpt-6.2-astra, effort: xhigh }
+
+acceptance:
+  max_fixes: 3
+  tests:
+    unit:        { enabled: true, command: dotnet test --filter Category!=Integration }
+    integration:
+      enabled: true
+      command: dotnet test --filter Category=Integration
+      fix_filter: "FullyQualifiedName~Leather"   # на фиксах: упавшие + этот фильтр; полный прогон перед выпуском
+    property:    { enabled: false }
+    mutation:    { enabled: true, min_score: 50 }   # score только по изменённым строкам
+    coverage:    { enabled: true, min_new_lines: 80 }
+    lint:        { enabled: true, command: dotnet format --verify-no-changes }
+  security:                   # обязательно
+    sast:    { command: semgrep ci }
+    sca:     { command: dotnet list package --vulnerable --include-transitive }
+    secrets: { command: gitleaks detect }
+    security_review: { model: gpt-6.2-sol, effort: high, block_on: [high, critical] }
+    policies:
+      forbidden_paths: ["infra/prod/**", ".github/workflows/**"]
+      allowed_licenses: [MIT, Apache-2.0, BSD-3-Clause]
+
+release:
+  merge: pr_only              # pr_only | auto_merge
+  reviewers: [team-lead]
+
+custom_steps:                 # свои шаги проекта, всегда необязательные
+  - name: api-contract-check
+    after: implement          # после какого шага вставить; stage по умолчанию — этап этого шага
+    kind: agent               # agent | command
+    model: sonnet-5.5
+    prompt: prompts/api-contract.md
+  - name: db-migration-check
+    after: write_tests
+    kind: command
+    run: hooks/check-migrations.sh
+
+skills:
+  - { path: skills/ef-migrations, steps: [planning, implement] }
+
+hooks:
+  - { step: implement, when: post, run: hooks/regen-api-client.sh }

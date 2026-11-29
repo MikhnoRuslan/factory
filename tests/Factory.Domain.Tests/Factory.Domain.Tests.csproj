@@ -4,4 +4,8 @@
     <ProjectReference Include="..\..\src\Factory.Domain\Factory.Domain.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="Profiles\*.yaml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

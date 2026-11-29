@@ -1,0 +1,308 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dark-factory.local/schemas/factory.schema.json",
+  "title": "Dark Factory project profile (.factory/factory.yaml)",
+  "description": "Format version 1 (ADR-0009). Missing fields take the factory defaults. Ranges and cross-field rules (fundamental steps, custom step anchors, thresholds of enabled gates) are checked after the schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {
+      "description": "Format version; older versions are migrated on import.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "project": {
+      "description": "Informational: the project record in the factory wins.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "default_branch": { "$ref": "#/$defs/text" }
+      }
+    },
+    "scm": {
+      "description": "Informational: the project record in the factory wins.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "enum": ["github", "bitbucket"] },
+        "repo": { "$ref": "#/$defs/text" }
+      }
+    },
+    "tasks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sources": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["manual", "jira", "github"] }
+        },
+        "jira": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "project_key": { "$ref": "#/$defs/text" },
+            "trigger_label": { "$ref": "#/$defs/text" }
+          }
+        },
+        "github": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trigger_label": { "$ref": "#/$defs/text" }
+          }
+        },
+        "max_parallel": { "description": "Tasks of the project running at once, 1-5.", "type": "integer" }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "restore": { "$ref": "#/$defs/text" },
+        "build": { "$ref": "#/$defs/text" },
+        "services": {
+          "description": "Test services the factory starts as its own compose project (ADR-0013, PoC-2).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "file": { "description": "Compose file, relative to the repository root.", "$ref": "#/$defs/text" },
+            "env": {
+              "description": "Environment variables for the tests; {service:port} becomes the published host port.",
+              "type": "object",
+              "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+              "additionalProperties": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "steps": {
+      "description": "Built-in steps. Refinement, Planning, Plan approval, Implement and Acceptance cannot be turned off.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "refinement": { "$ref": "#/$defs/agentStep" },
+        "planning": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "model": { "$ref": "#/$defs/text" },
+            "effort": { "$ref": "#/$defs/effort" },
+            "timeout": { "$ref": "#/$defs/duration" },
+            "alt_plan": {
+              "description": "Second plan by another model for the planner to weigh (ADR-0005).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "model": { "$ref": "#/$defs/text" },
+                "effort": { "$ref": "#/$defs/effort" }
+              }
+            }
+          }
+        },
+        "plan_approval": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "manual_tasks_only": { "description": "Tasks from Jira and GitHub skip the gate.", "type": "boolean" }
+          }
+        },
+        "implement": { "$ref": "#/$defs/agentStep" },
+        "write_tests": { "$ref": "#/$defs/agentStep" },
+        "critic": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "model": { "$ref": "#/$defs/text" },
+            "effort": { "$ref": "#/$defs/effort" },
+            "timeout": { "$ref": "#/$defs/duration" },
+            "max_rounds": { "description": "Critic rounds before the judge, 1-5 (ADR-0008).", "type": "integer" }
+          }
+        },
+        "judge": { "$ref": "#/$defs/agentStep" },
+        "acceptance": { "$ref": "#/$defs/switch" },
+        "publish": { "$ref": "#/$defs/switch" }
+      }
+    },
+    "acceptance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_fixes": { "description": "Fix attempts after failed acceptance, 0-5 (ADR-0008).", "type": "integer" },
+        "tests": {
+          "description": "Test gates; each can be turned off (ADR-0011).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "build": { "$ref": "#/$defs/commandGate" },
+            "unit": { "$ref": "#/$defs/commandGate" },
+            "integration": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "command": { "$ref": "#/$defs/text" },
+                "fix_filter": { "description": "Added to the failed tests on fix iterations (PoC-4).", "$ref": "#/$defs/text" }
+              }
+            },
+            "property": { "$ref": "#/$defs/commandGate" },
+            "mutation": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "command": { "$ref": "#/$defs/text" },
+                "min_score": { "description": "Mutation score on changed lines, 0-100.", "type": "integer" }
+              }
+            },
+            "coverage": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "command": { "$ref": "#/$defs/text" },
+                "min_new_lines": { "description": "Coverage of new lines, 0-100.", "type": "integer" }
+              }
+            },
+            "lint": { "$ref": "#/$defs/commandGate" }
+          }
+        },
+        "security": {
+          "description": "Security gates are mandatory (ADR-0011).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sast": { "$ref": "#/$defs/commandGate" },
+            "sca": { "$ref": "#/$defs/commandGate" },
+            "secrets": { "$ref": "#/$defs/commandGate" },
+            "security_review": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "model": { "$ref": "#/$defs/text" },
+                "effort": { "$ref": "#/$defs/effort" },
+                "block_on": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": { "enum": ["low", "medium", "high", "critical"] }
+                }
+              }
+            },
+            "policies": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "forbidden_paths": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+                "allowed_licenses": { "type": "array", "items": { "$ref": "#/$defs/text" } }
+              }
+            }
+          }
+        }
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "merge": { "enum": ["pr_only", "auto_merge"] },
+        "reviewers": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "custom_steps": {
+      "description": "Project steps, always optional (ADR-0014).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "after", "kind"],
+        "properties": {
+          "name": { "description": "Lowercase id: a-z, 0-9 and dashes.", "type": "string" },
+          "stage": {
+            "description": "Defaults to the stage of the step in 'after'.",
+            "enum": ["preparation", "production", "acceptance", "release"]
+          },
+          "after": { "description": "A built-in step of the same stage.", "type": "string" },
+          "kind": { "enum": ["agent", "command"] },
+          "enabled": { "type": "boolean" },
+          "description": { "type": "string" },
+          "model": { "$ref": "#/$defs/text" },
+          "effort": { "$ref": "#/$defs/effort" },
+          "prompt": { "description": "kind: agent. Prompt text or a file under .factory/prompts/.", "type": "string" },
+          "run": { "description": "kind: command. A script under .factory/hooks/ or a command.", "type": "string" },
+          "timeout": { "$ref": "#/$defs/duration" }
+        }
+      }
+    },
+    "skills": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "steps"],
+        "properties": {
+          "path": { "description": "A folder under .factory/skills/.", "$ref": "#/$defs/text" },
+          "steps": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+        }
+      }
+    },
+    "hooks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["step", "when", "run"],
+        "properties": {
+          "step": { "type": "string" },
+          "when": { "enum": ["pre", "post"] },
+          "run": { "description": "A script under .factory/hooks/ or a command.", "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "memory": {
+      "description": "Project memory (ADR-0018).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "budget_tokens": { "description": "Memory tokens in a step's context package, 500-16000.", "type": "integer" },
+        "lint": { "enum": ["daily", "weekly", "manual"] }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "effort": { "enum": ["low", "medium", "high", "xhigh"] },
+    "duration": { "description": "Up to 24h, like 90s, 45m or 2h.", "type": "string", "pattern": "^[1-9][0-9]{0,4}[smh]$" },
+    "switch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "enabled": { "type": "boolean" } }
+    },
+    "agentStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "model": { "$ref": "#/$defs/text" },
+        "effort": { "$ref": "#/$defs/effort" },
+        "timeout": { "$ref": "#/$defs/duration" }
+      }
+    },
+    "commandGate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "command": { "$ref": "#/$defs/text" }
+      }
+    }
+  }
+}

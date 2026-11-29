@@ -1,7 +1,10 @@
+using System.Text.Json.Serialization;
+
 namespace Factory.Domain;
 
 public enum Scm
 {
+    [JsonStringEnumMemberName("github")]
     GitHub,
     Bitbucket,
 }
@@ -32,7 +35,8 @@ public enum ProfileSource
 }
 
 /// <summary>
-/// One saved version of a project profile. The document is kept as JSON until the profile model lands (T-006).
+/// One saved version of a project profile: the canonical <c>factory.yaml</c> document as JSON. Load it with
+/// <see cref="Profiles.ProfileLoader.FromJson"/>, which also migrates documents of an older format version.
 /// </summary>
 public sealed record ProjectProfile(
     long ProjectId,
@@ -41,3 +45,18 @@ public sealed record ProjectProfile(
     string? RepoCommit,
     string ProfileJson,
     DateTimeOffset CreatedAt);
+
+/// <summary>
+/// <c>.factory/</c> changed in the repository and waits for import (ADR-0009): either a valid profile with the diff
+/// against the current one, or the errors that keep it from being imported.
+/// </summary>
+public sealed record ProfileRepoChange(
+    long ProjectId,
+    string RepoCommit,
+    string? ProfileJson,
+    string? Diff,
+    string? ErrorsJson,
+    DateTimeOffset DetectedAt)
+{
+    public bool CanImport => ProfileJson is not null;
+}

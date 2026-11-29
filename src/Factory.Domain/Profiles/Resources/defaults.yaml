@@ -1,0 +1,48 @@
+# Factory defaults: a project profile without .factory/ gets exactly this; a factory.yaml overrides field by field.
+version: 1
+
+tasks:
+  sources: [manual]
+  max_parallel: 2
+
+steps:
+  refinement: { model: opus-5.5, effort: high }
+  planning:
+    model: opus-5.5
+    effort: xhigh
+    alt_plan: { enabled: true, model: gpt-6.2-astra, effort: high }
+  plan_approval: { manual_tasks_only: true }
+  implement: { model: opus-5.5, effort: high, timeout: 45m }
+  write_tests: { enabled: true, model: sonnet-5.5, effort: high }
+  critic: { enabled: true, model: gpt-6.2-sol, effort: high, max_rounds: 3 }
+  judge: { enabled: true, model: gpt-6.2-astra, effort: xhigh }
+  publish: { enabled: true }
+
+acceptance:
+  max_fixes: 3
+  tests:
+    build: { enabled: true }
+    unit: { enabled: true }
+    integration: { enabled: true }
+    property: { enabled: false }
+    mutation: { enabled: true, min_score: 50 }
+    coverage: { enabled: true, min_new_lines: 80 }
+    lint: { enabled: true }
+  security:
+    sast: { enabled: true }
+    sca: { enabled: true }
+    secrets: { enabled: true }
+    security_review: { enabled: true, model: gpt-6.2-sol, effort: high, block_on: [high, critical] }
+    policies: { enabled: true }
+
+release:
+  merge: pr_only
+  reviewers: []
+
+custom_steps: []
+skills: []
+hooks: []
+
+memory:
+  budget_tokens: 4000
+  lint: weekly
