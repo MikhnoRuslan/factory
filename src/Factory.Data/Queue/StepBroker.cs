@@ -18,7 +18,11 @@ public sealed record OrchestrationOptions
     public int MaxAttempts { get; init; } = 3;
 }
 
-/// <summary>A step leased to a worker. <see cref="Attempt"/> above 1 means an earlier execution died or failed.</summary>
+/// <summary>
+/// A step leased to a worker. <see cref="Attempt"/> above 1 means an earlier execution died or failed; then
+/// <see cref="StartCommit"/> is the commit the worktree must be reset to before the retry (null if the first attempt
+/// died before recording it, or for a step that does not touch the worktree).
+/// </summary>
 public sealed record ClaimedStep(
     long StepRunId,
     long TaskId,
@@ -28,7 +32,8 @@ public sealed record ClaimedStep(
     long ExecutionId,
     int ProfileVersion,
     int? Round,
-    int? Fix);
+    int? Fix,
+    string? StartCommit = null);
 
 /// <summary>
 /// The worker side of the step queue (ADR-0001, PoC-3): claim a step with <c>FOR UPDATE SKIP LOCKED</c>, keep its
@@ -92,7 +97,7 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
                 lease_until = clock_timestamp() + @lease, started_at = coalesce(s.started_at, clock_timestamp())
             FROM tasks t
             WHERE s.id = @id AND t.id = s.task_id
-            RETURNING s.kind, s.name, s.attempt, t.profile_version, s.round, s.fix
+            RETURNING s.kind, s.name, s.attempt, t.profile_version, s.round, s.fix, s.start_commit
             """,
             connection,
             transaction))
@@ -107,7 +112,8 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
             claim = new ClaimedStep(
                 runId, taskId, projectId, step, reader.GetInt32(2), 0, reader.GetInt32(3),
                 reader.IsDBNull(4) ? null : reader.GetInt32(4),
-                reader.IsDBNull(5) ? null : reader.GetInt32(5));
+                reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                reader.IsDBNull(6) ? null : reader.GetString(6));
         }
 
         await using (var execution = new NpgsqlCommand(
@@ -148,6 +154,25 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
         command.Parameters.AddWithValue("id", claim.StepRunId);
         command.Parameters.AddWithValue("worker", worker);
         command.Parameters.AddWithValue("execution", claim.ExecutionId);
+        command.Parameters.AddWithValue("attempt", claim.Attempt);
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
+    /// <summary>
+    /// Records the commit the worktree was on when the step first started, so a retry can be reset to it (ADR-0001).
+    /// Only the first recording counts: a retry must not move the point it resets to. Returns false when the worker no
+    /// longer owns the step.
+    /// </summary>
+    public async Task<bool> RecordStartCommitAsync(ClaimedStep claim, string worker, string commit, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            """
+            UPDATE step_runs SET start_commit = coalesce(start_commit, @commit)
+            WHERE id = @id AND lease_owner = @worker AND attempt = @attempt AND status = 'running'
+            """);
+        command.Parameters.AddWithValue("commit", commit);
+        command.Parameters.AddWithValue("id", claim.StepRunId);
+        command.Parameters.AddWithValue("worker", worker);
         command.Parameters.AddWithValue("attempt", claim.Attempt);
         return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }

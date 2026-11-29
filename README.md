@@ -47,12 +47,13 @@
 
 ### Проекты бэкенда
 
-Проекты повторяют контейнеры C4 L2. Контейнеры не ссылаются друг на друга: Orchestrator раздаёт шаги воркерам через очередь в Factory DB, общие у них только `Factory.Domain` и `Factory.Data`. Правило проверяет `tests/Factory.Architecture.Tests`.
+Проекты повторяют контейнеры C4 L2. Контейнеры не ссылаются друг на друга: Orchestrator раздаёт шаги воркерам через очередь в Factory DB, общие у них только `Factory.Domain`, `Factory.Data` и библиотека worktree `Factory.Workspace`. Правило проверяет `tests/Factory.Architecture.Tests`.
 
 | Проект | Что в нём |
 |---|---|
 | `Factory.Domain` | Модель задачи, шага и маршрута; ни от чего не зависит |
 | `Factory.Data` | Factory DB: SQL-миграции и репозитории на Npgsql ([README](src/Factory.Data/README.md)) |
+| `Factory.Workspace` | Общая библиотека: git worktree и ветка на задачу, коммит раунда, откат перед повтором ([ADR-0013](docs/adr/0013-scm-and-workspace.md)) |
 | `Factory.Orchestrator` | Цикл Orchestrator: допуск задач, действия человека, шаги, убившие все попытки; сама очередь шагов и переходы — в `Factory.Data/Queue` ([ADR-0001](docs/adr/0001-orchestration-engine.md)) |
 | `Factory.AgentRunner` | Запуск Claude Code и Codex через CLI, разбор стрима, результат по схеме ([ADR-0004](docs/adr/0004-agent-integration.md)) |
 | `Factory.Verification` | Гейты приёмки в изолированном окружении ([ADR-0011](docs/adr/0011-acceptance-gates.md)) |

@@ -75,6 +75,46 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         return (created, true);
     }
 
+    /// <summary>
+    /// Stores the task's branch and base commit the first time its worktree is created and returns what is stored:
+    /// the base commit never changes afterwards (Stryker's <c>--since</c> and the PR diff depend on it).
+    /// </summary>
+    public async Task<(string Branch, string BaseCommit)> SetWorkspaceAsync(
+        long taskId, string branch, string baseCommit, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            """
+            UPDATE tasks
+            SET branch = coalesce(branch, @branch), base_commit = coalesce(base_commit, @base_commit),
+                updated_at = CASE WHEN base_commit IS NULL THEN now() ELSE updated_at END
+            WHERE id = @id
+            RETURNING branch, base_commit
+            """);
+        command.Parameters.AddWithValue("id", taskId);
+        command.Parameters.AddWithValue("branch", branch);
+        command.Parameters.AddWithValue("base_commit", baseCommit);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? (reader.GetString(0), reader.GetString(1))
+            : throw new InvalidOperationException($"Task {taskId} does not exist.");
+    }
+
+    /// <summary>Statuses of the given tasks; ids that do not exist are left out.</summary>
+    public async Task<IReadOnlyDictionary<long, FactoryTaskStatus>> GetStatusesAsync(
+        IReadOnlyCollection<long> ids, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand("SELECT id, status FROM tasks WHERE id = ANY(@ids)");
+        command.Parameters.AddWithValue("ids", ids.ToArray());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var statuses = new Dictionary<long, FactoryTaskStatus>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            statuses[reader.GetInt64(0)] = DbValues.TaskStatus.FromDb(reader.GetString(1));
+        }
+
+        return statuses;
+    }
+
     public async Task<FactoryTask?> GetAsync(long id, CancellationToken cancellationToken = default)
     {
         await using var command = dataSource.CreateCommand($"SELECT {Columns} FROM tasks WHERE id = @id");

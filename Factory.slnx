@@ -3,6 +3,7 @@
     <Project Path="src/Factory.Domain/Factory.Domain.csproj" />
     <Project Path="src/Factory.Data/Factory.Data.csproj" />
     <Project Path="src/Factory.Orchestrator/Factory.Orchestrator.csproj" />
+    <Project Path="src/Factory.Workspace/Factory.Workspace.csproj" />
     <Project Path="src/Factory.AgentRunner/Factory.AgentRunner.csproj" />
     <Project Path="src/Factory.Verification/Factory.Verification.csproj" />
     <Project Path="src/Factory.Scm/Factory.Scm.csproj" />
@@ -14,6 +15,7 @@
     <Project Path="tests/Factory.Domain.Tests/Factory.Domain.Tests.csproj" />
     <Project Path="tests/Factory.Data.Tests/Factory.Data.Tests.csproj" />
     <Project Path="tests/Factory.Orchestrator.Tests/Factory.Orchestrator.Tests.csproj" />
+    <Project Path="tests/Factory.Workspace.Tests/Factory.Workspace.Tests.csproj" />
     <Project Path="tests/Factory.Testing/Factory.Testing.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">

@@ -2,7 +2,7 @@
 
 Autonomous multi-project coding pipeline: task (UI / Jira / GitHub) → Refinement → Planning → Plan approval → Implement → Write tests → Critic → Judge → Acceptance gates → Publish PR, plus project memory. Claude Code and Codex run as CLIs on subscriptions; the factory core is .NET + PostgreSQL. Overview and diagram: [README.md](README.md).
 
-**Status (2026-11-28):** design, ADRs, 4 PoCs and the React UI on a mock API are done. The backend solution skeleton (`Factory.slnx`, T-001) and CI are in place; the project profile (T-006) is in `src/Factory.Domain/Profiles`, the step queue and task transitions (T-005) in `src/Factory.Data/Queue` with the loop in `Factory.Orchestrator`. Agent Runner, workspace, Factory API and gates are next, plan in `task/`.
+**Status (2026-11-28):** design, ADRs, 4 PoCs and the React UI on a mock API are done. The backend solution skeleton (`Factory.slnx`, T-001) and CI are in place; the project profile (T-006) is in `src/Factory.Domain/Profiles`, the step queue and task transitions (T-005) in `src/Factory.Data/Queue` with the loop in `Factory.Orchestrator`, task worktrees (T-009) in `src/Factory.Workspace`. Agent Runner, SCM, Factory API and gates are next, plan in `task/`.
 
 ## Where things are
 
@@ -37,7 +37,7 @@ dotnet test                         # xUnit v3 on Microsoft.Testing.Platform (gl
 dotnet format --verify-no-changes   # CI fails on style
 ```
 
-Backend rules: package versions only in `Directory.Packages.props`; warnings are errors; containers (`Orchestrator`, `AgentRunner`, `Verification`, `Scm`) reference only `Factory.Domain` and `Factory.Data` — `tests/Factory.Architecture.Tests` enforces this, update its table when adding a project. Schema changes go into a new `src/Factory.Data/Migrations/V000N__name.sql`, never into an applied one; new status values need both the CHECK and `DbValues`. DB tests use Testcontainers on Podman (label `factory.tests`, shared fixture in `tests/Factory.Testing`). Logging uses `[LoggerMessage]` source-generated methods (CA1848 is an error).
+Backend rules: package versions only in `Directory.Packages.props`; warnings are errors; containers (`Orchestrator`, `AgentRunner`, `Verification`, `Scm`) reference only `Factory.Domain`, `Factory.Data` and the shared worktree library `Factory.Workspace` — `tests/Factory.Architecture.Tests` enforces this, update its table when adding a project. Schema changes go into a new `src/Factory.Data/Migrations/V000N__name.sql`, never into an applied one; new status values need both the CHECK and `DbValues`. DB tests use Testcontainers on Podman (label `factory.tests`, shared fixture in `tests/Factory.Testing`). Logging uses `[LoggerMessage]` source-generated methods (CA1848 is an error).
 
 ## Working rules
 

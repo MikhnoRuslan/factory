@@ -1,7 +1,14 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Agent Runner container: runs agent steps in the task's worktree. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Factory.Domain\Factory.Domain.csproj" />
+    <ProjectReference Include="..\Factory.Data\Factory.Data.csproj" />
+    <ProjectReference Include="..\Factory.Workspace\Factory.Workspace.csproj" />
   </ItemGroup>
 
 </Project>

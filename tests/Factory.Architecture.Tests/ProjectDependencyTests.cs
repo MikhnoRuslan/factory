@@ -3,9 +3,9 @@ using System.Xml.Linq;
 namespace Factory.Architecture.Tests;
 
 /// <summary>
-/// Keeps the project graph aligned with the C4 L2 containers: the domain depends on nothing,
-/// the containers depend only on the domain and Factory DB (Factory.Data) and talk to each other through the
-/// database queue, and only the host (Factory.Api) wires them together.
+/// Keeps the project graph aligned with the C4 L2 containers: the domain depends on nothing, the containers depend
+/// only on the domain, Factory DB (Factory.Data) and the shared worktree library (Factory.Workspace) and talk to each
+/// other through the database queue, and only the host (Factory.Api) wires them together.
 /// </summary>
 public sealed class ProjectDependencyTests
 {
@@ -13,11 +13,14 @@ public sealed class ProjectDependencyTests
     {
         ["Factory.Domain"] = [],
         ["Factory.Data"] = ["Factory.Domain"],
+
+        // Shared library, not a container: the git worktree of a task, used by every container that works in it.
+        ["Factory.Workspace"] = [],
         ["Factory.Orchestrator"] = ["Factory.Domain", "Factory.Data"],
-        ["Factory.AgentRunner"] = ["Factory.Domain", "Factory.Data"],
-        ["Factory.Verification"] = ["Factory.Domain", "Factory.Data"],
-        ["Factory.Scm"] = ["Factory.Domain", "Factory.Data"],
-        ["Factory.Api"] = ["Factory.Domain", "Factory.Data", "Factory.Orchestrator", "Factory.AgentRunner", "Factory.Verification", "Factory.Scm"],
+        ["Factory.AgentRunner"] = ["Factory.Domain", "Factory.Data", "Factory.Workspace"],
+        ["Factory.Verification"] = ["Factory.Domain", "Factory.Data", "Factory.Workspace"],
+        ["Factory.Scm"] = ["Factory.Domain", "Factory.Data", "Factory.Workspace"],
+        ["Factory.Api"] = ["Factory.Domain", "Factory.Data", "Factory.Workspace", "Factory.Orchestrator", "Factory.AgentRunner", "Factory.Verification", "Factory.Scm"],
     };
 
     public static TheoryData<string> SourceProjects => [.. FindSourceProjects().Keys];

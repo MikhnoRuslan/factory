@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Git worktree per task (ADR-0013). A shared library, not a container: Agent Runner, Verification and SCM work in the
+       same worktrees. Depends on no other factory project. -->
+
+</Project>

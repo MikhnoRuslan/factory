@@ -1,3 +1,4 @@
+using Factory.AgentRunner;
 using Factory.Api.Startup;
 using Factory.Orchestrator;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
@@ -15,6 +16,11 @@ builder.Services.AddSingleton<IToolProbe, ProcessToolProbe>();
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(FactoryStartup.ResolveConnectionString(builder.Configuration)));
 
 builder.Services.AddFactoryOrchestrator();
+builder.Services.AddFactoryWorkspaces(provider =>
+{
+    var factory = provider.GetRequiredService<IOptions<FactoryOptions>>().Value;
+    return new Factory.Workspace.WorkspaceOptions { Root = Path.Combine(factory.DataDirectory, "workspaces"), GitCommand = factory.Git.Command };
+});
 
 builder.Services.AddHealthChecks().AddCheck<FactoryDbHealthCheck>("factory-db", tags: ["ready"]);
 

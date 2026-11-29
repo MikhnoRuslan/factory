@@ -22,7 +22,7 @@
 | [0010](0010-agent-rules-file.md) | Единый `AGENTS.md`, Claude получает его через `--append-system-prompt-file` | Пересмотрено по PoC-1 | PoC-1 ✅ |
 | [0011](0011-acceptance-gates.md) | Приёмка: детерминированные гейты, baseline, пороги, метрики по изменённым строкам | Принято, уточнено PoC-4 и UI (2026-11-28) | PoC-4 ✅ |
 | [0012](0012-task-intake.md) | Приём задач и вопросы через канал источника | Принято | |
-| [0013](0013-scm-and-workspace.md) | SCM Gateway (GitHub, Bitbucket), git worktree на задачу, изоляция сервисов через compose-проект | Принято, подтверждено PoC-2, уточнено 2026-11-28 | PoC-2 ✅ |
+| [0013](0013-scm-and-workspace.md) | SCM Gateway (GitHub, Bitbucket), git worktree на задачу, изоляция сервисов через compose-проект | Принято, подтверждено PoC-2, уточнено 2026-11-29 | PoC-2 ✅ |
 | [0014](0014-extensibility.md) | Hooks и свои шаги проекта по этапам; Publish PR необязательный | Принято, уточнено 2026-11-28 | |
 | [0015](0015-ui-technology.md) | UI: React + TypeScript, данные через контракт Factory API; локализация i18next | Принято, уточнено 2026-11-28 | |
 | [0016](0016-evals.md) | Новый eval-датасет, прогон кнопкой в UI | Принято | |

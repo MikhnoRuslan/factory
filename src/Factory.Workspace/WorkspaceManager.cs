@@ -1,0 +1,355 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace Factory.Workspace;
+
+public sealed record WorkspaceOptions
+{
+    /// <summary>Holds <c>repos/&lt;project&gt;.git</c> (one bare repository per project) and <c>worktrees/&lt;project&gt;/&lt;task&gt;</c>.</summary>
+    public required string Root { get; init; }
+
+    public string GitCommand { get; init; } = "git";
+
+    /// <summary>Author and committer of the factory's commits.</summary>
+    public string AuthorName { get; init; } = "Dark Factory";
+
+    public string AuthorEmail { get; init; } = "factory@localhost";
+
+    /// <summary>How long an operation waits for another one on the same repository (a fetch can take a while).</summary>
+    public TimeSpan LockTimeout { get; init; } = TimeSpan.FromMinutes(5);
+}
+
+/// <summary>What a task needs to get its workspace. <see cref="BaseCommit"/> is the one stored for the task, if any.</summary>
+public sealed record WorkspaceRequest(long ProjectId, long TaskId, string RepoUrl, string DefaultBranch, string? BaseCommit = null);
+
+/// <summary>A task's worktree: its folder, its branch <c>factory/&lt;task&gt;</c> and the commit it started from.</summary>
+public sealed record TaskWorkspace(long ProjectId, long TaskId, string Path, string Branch, string BaseCommit);
+
+/// <summary>
+/// Git worktree per task (ADR-0013, PoC-2). Each project has one bare repository that holds the remote's branches only
+/// as remote-tracking refs, so its local branches are the factory's task branches and nothing else. Each task gets a
+/// worktree with its own branch from its base commit. The factory commits each round and fix, and resets the worktree
+/// to a step's start commit before the step is retried. Removing a worktree keeps the branch.
+/// </summary>
+/// <remarks>
+/// Two locks, both files, so they hold across processes: the repository lock for operations on shared refs and the
+/// worktree list (fetch, worktree add and remove), and the task lock that whoever works in a worktree holds — the
+/// worker while it prepares and runs a step, the cleanup while it removes the worktree.
+/// </remarks>
+public sealed partial class WorkspaceManager
+{
+    private readonly WorkspaceOptions _options;
+    private readonly string _root;
+    private readonly GitRunner _git;
+
+    public WorkspaceManager(WorkspaceOptions options)
+    {
+        _options = options;
+        _root = Path.GetFullPath(options.Root);
+        _git = new GitRunner(options.GitCommand);
+
+        // Git runs with the root as its working directory for commands that name the repository with --git-dir.
+        Directory.CreateDirectory(_root);
+    }
+
+    public static string BranchName(long taskId) => $"factory/{Id(taskId)}";
+
+    public string WorktreePath(long projectId, long taskId) => Path.Combine(_root, "worktrees", Id(projectId), Id(taskId));
+
+    public string RepositoryPath(long projectId) => Path.Combine(_root, "repos", $"{Id(projectId)}.git");
+
+    /// <summary>
+    /// The task's lock. Hold it while working in the worktree: a stale worker that wakes up cannot reset a worktree
+    /// the next attempt is using, and the cleanup does not delete it under a running agent.
+    /// </summary>
+    public Task<IAsyncDisposable> LockTaskAsync(long projectId, long taskId, CancellationToken cancellationToken = default) =>
+        LockAsync($"task-{Id(projectId)}-{Id(taskId)}", cancellationToken);
+
+    /// <summary>
+    /// The commit a new task starts from: the default branch, fetched just now. The caller stores it for the task
+    /// before the worktree is created, so a worktree created later (after a crash, a cleanup, on another machine)
+    /// starts from exactly the same commit.
+    /// </summary>
+    public async Task<string> ResolveBaseAsync(long projectId, string repoUrl, string defaultBranch, CancellationToken cancellationToken = default)
+    {
+        await RequireBranchNameAsync(defaultBranch, cancellationToken);
+        var repository = RepositoryPath(projectId);
+        await using var repositoryLock = await LockRepositoryAsync(projectId, cancellationToken);
+        await EnsureRepositoryAsync(repository, repoUrl, cancellationToken);
+        return await FetchBaseAsync(repository, defaultBranch, cancellationToken);
+    }
+
+    /// <summary>
+    /// Returns the task's worktree, creating it if needed: on the task branch if it exists (the task ran before),
+    /// otherwise on a new task branch from the stored base commit, or from the default branch fetched now when the
+    /// task has none yet. Safe to call again: an existing worktree is returned as is, whatever it has checked out
+    /// (a retry restores the branch with <see cref="ResetAsync"/>).
+    /// </summary>
+    public async Task<TaskWorkspace> EnsureAsync(WorkspaceRequest request, CancellationToken cancellationToken = default)
+    {
+        await RequireBranchNameAsync(request.DefaultBranch, cancellationToken);
+        if (request.BaseCommit is not null)
+        {
+            RequireCommit(request.BaseCommit);
+        }
+
+        var path = WorktreePath(request.ProjectId, request.TaskId);
+        var branch = BranchName(request.TaskId);
+        var repository = RepositoryPath(request.ProjectId);
+
+        await using var repositoryLock = await LockRepositoryAsync(request.ProjectId, cancellationToken);
+        await EnsureRepositoryAsync(repository, request.RepoUrl, cancellationToken);
+
+        if (await IsWorktreeOfAsync(path, repository, cancellationToken))
+        {
+            var existingBase = request.BaseCommit
+                ?? await GitDirAsync(repository, cancellationToken, "merge-base", branch, $"refs/remotes/origin/{request.DefaultBranch}");
+            return new TaskWorkspace(request.ProjectId, request.TaskId, path, branch, existingBase);
+        }
+
+        var baseCommit = request.BaseCommit ?? await FetchBaseAsync(repository, request.DefaultBranch, cancellationToken);
+
+        // A folder left by a crash, a manual delete or an add killed half-way must not block `worktree add`.
+        await RemoveWorktreeAsync(repository, path, cancellationToken);
+        var partial = path + ".partial";
+        await RemoveWorktreeAsync(repository, partial, cancellationToken);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+
+        if (await BranchExistsAsync(repository, branch, cancellationToken))
+        {
+            await GitDirAsync(repository, cancellationToken, "worktree", "add", "--quiet", partial, branch);
+        }
+        else
+        {
+            if (!await CommitExistsAsync(repository, baseCommit, cancellationToken))
+            {
+                // A cache older than the stored base: get it from the remote first.
+                await GitDirAsync(repository, cancellationToken, "fetch", "--quiet", "origin");
+            }
+
+            await GitDirAsync(repository, cancellationToken, "worktree", "add", "--quiet", "-b", branch, partial, baseCommit);
+        }
+
+        // Checked out completely under a temporary name, then moved in: a worktree at the final path is never half-made.
+        await GitDirAsync(repository, cancellationToken, "worktree", "move", partial, path);
+        return new TaskWorkspace(request.ProjectId, request.TaskId, path, branch, baseCommit);
+    }
+
+    /// <summary>The commit the worktree is on; a step records it before it starts.</summary>
+    public Task<string> HeadAsync(TaskWorkspace workspace, CancellationToken cancellationToken = default) =>
+        _git.RunAsync(workspace.Path, ["rev-parse", "HEAD"], cancellationToken);
+
+    /// <summary>
+    /// Commits everything in the worktree (a round or a fix) and returns the commit. A round without changes still
+    /// gets a commit, so every round has one to compare and to pick. Repository hooks do not run: the factory has its
+    /// own hooks (ADR-0014).
+    /// </summary>
+    public async Task<string> CommitAsync(TaskWorkspace workspace, string message, CancellationToken cancellationToken = default)
+    {
+        await _git.RunAsync(workspace.Path, ["add", "--all"], cancellationToken);
+        await _git.RunAsync(workspace.Path,
+        [
+            "-c", $"user.name={_options.AuthorName}", "-c", $"user.email={_options.AuthorEmail}",
+            "commit", "--allow-empty", "--no-verify", "--quiet", "-m", message,
+        ], cancellationToken);
+        return await HeadAsync(workspace, cancellationToken);
+    }
+
+    /// <summary>
+    /// Puts the worktree back to a commit before a step is retried (PoC-3): the task branch points at it again and is
+    /// checked out, tracked changes are reverted, untracked and ignored files are deleted, in submodules too. The retry
+    /// starts clean even if the dead agent committed, switched branches or left build output behind.
+    /// </summary>
+    public async Task ResetAsync(TaskWorkspace workspace, string commit, CancellationToken cancellationToken = default)
+    {
+        RequireCommit(commit);
+        await _git.RunAsync(workspace.Path, ["checkout", "--quiet", "--force", "--recurse-submodules", "-B", workspace.Branch, commit], cancellationToken);
+        await _git.RunAsync(workspace.Path, ["clean", "-ffdx", "--quiet"], cancellationToken);
+        await _git.RunAsync(workspace.Path, ["submodule", "--quiet", "foreach", "--recursive", "git clean -ffdx --quiet"], cancellationToken);
+    }
+
+    /// <summary>
+    /// Removes the task's worktree after the task ended; its branch stays in the repository. Returns false without
+    /// waiting when someone still works in it (holds the task lock), for example the agent of a just cancelled task.
+    /// </summary>
+    public async Task<bool> TryRemoveAsync(long projectId, long taskId, CancellationToken cancellationToken = default)
+    {
+        await using var taskLock = await TryLockAsync($"task-{Id(projectId)}-{Id(taskId)}");
+        if (taskLock is null)
+        {
+            return false;
+        }
+
+        var path = WorktreePath(projectId, taskId);
+        await using var repositoryLock = await LockRepositoryAsync(projectId, cancellationToken);
+        var repository = RepositoryPath(projectId);
+        if (await IsRepositoryAsync(repository, cancellationToken))
+        {
+            await RemoveWorktreeAsync(repository, path, cancellationToken);
+            await RemoveWorktreeAsync(repository, path + ".partial", cancellationToken);
+        }
+        else
+        {
+            DeleteDirectory(path);
+        }
+
+        return true;
+    }
+
+    /// <summary>Task ids that have a worktree folder on this machine, by project.</summary>
+    public IReadOnlyList<(long ProjectId, long TaskId)> ListWorktrees()
+    {
+        var root = Path.Combine(_root, "worktrees");
+        if (!Directory.Exists(root))
+        {
+            return [];
+        }
+
+        var result = new List<(long, long)>();
+        foreach (var projectDirectory in Directory.EnumerateDirectories(root))
+        {
+            if (!long.TryParse(Path.GetFileName(projectDirectory), NumberStyles.None, CultureInfo.InvariantCulture, out var projectId))
+            {
+                continue;
+            }
+
+            foreach (var taskDirectory in Directory.EnumerateDirectories(projectDirectory))
+            {
+                if (long.TryParse(Path.GetFileName(taskDirectory), NumberStyles.None, CultureInfo.InvariantCulture, out var taskId))
+                {
+                    result.Add((projectId, taskId));
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Creates the project's bare repository, or recreates one that is not a valid repository (an empty folder, a
+    /// clone killed half-way). Branches of the remote land in <c>refs/remotes/origin/*</c> only: a branch named like a
+    /// task branch on the remote never becomes a local task branch.
+    /// </summary>
+    private async Task EnsureRepositoryAsync(string repository, string repoUrl, CancellationToken cancellationToken)
+    {
+        if (await IsRepositoryAsync(repository, cancellationToken))
+        {
+            return;
+        }
+
+        DeleteDirectory(repository);
+        var partial = repository + ".partial";
+        DeleteDirectory(partial);
+        Directory.CreateDirectory(partial);
+        await _git.RunAsync(partial, ["init", "--bare", "--quiet", partial], cancellationToken);
+        await GitDirAsync(partial, cancellationToken, "config", "core.longpaths", "true");
+        await GitDirAsync(partial, cancellationToken, "remote", "add", "--", "origin", repoUrl);
+        await GitDirAsync(partial, cancellationToken, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+        await GitDirAsync(partial, cancellationToken, "fetch", "--quiet", "origin");
+        Directory.Move(partial, repository);
+    }
+
+    /// <summary>Fetches and returns the default branch's commit; the caller holds the repository lock.</summary>
+    private async Task<string> FetchBaseAsync(string repository, string defaultBranch, CancellationToken cancellationToken)
+    {
+        await GitDirAsync(repository, cancellationToken, "fetch", "--prune", "--quiet", "origin");
+        return await GitDirAsync(repository, cancellationToken, "rev-parse", "--verify", "--end-of-options", $"refs/remotes/origin/{defaultBranch}^{{commit}}");
+    }
+
+    private async Task<bool> IsRepositoryAsync(string repository, CancellationToken cancellationToken)
+    {
+        if (!Directory.Exists(repository))
+        {
+            return false;
+        }
+
+        var result = await _git.TryRunAsync(_root, ["--git-dir", repository, "rev-parse", "--is-bare-repository"], cancellationToken);
+        return result.ExitCode == 0 && result.Output.Trim() == "true";
+    }
+
+    /// <summary>A complete worktree registered in this repository (not a stray folder or another repository's checkout).</summary>
+    private async Task<bool> IsWorktreeOfAsync(string path, string repository, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(Path.Combine(path, ".git")))
+        {
+            return false;
+        }
+
+        var result = await _git.TryRunAsync(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"], cancellationToken);
+        return result.ExitCode == 0
+            && string.Equals(Path.GetFullPath(result.Output.Trim()).TrimEnd(Path.DirectorySeparatorChar, '/'),
+                repository.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task RemoveWorktreeAsync(string repository, string path, CancellationToken cancellationToken)
+    {
+        // Double --force also removes a locked registration (an add killed while initializing).
+        await _git.TryRunAsync(_root, ["--git-dir", repository, "worktree", "remove", "--force", "--force", path], cancellationToken);
+        DeleteDirectory(path);
+        await GitDirAsync(repository, cancellationToken, "worktree", "prune");
+    }
+
+    private async Task<bool> BranchExistsAsync(string repository, string branch, CancellationToken cancellationToken) =>
+        (await _git.TryRunAsync(_root, ["--git-dir", repository, "show-ref", "--verify", "--quiet", $"refs/heads/{branch}"], cancellationToken)).ExitCode == 0;
+
+    private async Task<bool> CommitExistsAsync(string repository, string commit, CancellationToken cancellationToken) =>
+        (await _git.TryRunAsync(_root, ["--git-dir", repository, "cat-file", "-e", $"{commit}^{{commit}}"], cancellationToken)).ExitCode == 0;
+
+    private Task<string> GitDirAsync(string repository, CancellationToken cancellationToken, params string[] arguments) =>
+        _git.RunAsync(_root, ["--git-dir", repository, .. arguments], cancellationToken);
+
+    /// <summary>A branch name from the project settings: a valid ref name, never an option or a revision expression.</summary>
+    private async Task RequireBranchNameAsync(string branch, CancellationToken cancellationToken)
+    {
+        var result = await _git.TryRunAsync(_root, ["check-ref-format", $"refs/heads/{branch}"], cancellationToken);
+        if (branch.StartsWith('-') || result.ExitCode != 0)
+        {
+            throw new ArgumentException($"'{branch}' is not a valid branch name.", nameof(branch));
+        }
+    }
+
+    private static string RequireCommit(string commit) =>
+        CommitPattern().IsMatch(commit) ? commit : throw new ArgumentException($"'{commit}' is not a commit id.", nameof(commit));
+
+    private Task<IAsyncDisposable> LockRepositoryAsync(long projectId, CancellationToken cancellationToken) =>
+        LockAsync($"repo-{Id(projectId)}", cancellationToken);
+
+    private async Task<IAsyncDisposable> LockAsync(string name, CancellationToken cancellationToken)
+    {
+        var locks = Path.Combine(_root, "locks");
+        Directory.CreateDirectory(locks);
+        return await RepositoryLock.AcquireAsync(Path.Combine(locks, name + ".lock"), _options.LockTimeout, cancellationToken);
+    }
+
+    private async Task<IAsyncDisposable?> TryLockAsync(string name)
+    {
+        var locks = Path.Combine(_root, "locks");
+        Directory.CreateDirectory(locks);
+        return await RepositoryLock.TryAcquireAsync(Path.Combine(locks, name + ".lock"));
+    }
+
+    private static string Id(long id) => id.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Deletes a folder even when git made files read-only (packs on Windows). Links and junctions are not followed:
+    /// clearing attributes stops at them, and deleting removes the link, not its target.
+    /// </summary>
+    private static void DeleteDirectory(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            return;
+        }
+
+        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
+        foreach (var file in Directory.EnumerateFiles(path, "*", options))
+        {
+            File.SetAttributes(file, FileAttributes.Normal);
+        }
+
+        Directory.Delete(path, recursive: true);
+    }
+
+    [GeneratedRegex("^[0-9a-f]{40}([0-9a-f]{24})?$")]
+    private static partial Regex CommitPattern();
+}
