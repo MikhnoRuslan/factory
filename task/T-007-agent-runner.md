@@ -41,7 +41,7 @@
 
 ## Что осталось
 
-- Живой прогон на подписках: `./factory.ps1 login -Agent claude`, `./factory.ps1 login -Agent codex`, затем `FACTORY_LIVE_AGENTS=1 dotnet test --project tests/Factory.AgentRunner.Tests`. Тот же прогон проверит, что в профиль фабрики не попадают личные настройки.
+- Живой прогон на подписках выполнен 2026-11-29: шаг Claude и шаг Codex исправили баг в тестовом репозитории, правило из `AGENTS.md` дошло до обоих агентов. Повтор: `./factory.ps1 login -Agent claude|codex`, затем в PowerShell `$env:FACTORY_LIVE_AGENTS=1; dotnet test --project tests/Factory.AgentRunner.Tests`.
 - Промпты, схемы и пакеты контекста шагов — T-008; до неё воркер агентов не запускается.
 - Остановка выдачи шагов при исчерпанном лимите подписки — T-028.
 - Изоляция дерева процессов агента Job Object (Windows) / cgroup (Linux): сейчас дерево убивается целиком по таймауту и отмене, а дочитывание вывода ограничено по времени.

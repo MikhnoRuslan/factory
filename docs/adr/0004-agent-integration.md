@@ -52,7 +52,7 @@ Agent Runner строится за интерфейсом `IAgentBackend`, чт�
 
 **Уточнение 2026-11-29 (T-007, реализация):**
 - `--bare` у Claude не подходит: в этом режиме вход по подписке не читается, только API-ключ. Изоляция — профиль фабрики (`CLAUDE_CONFIG_DIR`) и флаги `--setting-sources project --strict-mcp-config --mcp-config {} --disable-slash-commands --no-session-persistence`; автопамять CLI выключена переменной `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`.
-- Codex: свой `CODEX_HOME` (там же его вход и глобальный `AGENTS.md`), `--ignore-user-config --ignore-rules --ephemeral`. `AGENTS.md` проекта Codex читает из worktree сам.
+- Codex: свой `CODEX_HOME` (там же его вход и глобальный `AGENTS.md`), `--ignore-user-config --ignore-rules --ephemeral`. `AGENTS.md` проекта Codex читает из worktree сам. На Windows фабрика передаёт `-c windows.sandbox=elevated`: со стандартной песочницей рабочая папка доступна только для чтения, а пользовательский `config.toml`, где это обычно задано, фабрика не читает (проверено живым прогоном 2026-11-29). Песочница с повышенными правами настраивается Codex один раз на машину.
 - Шаги, которые только читают код, запускаются с правами на чтение: у Claude — `Read,Glob,Grep`, у Codex — `--sandbox read-only`.
 - Короткие имена моделей из профиля переводятся в идентификаторы CLI: `opus-5.5` → `claude-opus-5-5`; имена GPT передаются как есть; соответствие можно переопределить в настройках.
 - Ответ не по схеме — один повтор в той же попытке (с текстом ошибки в задаче), раундом и попыткой не считается; второй ответ не по схеме — отказ попытки.

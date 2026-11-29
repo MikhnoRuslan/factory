@@ -171,6 +171,13 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
             arguments.AddRange(["-c", $"model_reasoning_effort={request.Effort}"]);
         }
 
+        // On Windows the default sandbox leaves the workspace read-only; writing needs the elevated sandbox (set up
+        // once per machine by Codex). The user's config.toml usually says so, but the factory ignores that file.
+        if (OperatingSystem.IsWindows())
+        {
+            arguments.AddRange(["-c", "windows.sandbox=elevated"]);
+        }
+
         arguments.Add("-");
         return arguments;
     }

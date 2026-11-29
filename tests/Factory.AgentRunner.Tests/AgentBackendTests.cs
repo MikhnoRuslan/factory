@@ -227,6 +227,7 @@ public sealed class AgentBackendTests
         AssertPair(arguments, "-o", "a.json");
         AssertPair(arguments, "-c", "model_reasoning_effort=high");
         Assert.Equal("-", arguments[^1]);
+        Assert.Equal(OperatingSystem.IsWindows(), arguments.Contains("windows.sandbox=elevated"));
     }
 
     [Theory]
