@@ -1,7 +1,13 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Orchestrator container: admission, dead-worker sweep and human actions over the queue in Factory DB. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Factory.Domain\Factory.Domain.csproj" />
+    <ProjectReference Include="..\Factory.Data\Factory.Data.csproj" />
   </ItemGroup>
 
 </Project>

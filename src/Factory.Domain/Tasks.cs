@@ -1,3 +1,5 @@
+using Factory.Domain.Pipeline;
+
 namespace Factory.Domain;
 
 public enum TaskSource
@@ -66,6 +68,12 @@ public sealed record FactoryTask
     public string? Branch { get; init; }
     public string? BaseCommit { get; init; }
     public TaskOutcome? Outcome { get; init; }
+    public StopCode? StopCode { get; init; }
+
+    /// <summary>The critic round a human took after a STOP; acceptance and publish work on its commit.</summary>
+    public int? ChosenRound { get; init; }
+
+    /// <summary>The stop message for logs; the UI renders <see cref="StopCode"/>.</summary>
     public string? StopReason { get; init; }
     public string? PrUrl { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
@@ -92,3 +100,64 @@ public sealed record TaskEvent(
     EventActor Actor,
     long? StepRunId,
     string? DetailJson);
+
+public enum StepRunStatus
+{
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    Skipped,
+    Cancelled,
+}
+
+/// <summary>One logical step of a task, as the queue holds it.</summary>
+public sealed record StepRun
+{
+    public required long Id { get; init; }
+    public required long TaskId { get; init; }
+    public required StepRef Step { get; init; }
+    public required string Name { get; init; }
+    public required Executor Executor { get; init; }
+    public string? Model { get; init; }
+    public Profiles.Effort? Effort { get; init; }
+    public required StepRunStatus Status { get; init; }
+    public int? Round { get; init; }
+    public int? Fix { get; init; }
+    public required int Attempt { get; init; }
+    public string? Verdict { get; init; }
+    public string? ResultJson { get; init; }
+    public string? Error { get; init; }
+    public required DateTimeOffset CreatedAt { get; init; }
+    public DateTimeOffset? StartedAt { get; init; }
+    public DateTimeOffset? FinishedAt { get; init; }
+}
+
+public enum HumanActionKind
+{
+    AnswerQuestions,
+    ApprovePlan,
+    RequestPlanChanges,
+    ResolveStop,
+    Pause,
+    Resume,
+    Cancel,
+}
+
+public enum HumanActionResult
+{
+    Applied,
+    Rejected,
+}
+
+/// <summary>What a human did to a task; the Orchestrator applies each action once, in order.</summary>
+public sealed record HumanAction(
+    long Id,
+    long TaskId,
+    HumanActionKind Kind,
+    string? PayloadJson,
+    string Actor,
+    DateTimeOffset At,
+    DateTimeOffset? ConsumedAt,
+    HumanActionResult? Result,
+    string? Error);

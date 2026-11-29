@@ -64,6 +64,14 @@ public sealed record StepRef
     public static readonly StepRef Publish = new(StepKind.Publish, null);
 
     public override string ToString() => IsCustom ? $"custom:{CustomId}" : Kind.ToString();
+
+    /// <summary>The stored form: <c>write_tests</c>, <c>custom:lint</c> (tasks.next_step).</summary>
+    public string ToKey() => IsCustom ? $"custom:{CustomId}" : Profiles.BuiltinStep.Name(Kind);
+
+    public static StepRef FromKey(string key) =>
+        key.StartsWith("custom:", StringComparison.Ordinal)
+            ? Custom(key["custom:".Length..])
+            : Builtin(Profiles.BuiltinStep.Parse(key));
 }
 
 public static class Stages

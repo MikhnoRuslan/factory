@@ -165,6 +165,37 @@ public sealed class TaskPipeline
         };
     }
 
+    /// <summary>
+    /// The route after a human resolved a STOP. Taking a round continues past the judge (its custom steps, then
+    /// acceptance) and is possible only when the stop came from the critic or the judge, with a round that ran.
+    /// Restarting goes back to Implement with fresh round and fix counters: the human decided another attempt is worth
+    /// it. Cancelling ends the task and has no next step.
+    /// </summary>
+    public Decision ResolveStop(StopCode stop, StopResolution resolution, RouteState state)
+    {
+        switch (resolution)
+        {
+            case StopResolution.TakeRound take:
+                if (stop is not (StopCode.CriticRejected or StopCode.JudgeUndecided))
+                {
+                    throw new ArgumentException($"A round can be taken only after the critic or the judge stopped the task, not after {stop}.", nameof(resolution));
+                }
+
+                if (take.Round < 1 || take.Round > state.CriticRound)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(resolution), take.Round, $"Round {take.Round} did not run; the task is at round {state.CriticRound}.");
+                }
+
+                return Advance(StepRef.Judge, state with { InFix = false });
+
+            case StopResolution.Restart:
+                return new Decision.RunNext(StepRef.Implement, state with { CriticRound = 1, FixCount = 0, InFix = false });
+
+            default:
+                throw new ArgumentException("Cancelling ends the task; it has no route.", nameof(resolution));
+        }
+    }
+
     private Decision AfterPlanning(StepVerdict verdict, RouteState state)
     {
         Expect(StepRef.Planning, verdict, StepVerdict.Done);

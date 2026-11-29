@@ -15,6 +15,13 @@ public sealed partial class SchemaValuesTests(PostgresFixture postgres) : Databa
         { "tasks", "waiting_kind", [.. DbValues.WaitingKind.DbValues] },
         { "tasks", "outcome", [.. DbValues.TaskOutcome.DbValues] },
         { "task_events", "actor", [.. DbValues.EventActor.DbValues] },
+        { "tasks", "stop_code", [.. DbValues.StopCode.DbValues] },
+        { "step_runs", "kind", [.. DbValues.StepKind.DbValues] },
+        { "step_runs", "executor", [.. DbValues.Executor.DbValues] },
+        { "step_runs", "effort", [.. DbValues.Effort.DbValues] },
+        { "step_runs", "status", [.. DbValues.StepRunStatus.DbValues] },
+        { "human_actions", "kind", [.. DbValues.HumanActionKind.DbValues] },
+        { "human_actions", "result", [.. DbValues.HumanActionResult.DbValues] },
     };
 
     [Theory]

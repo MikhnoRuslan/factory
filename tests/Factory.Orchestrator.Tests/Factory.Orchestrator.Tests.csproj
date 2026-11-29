@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Factory.Orchestrator\Factory.Orchestrator.csproj" />
+    <ProjectReference Include="..\Factory.Testing\Factory.Testing.csproj" />
+  </ItemGroup>
+
+</Project>

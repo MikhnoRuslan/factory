@@ -53,7 +53,7 @@
 |---|---|
 | `Factory.Domain` | Модель задачи, шага и маршрута; ни от чего не зависит |
 | `Factory.Data` | Factory DB: SQL-миграции и репозитории на Npgsql ([README](src/Factory.Data/README.md)) |
-| `Factory.Orchestrator` | State machine задачи, очередь шагов, lease, допуск задач ([ADR-0001](docs/adr/0001-orchestration-engine.md)) |
+| `Factory.Orchestrator` | Цикл Orchestrator: допуск задач, действия человека, шаги, убившие все попытки; сама очередь шагов и переходы — в `Factory.Data/Queue` ([ADR-0001](docs/adr/0001-orchestration-engine.md)) |
 | `Factory.AgentRunner` | Запуск Claude Code и Codex через CLI, разбор стрима, результат по схеме ([ADR-0004](docs/adr/0004-agent-integration.md)) |
 | `Factory.Verification` | Гейты приёмки в изолированном окружении ([ADR-0011](docs/adr/0011-acceptance-gates.md)) |
 | `Factory.Scm` | GitHub и Bitbucket: ветки, PR, merge policy |

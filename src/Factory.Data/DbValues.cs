@@ -1,5 +1,7 @@
 using System.Collections.Frozen;
 using Factory.Domain;
+using Factory.Domain.Pipeline;
+using Factory.Domain.Profiles;
 
 namespace Factory.Data;
 
@@ -91,5 +93,72 @@ public static class DbValues
         [Domain.EventActor.Worker] = "worker",
         [Domain.EventActor.Human] = "human",
         [Domain.EventActor.System] = "system",
+    });
+
+    public static readonly DbValueMap<StopCode> StopCode = new(new Dictionary<StopCode, string>
+    {
+        [Domain.Pipeline.StopCode.CriticRejected] = "critic_rejected",
+        [Domain.Pipeline.StopCode.JudgeUndecided] = "judge_undecided",
+        [Domain.Pipeline.StopCode.FixesExhausted] = "fixes_exhausted",
+        [Domain.Pipeline.StopCode.CustomStepFailed] = "custom_step_failed",
+        [Domain.Pipeline.StopCode.StepFailed] = "step_failed",
+    });
+
+    public static readonly DbValueMap<StepKind> StepKind = new(new Dictionary<StepKind, string>
+    {
+        [Domain.Pipeline.StepKind.Refinement] = "refinement",
+        [Domain.Pipeline.StepKind.Planning] = "planning",
+        [Domain.Pipeline.StepKind.PlanApproval] = "plan_approval",
+        [Domain.Pipeline.StepKind.Implement] = "implement",
+        [Domain.Pipeline.StepKind.WriteTests] = "write_tests",
+        [Domain.Pipeline.StepKind.Critic] = "critic",
+        [Domain.Pipeline.StepKind.Judge] = "judge",
+        [Domain.Pipeline.StepKind.Acceptance] = "acceptance",
+        [Domain.Pipeline.StepKind.Publish] = "publish",
+        [Domain.Pipeline.StepKind.Custom] = "custom",
+    });
+
+    public static readonly DbValueMap<Executor> Executor = new(new Dictionary<Executor, string>
+    {
+        [Domain.Pipeline.Executor.Claude] = "claude",
+        [Domain.Pipeline.Executor.Codex] = "codex",
+        [Domain.Pipeline.Executor.Tool] = "tool",
+        [Domain.Pipeline.Executor.Human] = "human",
+        [Domain.Pipeline.Executor.Orchestrator] = "orchestrator",
+    });
+
+    public static readonly DbValueMap<Effort> Effort = new(new Dictionary<Effort, string>
+    {
+        [Domain.Profiles.Effort.Low] = "low",
+        [Domain.Profiles.Effort.Medium] = "medium",
+        [Domain.Profiles.Effort.High] = "high",
+        [Domain.Profiles.Effort.Xhigh] = "xhigh",
+    });
+
+    public static readonly DbValueMap<StepRunStatus> StepRunStatus = new(new Dictionary<StepRunStatus, string>
+    {
+        [Domain.StepRunStatus.Queued] = "queued",
+        [Domain.StepRunStatus.Running] = "running",
+        [Domain.StepRunStatus.Succeeded] = "succeeded",
+        [Domain.StepRunStatus.Failed] = "failed",
+        [Domain.StepRunStatus.Skipped] = "skipped",
+        [Domain.StepRunStatus.Cancelled] = "cancelled",
+    });
+
+    public static readonly DbValueMap<HumanActionKind> HumanActionKind = new(new Dictionary<HumanActionKind, string>
+    {
+        [Domain.HumanActionKind.AnswerQuestions] = "answer_questions",
+        [Domain.HumanActionKind.ApprovePlan] = "approve_plan",
+        [Domain.HumanActionKind.RequestPlanChanges] = "request_plan_changes",
+        [Domain.HumanActionKind.ResolveStop] = "resolve_stop",
+        [Domain.HumanActionKind.Pause] = "pause",
+        [Domain.HumanActionKind.Resume] = "resume",
+        [Domain.HumanActionKind.Cancel] = "cancel",
+    });
+
+    public static readonly DbValueMap<HumanActionResult> HumanActionResult = new(new Dictionary<HumanActionResult, string>
+    {
+        [Domain.HumanActionResult.Applied] = "applied",
+        [Domain.HumanActionResult.Rejected] = "rejected",
     });
 }

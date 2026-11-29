@@ -14,11 +14,11 @@ public sealed record Page<T>(IReadOnlyList<T> Items, long Total);
 /// </summary>
 public sealed class TaskRepository(NpgsqlDataSource dataSource)
 {
-    private const string Columns =
+    internal const string Columns =
         """
         id, project_id, source, external_ref, title, description, status, next_step, waiting_kind, waiting::text,
         waiting_since, pause_requested, critic_round, fix_count, in_fix, profile_version, branch, base_commit,
-        outcome, stop_reason, pr_url, created_at, updated_at, finished_at
+        outcome, stop_reason, pr_url, created_at, updated_at, finished_at, stop_code, chosen_round
         """;
 
     /// <summary>
@@ -197,6 +197,9 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         return result;
     }
 
+    /// <summary>Channel of <c>pg_notify</c> sent for every event: <c>{"task_id", "event_id", "kind"}</c>.</summary>
+    public const string EventsChannel = "task_events";
+
     /// <summary>
     /// Appends an event inside the caller's transaction. Takes the task row lock first, so events of one task get ids
     /// in commit order; a transition that already holds the lock (FOR UPDATE) just keeps it.
@@ -220,11 +223,17 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
             }
         }
 
+        // pg_notify is delivered on commit: listeners (live updates for the UI) hear only committed transitions.
         await using var insert = new NpgsqlCommand(
             """
-            INSERT INTO task_events (task_id, kind, actor, step_run_id, detail)
-            VALUES (@task_id, @kind, @actor, @step_run_id, @detail)
-            RETURNING id, task_id, at, kind, actor, step_run_id, detail::text
+            WITH inserted AS (
+                INSERT INTO task_events (task_id, kind, actor, step_run_id, detail)
+                VALUES (@task_id, @kind, @actor, @step_run_id, @detail)
+                RETURNING id, task_id, at, kind, actor, step_run_id, detail
+            )
+            SELECT id, task_id, at, kind, actor, step_run_id, detail::text,
+                   pg_notify('task_events', json_build_object('task_id', task_id, 'event_id', id, 'kind', kind)::text)
+            FROM inserted
             """,
             connection,
             transaction);
@@ -248,7 +257,7 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         reader.IsDBNull(5) ? null : reader.GetInt64(5),
         reader.IsDBNull(6) ? null : reader.GetString(6));
 
-    private static FactoryTask Read(NpgsqlDataReader reader) => new()
+    internal static FactoryTask Read(NpgsqlDataReader reader) => new()
     {
         Id = reader.GetInt64(0),
         ProjectId = reader.GetInt64(1),
@@ -274,5 +283,7 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         CreatedAt = reader.GetFieldValue<DateTimeOffset>(21),
         UpdatedAt = reader.GetFieldValue<DateTimeOffset>(22),
         FinishedAt = reader.IsDBNull(23) ? null : reader.GetFieldValue<DateTimeOffset>(23),
+        StopCode = reader.IsDBNull(24) ? null : DbValues.StopCode.FromDb(reader.GetString(24)),
+        ChosenRound = reader.IsDBNull(25) ? null : reader.GetInt32(25),
     };
 }

@@ -10,7 +10,7 @@
 
 | № | Решение | Статус | PoC |
 |---|---|---|---|
-| [0001](0001-orchestration-engine.md) | Своя state machine на .NET + PostgreSQL вместо pi-durable / Temporal | Принято, подтверждено PoC-3 | PoC-3 ✅ |
+| [0001](0001-orchestration-engine.md) | Своя state machine на .NET + PostgreSQL вместо pi-durable / Temporal | Принято, подтверждено PoC-3, уточнено 2026-11-29 | PoC-3 ✅ |
 | [0002](0002-factory-tech-stack.md) | Стек фабрики — .NET | Принято | |
 | [0003](0003-factory-database.md) | База данных — PostgreSQL | Принято | |
 | [0004](0004-agent-integration.md) | Claude Code и Codex через CLI по подписке | Принято, подтверждено PoC-1; риск по условиям подписок | PoC-1 ✅ |

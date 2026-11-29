@@ -13,6 +13,7 @@
     <Project Path="tests/Factory.Api.Tests/Factory.Api.Tests.csproj" />
     <Project Path="tests/Factory.Domain.Tests/Factory.Domain.Tests.csproj" />
     <Project Path="tests/Factory.Data.Tests/Factory.Data.Tests.csproj" />
+    <Project Path="tests/Factory.Orchestrator.Tests/Factory.Orchestrator.Tests.csproj" />
     <Project Path="tests/Factory.Testing/Factory.Testing.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">

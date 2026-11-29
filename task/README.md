@@ -24,7 +24,7 @@
 | Задача | MVP | Зависит от | Статус |
 |---|---|---|---|
 | [T-004: Маршрут задачи (Pipeline)](T-004-pipeline-routing.md) | ✅ | T-001 | done |
-| [T-005: Orchestrator: очередь шагов, lease, допуск задач](T-005-orchestrator-engine.md) | ✅ | T-002, T-004 | todo |
+| [T-005: Orchestrator: очередь шагов, lease, допуск задач](T-005-orchestrator-engine.md) | ✅ | T-002, T-004 | done |
 | [T-006: Профиль проекта `.factory/`](T-006-project-profile.md) | ✅ | T-002 | done |
 | [T-007: Agent Runner: Claude Code и Codex](T-007-agent-runner.md) | ✅ | T-002, T-003 | todo |
 | [T-008: Контракты шагов: пакеты контекста, JSON-схемы, промпты](T-008-step-contracts-and-prompts.md) | ✅ | T-007 | todo |

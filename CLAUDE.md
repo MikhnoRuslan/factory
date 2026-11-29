@@ -2,7 +2,7 @@
 
 Autonomous multi-project coding pipeline: task (UI / Jira / GitHub) → Refinement → Planning → Plan approval → Implement → Write tests → Critic → Judge → Acceptance gates → Publish PR, plus project memory. Claude Code and Codex run as CLIs on subscriptions; the factory core is .NET + PostgreSQL. Overview and diagram: [README.md](README.md).
 
-**Status (2026-11-28):** design, ADRs, 4 PoCs and the React UI on a mock API are done. The backend solution skeleton (`Factory.slnx`, T-001) and CI are in place; the project profile (T-006: schema, validation, import, export) is in `src/Factory.Domain/Profiles`. Orchestrator, Factory API, Agent Runner and gates are next, plan in `task/`.
+**Status (2026-11-28):** design, ADRs, 4 PoCs and the React UI on a mock API are done. The backend solution skeleton (`Factory.slnx`, T-001) and CI are in place; the project profile (T-006) is in `src/Factory.Domain/Profiles`, the step queue and task transitions (T-005) in `src/Factory.Data/Queue` with the loop in `Factory.Orchestrator`. Agent Runner, workspace, Factory API and gates are next, plan in `task/`.
 
 ## Where things are
 

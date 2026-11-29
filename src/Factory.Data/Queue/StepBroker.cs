@@ -1,0 +1,274 @@
+using System.Text.Json.Nodes;
+using Factory.Domain;
+using Factory.Domain.Pipeline;
+using Npgsql;
+using NpgsqlTypes;
+
+namespace Factory.Data.Queue;
+
+public sealed record OrchestrationOptions
+{
+    /// <summary>How long a claimed step stays with its worker without a heartbeat (ADR-0001: 30–60 s).</summary>
+    public TimeSpan Lease { get; init; } = TimeSpan.FromSeconds(45);
+
+    /// <summary>
+    /// Executions a step gets before the task fails: a worker that died or reported an error counts as one. Retrying
+    /// is normal after a crash (ADR-0001), endless retrying of a step that kills its worker is not.
+    /// </summary>
+    public int MaxAttempts { get; init; } = 3;
+}
+
+/// <summary>A step leased to a worker. <see cref="Attempt"/> above 1 means an earlier execution died or failed.</summary>
+public sealed record ClaimedStep(
+    long StepRunId,
+    long TaskId,
+    long ProjectId,
+    StepRef Step,
+    int Attempt,
+    long ExecutionId,
+    int ProfileVersion,
+    int? Round,
+    int? Fix);
+
+/// <summary>
+/// The worker side of the step queue (ADR-0001, PoC-3): claim a step with <c>FOR UPDATE SKIP LOCKED</c>, keep its
+/// lease with heartbeats, and finish it. Finishing is allowed only to the lease owner, and the step's result and the
+/// task's transition are written in one transaction, so a crash leaves either the old state or the new one, and a
+/// late result of a worker that lost its lease is discarded.
+/// </summary>
+public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profiles, OrchestrationOptions options)
+{
+    /// <summary>
+    /// Leases the oldest step of the given executors that is queued or whose lease expired (its worker died), or
+    /// returns null when there is none. A step that already used all attempts is left to the engine's sweep.
+    /// </summary>
+    public async Task<ClaimedStep?> ClaimAsync(string worker, IReadOnlyCollection<Executor> executors, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(worker);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        long runId, taskId, projectId;
+        await using (var candidate = new NpgsqlCommand(
+            """
+            SELECT s.id, s.task_id, t.project_id
+            FROM step_runs s JOIN tasks t ON t.id = s.task_id
+            WHERE s.executor = ANY(@executors)
+              AND (s.status = 'queued' OR (s.status = 'running' AND s.lease_until < clock_timestamp() AND s.attempt < @max_attempts))
+              AND t.status = 'running'
+            ORDER BY s.id
+            FOR NO KEY UPDATE OF s SKIP LOCKED
+            LIMIT 1
+            """,
+            connection,
+            transaction))
+        {
+            candidate.Parameters.Add(new NpgsqlParameter("executors", NpgsqlDbType.Array | NpgsqlDbType.Text)
+            {
+                Value = executors.Select(DbValues.Executor.ToDb).ToArray(),
+            });
+            candidate.Parameters.AddWithValue("max_attempts", options.MaxAttempts);
+            await using var reader = await candidate.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return null;
+            }
+
+            (runId, taskId, projectId) = (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
+        }
+
+        // A transition of this project holds its lock and may be waiting for this very step row (a cancel): never
+        // wait here while holding the row. The worker polls again in a moment.
+        if (!await Transitions.TryLockProjectAsync(connection, transaction, projectId, cancellationToken))
+        {
+            return null;
+        }
+
+        ClaimedStep claim;
+        await using (var lease = new NpgsqlCommand(
+            """
+            UPDATE step_runs s
+            SET status = 'running', attempt = s.attempt + 1, lease_owner = @worker,
+                lease_until = clock_timestamp() + @lease, started_at = coalesce(s.started_at, clock_timestamp())
+            FROM tasks t
+            WHERE s.id = @id AND t.id = s.task_id
+            RETURNING s.kind, s.name, s.attempt, t.profile_version, s.round, s.fix
+            """,
+            connection,
+            transaction))
+        {
+            lease.Parameters.AddWithValue("worker", worker);
+            lease.Parameters.AddWithValue("lease", options.Lease);
+            lease.Parameters.AddWithValue("id", runId);
+            await using var reader = await lease.ExecuteReaderAsync(cancellationToken);
+            await reader.ReadAsync(cancellationToken);
+            var kind = DbValues.StepKind.FromDb(reader.GetString(0));
+            var step = kind == StepKind.Custom ? StepRef.Custom(reader.GetString(1)) : StepRef.Builtin(kind);
+            claim = new ClaimedStep(
+                runId, taskId, projectId, step, reader.GetInt32(2), 0, reader.GetInt32(3),
+                reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                reader.IsDBNull(5) ? null : reader.GetInt32(5));
+        }
+
+        await using (var execution = new NpgsqlCommand(
+            """
+            INSERT INTO step_executions (step_run_id, attempt, worker, heartbeat_at)
+            VALUES (@run, @attempt, @worker, clock_timestamp())
+            RETURNING id
+            """,
+            connection,
+            transaction))
+        {
+            execution.Parameters.AddWithValue("run", runId);
+            execution.Parameters.AddWithValue("attempt", claim.Attempt);
+            execution.Parameters.AddWithValue("worker", worker);
+            claim = claim with { ExecutionId = (long)(await execution.ExecuteScalarAsync(cancellationToken))! };
+        }
+
+        await Transitions.EventAsync(connection, transaction, taskId, claim.Attempt == 1 ? "step_claimed" : "step_reclaimed",
+            EventActor.Worker, runId, new JsonObject { ["worker"] = worker, ["attempt"] = claim.Attempt }, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return claim;
+    }
+
+    /// <summary>Extends the lease. False means the worker lost the step (lease expired and taken, or cancelled): stop working on it.</summary>
+    public async Task<bool> HeartbeatAsync(ClaimedStep claim, string worker, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            """
+            WITH extended AS (
+                UPDATE step_runs SET lease_until = clock_timestamp() + @lease
+                WHERE id = @id AND lease_owner = @worker AND attempt = @attempt AND status = 'running'
+                RETURNING id
+            )
+            UPDATE step_executions SET heartbeat_at = clock_timestamp()
+            WHERE id = @execution AND EXISTS (SELECT 1 FROM extended)
+            """);
+        command.Parameters.AddWithValue("lease", options.Lease);
+        command.Parameters.AddWithValue("id", claim.StepRunId);
+        command.Parameters.AddWithValue("worker", worker);
+        command.Parameters.AddWithValue("execution", claim.ExecutionId);
+        command.Parameters.AddWithValue("attempt", claim.Attempt);
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
+    /// <summary>
+    /// Records the step's verdict and result and moves the task along its route, in one transaction. Returns false
+    /// when the worker no longer owns the step: the result is discarded.
+    /// </summary>
+    public async Task<bool> CompleteAsync(
+        ClaimedStep claim, string worker, StepVerdict verdict, string? resultJson = null, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await Transitions.LockProjectAsync(connection, transaction, claim.ProjectId, cancellationToken);
+
+        await using (var finish = new NpgsqlCommand(
+            """
+            UPDATE step_runs
+            SET status = 'succeeded', verdict = @verdict, result = @result, finished_at = clock_timestamp(),
+                lease_owner = NULL, lease_until = NULL
+            WHERE id = @id AND lease_owner = @worker AND attempt = @attempt AND status = 'running'
+            """,
+            connection,
+            transaction))
+        {
+            finish.Parameters.AddWithValue("verdict", Verdicts.ToDb(verdict));
+            finish.Parameters.Add(new NpgsqlParameter("result", NpgsqlDbType.Jsonb) { Value = (object?)resultJson ?? DBNull.Value });
+            finish.Parameters.AddWithValue("id", claim.StepRunId);
+            finish.Parameters.AddWithValue("worker", worker);
+            finish.Parameters.AddWithValue("attempt", claim.Attempt);
+            if (await finish.ExecuteNonQueryAsync(cancellationToken) == 0)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                await MarkExecutionAsync(connection, null, claim.ExecutionId, "lost_lease", cancellationToken);
+                return false;
+            }
+        }
+
+        var task = await Transitions.LockTaskAsync(connection, transaction, claim.TaskId, cancellationToken);
+        await Transitions.EventAsync(connection, transaction, task.Id, "step_completed", EventActor.Worker, claim.StepRunId,
+            new JsonObject { ["step"] = claim.Step.ToKey(), ["verdict"] = Verdicts.ToDb(verdict) }, cancellationToken);
+
+        var profile = await profiles.GetAsync(connection, transaction, task.ProjectId, claim.ProfileVersion, cancellationToken);
+        var state = new RouteState(task.Source, task.CriticRound, task.FixCount, task.InFix);
+        var decision = profile.Pipeline.Decide(claim.Step, verdict, state);
+        await Transitions.ApplyAsync(connection, transaction, task, decision, profile,
+            new StepOutcome(claim.Step, claim.StepRunId, resultJson), EventActor.Orchestrator, cancellationToken);
+
+        await MarkExecutionAsync(connection, transaction, claim.ExecutionId, "committed", cancellationToken);
+        await Transitions.AdmitAsync(connection, transaction, task.ProjectId, profiles, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+
+    /// <summary>
+    /// The step could not be executed (the CLI crashed, a timeout, an infrastructure error). The step goes back to
+    /// the queue, or fails the task after <see cref="OrchestrationOptions.MaxAttempts"/>. Returns false when the worker
+    /// no longer owns the step.
+    /// </summary>
+    public async Task<bool> FailAsync(ClaimedStep claim, string worker, string error, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await Transitions.LockProjectAsync(connection, transaction, claim.ProjectId, cancellationToken);
+
+        var exhausted = claim.Attempt >= options.MaxAttempts;
+        await using (var release = new NpgsqlCommand(
+            """
+            UPDATE step_runs
+            SET status = CASE WHEN @exhausted THEN 'failed' ELSE 'queued' END,
+                error = @error, lease_owner = NULL, lease_until = NULL,
+                finished_at = CASE WHEN @exhausted THEN clock_timestamp() END
+            WHERE id = @id AND lease_owner = @worker AND attempt = @attempt AND status = 'running'
+            """,
+            connection,
+            transaction))
+        {
+            release.Parameters.AddWithValue("exhausted", exhausted);
+            release.Parameters.AddWithValue("error", error);
+            release.Parameters.AddWithValue("id", claim.StepRunId);
+            release.Parameters.AddWithValue("worker", worker);
+            release.Parameters.AddWithValue("attempt", claim.Attempt);
+            if (await release.ExecuteNonQueryAsync(cancellationToken) == 0)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                await MarkExecutionAsync(connection, null, claim.ExecutionId, "lost_lease", cancellationToken);
+                return false;
+            }
+        }
+
+        await MarkExecutionAsync(connection, transaction, claim.ExecutionId, "failed", cancellationToken);
+        var task = await Transitions.LockTaskAsync(connection, transaction, claim.TaskId, cancellationToken);
+        await Transitions.EventAsync(connection, transaction, task.Id, exhausted ? "step_failed" : "step_retry", EventActor.Worker,
+            claim.StepRunId, new JsonObject { ["attempt"] = claim.Attempt, ["error"] = error }, cancellationToken);
+        if (exhausted)
+        {
+            var reason = new StopReason(StopCode.StepFailed, $"{claim.Step.ToKey()} failed {claim.Attempt} times: {error}");
+            await Transitions.FinishAsync(connection, transaction, task, FactoryTaskStatus.Stopped, reason, EventActor.Orchestrator, cancellationToken);
+            await Transitions.AdmitAsync(connection, transaction, task.ProjectId, profiles, cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+
+    private static async Task MarkExecutionAsync(
+        NpgsqlConnection connection, NpgsqlTransaction? transaction, long executionId, string outcome, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "UPDATE step_executions SET outcome = @outcome, finished_at = clock_timestamp() WHERE id = @id AND finished_at IS NULL",
+            connection,
+            transaction);
+        command.Parameters.AddWithValue("outcome", outcome);
+        command.Parameters.AddWithValue("id", executionId);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+}
+
+/// <summary>Step verdicts as stored in step_runs.verdict.</summary>
+public static class Verdicts
+{
+    public static string ToDb(StepVerdict verdict) =>
+        System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(verdict.ToString());
+}

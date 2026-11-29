@@ -1,4 +1,5 @@
 using Factory.Api.Startup;
+using Factory.Orchestrator;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -12,6 +13,8 @@ builder.Services.AddOptions<FactoryOptions>().BindConfiguration(FactoryOptions.S
 builder.Services.AddSingleton<IValidateOptions<FactoryOptions>, FactoryOptionsValidator>();
 builder.Services.AddSingleton<IToolProbe, ProcessToolProbe>();
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(FactoryStartup.ResolveConnectionString(builder.Configuration)));
+
+builder.Services.AddFactoryOrchestrator();
 
 builder.Services.AddHealthChecks().AddCheck<FactoryDbHealthCheck>("factory-db", tags: ["ready"]);
 
