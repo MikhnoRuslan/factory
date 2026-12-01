@@ -178,7 +178,8 @@ public sealed partial class AcceptanceEnvironment(VerificationOptions options, T
     {
         var output = new StringBuilder();
         var arguments = IsPowerShell
-            ? new[] { "-NoProfile", "-NonInteractive", "-Command", $"$ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true; {command}" }
+            // A failing native command stops the script, and the trap passes its own exit code on (not pwsh's 1).
+            ? new[] { "-NoProfile", "-NonInteractive", "-Command", $"$ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true; trap {{ if ($_.Exception -is [System.Management.Automation.NativeCommandExitException]) {{ exit $_.Exception.ExitCode }}; exit 1 }}; {command}" }
             : ["-ec", command];
         // The factory's secrets go even when a caller passes its own variables.
         var environment = FactorySecrets.Remove(new Dictionary<string, string?>(variables));
@@ -232,6 +233,11 @@ public sealed partial class AcceptanceEnvironment(VerificationOptions options, T
     }
 
     private bool IsPowerShell => Path.GetFileNameWithoutExtension(options.Shell) is "pwsh" or "powershell";
+
+    /// <summary>A value as one literal argument for the configured shell: single quotes, nothing inside expanded.</summary>
+    public string Quote(string value) => IsPowerShell
+        ? "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'"
+        : "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
 
     /// <summary>The configured host, or Podman's API endpoint (asked once): the machine pipe on Windows, the socket elsewhere.</summary>
     private Task<string?> DockerHostAsync(CancellationToken cancellationToken)
@@ -347,6 +353,8 @@ public static class VerificationServiceCollectionExtensions
         services.TryAddSingleton<TaskRepository>();
         services.AddSingleton<TestServices>();
         services.AddSingleton<AcceptanceEnvironment>();
+        services.AddSingleton<Gates.AcceptanceGates>();
+        services.AddSingleton<Gates.Baselines>();
         services.AddHostedService<ServicesJanitor>();
         return services;
     }

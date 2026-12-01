@@ -28,33 +28,23 @@ public static partial class BuildCommands
         var restore = new List<string>();
         var build = new List<string>();
 
-        var solutions = Directory.EnumerateFiles(repository, "*.sln").Concat(Directory.EnumerateFiles(repository, "*.slnx")).ToList();
-        var projects = Directory.EnumerateFiles(repository, "*.csproj").Concat(Directory.EnumerateFiles(repository, "*.fsproj")).ToList();
-        var dotnetTargets = solutions.Count > 0 ? solutions : projects;
-        if (dotnetTargets.Count > 1)
+        if (DotnetTarget(repository) is { } target)
         {
-            throw new EnvironmentException(
-                $"The repository root has several solutions or projects ({string.Join(", ", dotnetTargets.Select(Path.GetFileName))}); set environment.restore and environment.build in the profile.");
-        }
-
-        if (dotnetTargets.Count == 1)
-        {
-            var target = Quote(Path.GetFileName(dotnetTargets[0]));
             restore.Add(HasFile(repository, "packages.lock.json") ? $"dotnet restore {target} --locked-mode" : $"dotnet restore {target}");
             build.Add($"dotnet build {target} --no-restore");
         }
 
-        var packageJson = Path.Combine(repository, "package.json");
-        if (File.Exists(packageJson))
+        if (NodeManager(repository) is { } manager)
         {
-            var (install, run) = File.Exists(Path.Combine(repository, "pnpm-lock.yaml")) ? ("pnpm install --frozen-lockfile", "pnpm run build")
-                : File.Exists(Path.Combine(repository, "yarn.lock")) ? (File.Exists(Path.Combine(repository, ".yarnrc.yml")) ? "yarn install --immutable" : "yarn install --frozen-lockfile", "yarn run build")
-                : File.Exists(Path.Combine(repository, "package-lock.json")) ? ("npm ci", "npm run build")
-                : ("npm install", "npm run build");
-            restore.Add(install);
-            if (HasBuildScript(packageJson))
+            restore.Add(manager switch
             {
-                build.Add(run);
+                "pnpm" => "pnpm install --frozen-lockfile",
+                "yarn" => File.Exists(Path.Combine(repository, ".yarnrc.yml")) ? "yarn install --immutable" : "yarn install --frozen-lockfile",
+                _ => File.Exists(Path.Combine(repository, "package-lock.json")) ? "npm ci" : "npm install",
+            });
+            if (HasScript(repository, "build"))
+            {
+                build.Add($"{manager} run build");
             }
         }
 
@@ -84,14 +74,57 @@ public static partial class BuildCommands
         return false;
     }
 
-    private static bool HasBuildScript(string packageJson)
+    /// <summary>The one solution (or, without one, project) at the root, as a command argument; null when there is none.</summary>
+    internal static string? DotnetTarget(string repository)
+    {
+        var solutions = Directory.EnumerateFiles(repository, "*.sln").Concat(Directory.EnumerateFiles(repository, "*.slnx")).ToList();
+        var projects = Directory.EnumerateFiles(repository, "*.csproj").Concat(Directory.EnumerateFiles(repository, "*.fsproj")).ToList();
+        var targets = solutions.Count > 0 ? solutions : projects;
+        return targets.Count switch
+        {
+            0 => null,
+            1 => Quote(Path.GetFileName(targets[0])),
+            _ => throw new EnvironmentException(
+                $"The repository root has several solutions or projects ({string.Join(", ", targets.Select(Path.GetFileName))}); set the commands in the profile."),
+        };
+    }
+
+    /// <summary><c>npm</c>, <c>pnpm</c> or <c>yarn</c> by the lock file, for a repository with package.json at the root.</summary>
+    internal static string? NodeManager(string repository) =>
+        !File.Exists(Path.Combine(repository, "package.json")) ? null
+            : File.Exists(Path.Combine(repository, "pnpm-lock.yaml")) ? "pnpm"
+            : File.Exists(Path.Combine(repository, "yarn.lock")) ? "yarn"
+            : "npm";
+
+    /// <summary>
+    /// Whether the repository's tests run on Microsoft.Testing.Platform (<c>global.json</c> <c>test.runner</c>): its
+    /// <c>dotnet test</c> takes other options than VSTest's.
+    /// </summary>
+    internal static bool UsesTestingPlatform(string repository)
+    {
+        var globalJson = Path.Combine(repository, "global.json");
+        try
+        {
+            using var document = JsonDocument.Parse(File.Exists(globalJson) ? File.ReadAllText(globalJson) : "{}");
+            return document.RootElement.TryGetProperty("test", out var test)
+                && test.ValueKind == JsonValueKind.Object
+                && test.TryGetProperty("runner", out var runner)
+                && runner.GetString() == "Microsoft.Testing.Platform";
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool HasScript(string repository, string script)
     {
         try
         {
-            using var document = JsonDocument.Parse(File.ReadAllText(packageJson));
+            using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(repository, "package.json")));
             return document.RootElement.TryGetProperty("scripts", out var scripts)
                 && scripts.ValueKind == JsonValueKind.Object
-                && scripts.TryGetProperty("build", out _);
+                && scripts.TryGetProperty(script, out _);
         }
         catch (JsonException e)
         {
@@ -102,7 +135,7 @@ public static partial class BuildCommands
     /// <summary>A file name both shells take literally; any other needs the profile's own command.</summary>
     private static string Quote(string name) => SafeName().IsMatch(name)
         ? name
-        : throw new EnvironmentException($"'{name}' has characters a shell would interpret; set environment.restore and environment.build in the profile.");
+        : throw new EnvironmentException($"'{name}' has characters a shell would interpret; set the commands in the profile.");
 
     [System.Text.RegularExpressions.GeneratedRegex("^[A-Za-z0-9._-]+$")]
     private static partial System.Text.RegularExpressions.Regex SafeName();
