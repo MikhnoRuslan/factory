@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <!-- SCM Gateway container (ADR-0013): pushes task branches and talks to GitHub (Bitbucket in T-011). -->
   <ItemGroup>
@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Factory.Domain\Factory.Domain.csproj" />
+    <ProjectReference Include="..\Factory.Data\Factory.Data.csproj" />
     <ProjectReference Include="..\Factory.Workspace\Factory.Workspace.csproj" />
   </ItemGroup>
 

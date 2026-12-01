@@ -2,6 +2,7 @@ using Factory.AgentRunner;
 using Factory.Api.Startup;
 using Factory.Orchestrator;
 using Factory.Scm;
+using Factory.Scm.Publishing;
 using Factory.Verification;
 using Factory.Verification.Acceptance;
 using Factory.Workspace;
@@ -64,6 +65,13 @@ builder.Services.AddFactoryAgentRunner(
     },
     new AgentWorkerOptions { Enabled = builder.Configuration.GetValue("Factory:AgentRunner:Enabled", true) });
 
+builder.Services.AddFactoryPublishing(
+    provider => new PublishOptions
+    {
+        Lease = provider.GetRequiredService<IOptions<OrchestratorOptions>>().Value.Lease,
+        FactoryUrl = builder.Configuration.GetValue<string?>("Factory:Url"),
+    },
+    new PublishWorkerOptions { Enabled = builder.Configuration.GetValue("Factory:Publish:Enabled", true) });
 builder.Services.AddFactoryAcceptance(
     provider => new AcceptanceRunnerOptions { Lease = provider.GetRequiredService<IOptions<OrchestratorOptions>>().Value.Lease },
     new AcceptanceWorkerOptions { Enabled = builder.Configuration.GetValue("Factory:Acceptance:Enabled", true) });

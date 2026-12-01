@@ -215,6 +215,53 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         return new Page<FactoryTask>(items, reader.GetInt64(0));
     }
 
+    /// <summary>
+    /// Finished tasks whose pull request is open (outcome <c>pr_open</c>), with the result of their Publish PR step:
+    /// what the pull request watcher follows until it is merged.
+    /// </summary>
+    public async Task<IReadOnlyList<(FactoryTask Task, string? PublishJson)>> ListOpenPullRequestsAsync(CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            $"""
+            SELECT {Columns},
+                   (SELECT s.result::text FROM step_runs s
+                    WHERE s.task_id = t.id AND s.kind = 'publish' AND s.status = 'succeeded' ORDER BY s.id DESC LIMIT 1)
+            FROM tasks t
+            WHERE t.status = 'done' AND t.outcome = 'pr_open' AND t.pr_url IS NOT NULL
+            ORDER BY t.id
+            """);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var result = new List<(FactoryTask, string?)>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var publish = reader.IsDBNull(reader.FieldCount - 1) ? null : reader.GetString(reader.FieldCount - 1);
+            result.Add((Read(reader), publish));
+        }
+
+        return result;
+    }
+
+    /// <summary>The pull request of a finished task was merged: its outcome becomes <c>merged</c>, once.</summary>
+    public async Task<bool> MarkMergedAsync(long taskId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using (var command = new NpgsqlCommand(
+            "UPDATE tasks SET outcome = 'merged', updated_at = now() WHERE id = @id AND outcome = 'pr_open'", connection, transaction))
+        {
+            command.Parameters.AddWithValue("id", taskId);
+            if (await command.ExecuteNonQueryAsync(cancellationToken) == 0)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return false;
+            }
+        }
+
+        await InsertEventAsync(connection, transaction, taskId, "pr_merged", EventActor.System, null, null, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+
     public async Task<TaskEvent> AppendEventAsync(
         long taskId,
         string kind,

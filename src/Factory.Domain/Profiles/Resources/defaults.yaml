@@ -16,6 +16,7 @@ steps:
   write_tests: { enabled: true, model: sonnet-5.5, effort: high }
   critic: { enabled: true, model: gpt-6.2-sol, effort: high, max_rounds: 3 }
   judge: { enabled: true, model: gpt-6.2-astra, effort: xhigh }
+  release_notes: { model: haiku-5.5, effort: low }
   publish: { enabled: true }
 
 acceptance:

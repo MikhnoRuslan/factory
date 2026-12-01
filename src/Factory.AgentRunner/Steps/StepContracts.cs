@@ -45,6 +45,14 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
             await File.WriteAllTextAsync(path, file.Content, cancellationToken);
         }
 
+        // The step's built-in skills (ADR-0014), next to its context. Loading them natively is T-033.
+        foreach (var (name, content) in BuiltinSkills.For(context.Claim.Step))
+        {
+            var path = Path.Combine(run, "skills", name, "SKILL.md");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, content, cancellationToken);
+        }
+
         return new StepInvocation(await PromptAsync(context, files, cancellationToken), Schema(context.Claim.Step));
     }
 
@@ -152,6 +160,12 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
                 await AddRoundsAsync(files, context, done, cancellationToken);
                 break;
 
+            case StepKind.ReleaseNotes:
+                AddPlan(files, plan);
+                await AddDiffAsync(files, context, cancellationToken);
+                files.Add(new("release.json", ReleaseKey(context.Task).ToJsonString(Indented), "the task's source and the key its title carries"));
+                break;
+
             case StepKind.Custom:
                 AddPlan(files, plan);
                 await AddDiffAsync(files, context, cancellationToken);
@@ -170,6 +184,13 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
             prompt.Append(CultureInfo.InvariantCulture, $"- `{ContextFolder}/{file.Name}`: {file.Description}.\n");
         }
 
+        var builtin = BuiltinSkills.For(step).Select(s => s.Name).ToList();
+        if (builtin.Count > 0)
+        {
+            prompt.Append("\n## Skills of this step\n\nRead these before you start and apply them:\n\n");
+            builtin.ForEach(s => prompt.Append(CultureInfo.InvariantCulture, $"- `{WorkspaceManager.RunFolder}/skills/{s}/SKILL.md`\n"));
+        }
+
         var key = step.IsCustom ? step.CustomId! : step.ToKey();
         var skills = context.Profile.Skills
             .Where(s => s.Steps.Contains(key) && FactoryPath(context.Workspace, s.Path) is not null)
@@ -177,7 +198,7 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
             .ToList();
         if (skills.Count > 0)
         {
-            prompt.Append("\n## Project skills\n\nRead these before you start and apply them:\n\n");
+            prompt.Append("\n## Project skills\n\nRead these before you start and apply them; where they differ from the skills of this step, the project's win:\n\n");
             skills.ForEach(s => prompt.Append(CultureInfo.InvariantCulture, $"- `{s}`\n"));
         }
 
@@ -354,11 +375,42 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
         StepKind.WriteTests => "write_tests",
         StepKind.Critic => "critic",
         StepKind.Judge => "judge",
+        StepKind.ReleaseNotes => "release_notes",
         StepKind.Custom => "custom",
         _ => throw new ArgumentException($"{step} is not an agent step.", nameof(step)),
     };
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+
+    /// <summary>
+    /// How the title carries the task's key: a ticket key in front (<c>ABC-123: ...</c>), an issue number at the end
+    /// (<c>... (#12)</c>), nothing for a task entered by hand.
+    /// </summary>
+    public static JsonObject ReleaseKey(FactoryTask task)
+    {
+        var reference = task.ExternalRef?.Trim();
+        var issue = reference is null ? null : IssueNumber().Match(reference);
+        var (style, key) = string.IsNullOrEmpty(reference) || task.Source == TaskSource.Manual ? ("none", (string?)null)
+            : task.Source == TaskSource.GitHub && issue is { Success: true } ? ("suffix", "#" + issue.Groups[1].Value)
+            : ("prefix", reference);
+        return new JsonObject
+        {
+            ["source"] = DbStyle(task.Source),
+            ["external_ref"] = reference,
+            ["key"] = key,
+            ["key_style"] = style,
+        };
+    }
+
+    private static string DbStyle(TaskSource source) => source switch
+    {
+        TaskSource.Jira => "jira",
+        TaskSource.GitHub => "github",
+        _ => "manual",
+    };
+
+    [GeneratedRegex(@"#?(\d+)$")]
+    private static partial Regex IssueNumber();
 
     private static string Pretty(string json) => JsonNode.Parse(json)!.ToJsonString(Indented);
 

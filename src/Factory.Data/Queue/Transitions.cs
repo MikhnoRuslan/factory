@@ -77,6 +77,7 @@ internal static class Transitions
                 stop_reason = @stop_reason,
                 chosen_round = @chosen_round,
                 reset_to = @reset_to,
+                pr_url = @pr_url,
                 finished_at = CASE WHEN @status IN ('done', 'stopped', 'cancelled') THEN coalesce(finished_at, now()) END,
                 updated_at = now()
             WHERE id = @id
@@ -98,7 +99,19 @@ internal static class Transitions
         command.Parameters.Add(Text("stop_reason", task.StopReason));
         command.Parameters.Add(new NpgsqlParameter("chosen_round", NpgsqlDbType.Integer) { Value = (object?)task.ChosenRound ?? DBNull.Value });
         command.Parameters.Add(Text("reset_to", task.ResetTo));
+        command.Parameters.Add(Text("pr_url", task.PrUrl));
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>The result of the task's last successful Publish PR, if any.</summary>
+    private static async Task<string?> LastPublishAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, long taskId, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT result::text FROM step_runs WHERE task_id = @task AND kind = 'publish' AND status = 'succeeded' ORDER BY id DESC LIMIT 1",
+            connection,
+            transaction);
+        command.Parameters.AddWithValue("task", taskId);
+        return await command.ExecuteScalarAsync(cancellationToken) as string;
     }
 
     public static Task<TaskEvent> EventAsync(
@@ -219,10 +232,17 @@ internal static class Transitions
                 break;
 
             case Decision.Done done:
+                // Publish PR reports its pull request and whether it was merged right away (T-019); a project's own step
+                // may have run after it and ended the route.
+                var published = done.Published && await LastPublishAsync(connection, transaction, task.Id, cancellationToken) is { } publishJson
+                    ? JsonNode.Parse(publishJson)
+                    : null;
+                var merged = published?["merged"] is JsonValue mergedValue && mergedValue.TryGetValue<bool>(out var isMerged) && isMerged;
                 next = next with
                 {
                     Status = FactoryTaskStatus.Done,
-                    Outcome = done.Published ? TaskOutcome.PrOpen : TaskOutcome.BranchReady,
+                    Outcome = !done.Published ? TaskOutcome.BranchReady : merged ? TaskOutcome.Merged : TaskOutcome.PrOpen,
+                    PrUrl = published?["pr_url"] is JsonValue url && url.TryGetValue<string>(out var prUrl) ? prUrl : task.PrUrl,
                     NextStep = null,
                     PauseRequested = false,
                 };

@@ -208,11 +208,34 @@ public sealed class GitHubScmProviderTests : IDisposable
         _github.On(HttpMethod.Get, Pulls + "/12", HttpStatusCode.OK, FakeGitHub.PullJson(12))
             .On(HttpMethod.Put, Pulls + "/12/merge", HttpStatusCode.OK, """{"merged":true,"sha":"m1"}""");
 
-        var result = await _github.Provider().MergeAsync(Repo, 12, "abc", Ct);
+        var result = await _github.Provider().MergeAsync(Repo, 12, "abc", null, Ct);
 
         Assert.Equal(MergeOutcome.Merged, result.Outcome);
         var body = Assert.Single(_github.To(HttpMethod.Put, Pulls + "/12/merge")).Body!;
         Assert.Equal(("squash", "abc"), (body["merge_method"]!.GetValue<string>(), body["sha"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task Auto_merge_an_earlier_attempt_turned_on_is_queued_without_merging_again()
+    {
+        _github.On(HttpMethod.Get, Pulls + "/12", HttpStatusCode.OK, FakeGitHub.PullJson(12).Replace("\"node_id\"", "\"auto_merge\":{\"merge_method\":\"squash\"},\"node_id\"", StringComparison.Ordinal));
+
+        var result = await _github.Provider().MergeAsync(Repo, 12, "abc", null, Ct);
+
+        Assert.Equal(MergeOutcome.Queued, result.Outcome);
+        Assert.Empty(_github.To(HttpMethod.Put, Pulls + "/12/merge"));
+    }
+
+    [Fact]
+    public async Task Merge_sends_the_commit_title_and_message()
+    {
+        _github.On(HttpMethod.Get, Pulls + "/12", HttpStatusCode.OK, FakeGitHub.PullJson(12))
+            .On(HttpMethod.Put, Pulls + "/12/merge", HttpStatusCode.OK, """{"merged":true}""");
+
+        await _github.Provider().MergeAsync(Repo, 12, "abc", new MergeCommit("ABC-1: Add export", "New:\n- Export"), Ct);
+
+        var body = Assert.Single(_github.To(HttpMethod.Put, Pulls + "/12/merge")).Body!;
+        Assert.Equal(("ABC-1: Add export", "New:\n- Export"), (body["commit_title"]!.GetValue<string>(), body["commit_message"]!.GetValue<string>()));
     }
 
     [Fact]
@@ -221,7 +244,7 @@ public sealed class GitHubScmProviderTests : IDisposable
         _github.On(HttpMethod.Get, Pulls + "/12", HttpStatusCode.OK, FakeGitHub.PullJson(12, sha: "other"))
             .On(HttpMethod.Put, Pulls + "/12/merge", HttpStatusCode.Conflict, """{"message":"Head branch was modified. Review and try the merge again."}""");
 
-        var result = await _github.Provider().MergeAsync(Repo, 12, "abc", Ct);
+        var result = await _github.Provider().MergeAsync(Repo, 12, "abc", null, Ct);
 
         Assert.Equal(MergeOutcome.Blocked, result.Outcome);
         Assert.Contains("Head branch was modified", result.Detail, StringComparison.Ordinal);
@@ -234,7 +257,7 @@ public sealed class GitHubScmProviderTests : IDisposable
             .On(HttpMethod.Put, Pulls + "/12/merge", HttpStatusCode.MethodNotAllowed, """{"message":"Required status check \"build\" is expected."}""")
             .On(HttpMethod.Post, "/graphql", HttpStatusCode.OK, """{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"number":12}}}}""");
 
-        var result = await _github.Provider().MergeAsync(Repo, 12, "abc", Ct);
+        var result = await _github.Provider().MergeAsync(Repo, 12, "abc", null, Ct);
 
         Assert.Equal(MergeOutcome.Queued, result.Outcome);
         var variables = Assert.Single(_github.To(HttpMethod.Post, "/graphql")).Body!["variables"]!;
@@ -249,7 +272,7 @@ public sealed class GitHubScmProviderTests : IDisposable
             .On(HttpMethod.Put, Pulls + "/12/merge", HttpStatusCode.MethodNotAllowed, """{"message":"At least 1 approving review is required."}""")
             .On(HttpMethod.Post, "/graphql", HttpStatusCode.OK, """{"errors":[{"message":"Auto merge is not allowed for this repository"}]}""");
 
-        var result = await _github.Provider().MergeAsync(Repo, 12, "abc", Ct);
+        var result = await _github.Provider().MergeAsync(Repo, 12, "abc", null, Ct);
 
         Assert.Equal(MergeOutcome.Blocked, result.Outcome);
         Assert.Contains("approving review", result.Detail, StringComparison.Ordinal);
@@ -264,7 +287,7 @@ public sealed class GitHubScmProviderTests : IDisposable
             .On(HttpMethod.Post, "/api/graphql", HttpStatusCode.OK, """{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"number":12}}}}""");
         var provider = _github.Provider(new GitHubOptions { Host = "git.example.com", ApiUrl = "https://git.example.com/api/v3/", Token = "t" });
 
-        var result = await provider.MergeAsync(Repo, 12, "abc", Ct);
+        var result = await provider.MergeAsync(Repo, 12, "abc", null, Ct);
 
         Assert.Equal(MergeOutcome.Queued, result.Outcome);
     }
@@ -279,7 +302,7 @@ public sealed class GitHubScmProviderTests : IDisposable
             .On(HttpMethod.Put, Pulls + "/12/merge", HttpStatusCode.MethodNotAllowed, """{"message":"Required status check \"build\" is expected."}""")
             .On(HttpMethod.Post, "/graphql", HttpStatusCode.OK, answer);
 
-        var result = await _github.Provider().MergeAsync(Repo, 12, "abc", Ct);
+        var result = await _github.Provider().MergeAsync(Repo, 12, "abc", null, Ct);
 
         Assert.Equal(MergeOutcome.Blocked, result.Outcome);
     }
@@ -291,7 +314,7 @@ public sealed class GitHubScmProviderTests : IDisposable
     {
         _github.On(HttpMethod.Get, Pulls + "/12", HttpStatusCode.OK, FakeGitHub.PullJson(12, state, merged));
 
-        var result = await _github.Provider().MergeAsync(Repo, 12, "abc", Ct);
+        var result = await _github.Provider().MergeAsync(Repo, 12, "abc", null, Ct);
 
         Assert.Equal(expected, result.Outcome);
         Assert.Empty(_github.To(HttpMethod.Put, Pulls + "/12/merge"));

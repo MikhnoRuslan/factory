@@ -1,0 +1,310 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Factory.Data;
+using Factory.Data.Queue;
+using Factory.Domain;
+using Factory.Domain.Pipeline;
+using Factory.Domain.Profiles;
+using Factory.Workspace;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Factory.Scm.Publishing;
+
+public enum PublishRunResult
+{
+    Published,
+    Lost,
+}
+
+public sealed record PublishOptions
+{
+    /// <summary>Lease of a claimed step; heartbeats go three times per lease.</summary>
+    public TimeSpan Lease { get; init; } = TimeSpan.FromSeconds(45);
+
+    /// <summary>The factory's UI as people open it (<c>http://localhost:5180</c>); a pull request links its task there. Null: no link.</summary>
+    public string? FactoryUrl { get; init; }
+
+    /// <summary>How often open pull requests are checked for a merge or a head that moved.</summary>
+    public TimeSpan WatchInterval { get; init; } = TimeSpan.FromMinutes(5);
+}
+
+/// <summary>
+/// Publish PR (T-019, ADR-0013): pushes the task branch, opens or updates its pull request with the release notes,
+/// the acceptance report and the project's checklist, requests reviewers and, only under <c>merge: auto_merge</c>,
+/// merges it with the release notes as the commit message. The step's result tells the route the pull request and
+/// whether it was merged.
+/// </summary>
+public sealed partial class PublishRunner(
+    StepWorkspaces stepWorkspaces,
+    StepBroker broker,
+    TaskRepository tasks,
+    ProjectRepository projects,
+    ProfileRepository profiles,
+    HumanActionRepository steps,
+    AcceptanceReportRepository reports,
+    ScmGateway gateway,
+    PublishOptions options,
+    ILogger<PublishRunner> logger)
+{
+    public async Task<PublishRunResult> RunAsync(ClaimedStep claim, string worker, CancellationToken cancellationToken)
+    {
+        using var lost = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var lease = StepLease.KeepAsync(broker, claim, worker, options.Lease, lost);
+        try
+        {
+            await using var prepared = await stepWorkspaces.PrepareAsync(claim, worker, lost.Token);
+            if (prepared is null)
+            {
+                return PublishRunResult.Lost;
+            }
+
+            var task = await tasks.GetAsync(claim.TaskId, lost.Token) ?? throw new InvalidOperationException($"Task {claim.TaskId} is gone.");
+            var project = await projects.GetAsync(task.ProjectId, lost.Token) ?? throw new InvalidOperationException($"Project {task.ProjectId} is gone.");
+            var stored = await profiles.GetVersionAsync(task.ProjectId, claim.ProfileVersion, lost.Token)
+                ?? throw new InvalidOperationException($"Project {task.ProjectId} has no profile version {claim.ProfileVersion}.");
+            var profile = ProfileLoader.FromJson(stored.ProfileJson).Profile
+                ?? throw new InvalidOperationException($"Stored profile {claim.ProfileVersion} of project {task.ProjectId} is invalid.");
+
+            var runs = await steps.ListStepRunsAsync(task.Id, lost.Token);
+            var releaseNotes = runs.LastOrDefault(r => r.Step == StepRef.ReleaseNotes && r.Status == StepRunStatus.Succeeded)?.ResultJson;
+            var acceptance = (await reports.ListAsync(task.Id, lost.Token)).LastOrDefault(r => r.Passed);
+            var markdown = acceptance is null ? null : JsonNode.Parse(acceptance.ReportJson)?["markdown"]?.GetValue<string>();
+            var taskUrl = options.FactoryUrl is null ? null : $"{options.FactoryUrl.TrimEnd('/')}/tasks/{task.Id.ToString(CultureInfo.InvariantCulture)}";
+            var text = PullRequestTextBuilder.Build(task, releaseNotes, markdown, prepared.Workspace.Path, taskUrl);
+
+            var published = await gateway.PublishAsync(
+                new PublishRequest(project, prepared.Workspace, text.Title, text.Body, profile.Release, text.Commit, acceptance?.Commit), lost.Token);
+            var merge = published.Merge is null ? "pr_only" : published.Merge.Outcome.ToString();
+            LogPublished(task.Id, published.PullRequest.Url, merge);
+
+            var result = new JsonObject
+            {
+                ["pr_url"] = published.PullRequest.Url,
+                ["pr_number"] = published.PullRequest.Number,
+                ["commit"] = published.Commit,
+                ["merged"] = published.Merge?.Outcome == MergeOutcome.Merged || published.PullRequest.State == PullRequestState.Merged,
+                ["merge_outcome"] = published.Merge is null ? null : JsonNamingPolicy.SnakeCaseLower.ConvertName(published.Merge.Outcome.ToString()),
+                ["merge_detail"] = published.Merge?.Detail,
+                ["reviewers_error"] = published.ReviewersError,
+            };
+            return await broker.CompleteAsync(claim, worker, StepVerdict.Done, result.ToJsonString(), cancellationToken)
+                ? PublishRunResult.Published
+                : PublishRunResult.Lost;
+        }
+        catch (OperationCanceledException) when (lost.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return PublishRunResult.Lost;
+        }
+        finally
+        {
+            await lost.CancelAsync();
+            await lease;
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Task {TaskId} published as {PullRequest}: {Merge}")]
+    private partial void LogPublished(long taskId, string pullRequest, string merge);
+}
+
+/// <summary>The SCM loop: claims Publish PR steps and runs them.</summary>
+public sealed partial class PublishWorker(PublishRunner runner, StepBroker broker, PublishWorkerOptions options, ILogger<PublishWorker> logger) : BackgroundService
+{
+    private static readonly Executor[] Executors = [Executor.Tool];
+
+    private static readonly StepKind[] Kinds = [StepKind.Publish];
+
+    private readonly string _id = $"{Environment.MachineName}-publish-{Guid.NewGuid().ToString("N")[..6]}";
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (!options.Enabled)
+        {
+            return;
+        }
+
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            ClaimedStep? claim = null;
+            try
+            {
+                claim = await broker.ClaimAsync(_id, Executors, Kinds, stoppingToken);
+                if (claim is null)
+                {
+                    await Task.Delay(options.PollInterval, stoppingToken);
+                    continue;
+                }
+
+                var result = await runner.RunAsync(claim, _id, stoppingToken);
+                LogFinished(_id, claim.TaskId, result);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception e)
+            {
+                LogCrashed(e, _id);
+                if (claim is not null)
+                {
+                    try
+                    {
+                        await broker.FailAsync(claim, _id, $"{e.GetType().Name}: {e.Message}", CancellationToken.None);
+                    }
+                    catch (Exception failError)
+                    {
+                        // The lease expires and the step is retried anyway.
+                        LogCrashed(failError, _id);
+                    }
+                }
+
+                await Task.Delay(options.PollInterval, stoppingToken);
+            }
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Worker} finished Publish PR of task {TaskId}: {Result}")]
+    private partial void LogFinished(string worker, long taskId, PublishRunResult result);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Worker} failed to publish a task")]
+    private partial void LogCrashed(Exception exception, string worker);
+}
+
+public sealed record PublishWorkerOptions
+{
+    /// <summary>Off in tests that only need the API (<c>Factory:Publish:Enabled</c>).</summary>
+    public bool Enabled { get; init; } = true;
+
+    public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(2);
+}
+
+/// <summary>
+/// Follows the pull requests of finished tasks: a merged one turns the task's outcome to <c>merged</c>. A pull request
+/// waiting for the SCM's auto-merge whose head moved away from the accepted commit (someone pushed to the task branch)
+/// gets its auto-merge turned off: an unaccepted commit must not be merged by the factory's decision.
+/// </summary>
+public sealed partial class PullRequestWatcher(
+    TaskRepository tasks, ProjectRepository projects, ScmGateway gateway, PublishOptions options, PublishWorkerOptions worker, ILogger<PullRequestWatcher> logger)
+    : BackgroundService
+{
+    /// <summary>One pass over the open pull requests; returns how many tasks it changed.</summary>
+    public async Task<int> CheckAsync(CancellationToken cancellationToken)
+    {
+        var changed = 0;
+        foreach (var (task, publishJson) in await tasks.ListOpenPullRequestsAsync(cancellationToken))
+        {
+            try
+            {
+                changed += await CheckAsync(task, publishJson, cancellationToken) ? 1 : 0;
+            }
+            catch (Exception e) when (e is ScmException or HttpRequestException or System.Text.Json.JsonException
+                || (e is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                LogCheckFailed(e, task.Id);
+            }
+        }
+
+        return changed;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (!worker.Enabled)
+        {
+            return;
+        }
+
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await CheckAsync(stoppingToken);
+            }
+            catch (Exception e) when (!stoppingToken.IsCancellationRequested)
+            {
+                LogSweepFailed(e);
+            }
+
+            await Task.Delay(options.WatchInterval, stoppingToken);
+        }
+    }
+
+    private async Task<bool> CheckAsync(FactoryTask task, string? publishJson, CancellationToken cancellationToken)
+    {
+        var publish = publishJson is null ? null : JsonNode.Parse(publishJson);
+        if (publish?["pr_number"] is not JsonValue numberValue || !numberValue.TryGetValue<int>(out var number))
+        {
+            return false;
+        }
+
+        var project = await projects.GetAsync(task.ProjectId, cancellationToken);
+        if (project is null)
+        {
+            return false;
+        }
+
+        var provider = gateway.For(project.Scm);
+        var repository = provider.ParseRepository(project.RepoUrl);
+        var pull = await provider.GetPullRequestAsync(repository, number, cancellationToken);
+        var accepted = publish["commit"]?.GetValue<string>();
+        if (pull.State == PullRequestState.Merged)
+        {
+            // Between two checks a push and green checks can let the SCM's auto-merge take a head nobody accepted.
+            if (accepted is not null && pull.HeadCommit != accepted)
+            {
+                await tasks.AppendEventAsync(task.Id, "merged_unaccepted_head", EventActor.System,
+                    detailJson: new JsonObject { ["accepted"] = accepted, ["head"] = pull.HeadCommit, ["pr_url"] = pull.Url }.ToJsonString(),
+                    cancellationToken: cancellationToken);
+            }
+
+            return await tasks.MarkMergedAsync(task.Id, cancellationToken);
+        }
+
+        var queued = publish["merge_outcome"]?.GetValue<string>() == "queued";
+        if (pull.State != PullRequestState.Open || !queued || accepted is null || pull.HeadCommit == accepted)
+        {
+            return false;
+        }
+
+        var events = await tasks.ListEventsAsync(task.Id, cancellationToken);
+        if (events.Any(e => e.Kind == "auto_merge_disabled"))
+        {
+            return false;
+        }
+
+        await provider.DisableAutoMergeAsync(repository, number, cancellationToken);
+        await tasks.AppendEventAsync(task.Id, "auto_merge_disabled", EventActor.System,
+            detailJson: new JsonObject { ["accepted"] = accepted, ["head"] = pull.HeadCommit, ["pr_url"] = pull.Url }.ToJsonString(),
+            cancellationToken: cancellationToken);
+        LogAutoMergeDisabled(task.Id, pull.Url);
+        return true;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Turned off auto-merge of {PullRequest} (task {TaskId}): its head is no longer the accepted commit")]
+    private partial void LogAutoMergeDisabled(long taskId, string pullRequest);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not check the pull request of task {TaskId}; will retry")]
+    private partial void LogCheckFailed(Exception exception, long taskId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Pull request check failed; will retry")]
+    private partial void LogSweepFailed(Exception exception);
+}
+
+public static class PublishServiceCollectionExtensions
+{
+    /// <summary>Publish PR and the pull request watcher; needs Factory DB, the queue, the workspaces and <c>AddFactoryScm</c>.</summary>
+    public static IServiceCollection AddFactoryPublishing(this IServiceCollection services, Func<IServiceProvider, PublishOptions> options, PublishWorkerOptions? worker = null)
+    {
+        services.AddSingleton(options);
+        services.AddSingleton(worker ?? new PublishWorkerOptions());
+        services.AddSingleton<ProfileRepository>();
+        services.AddSingleton<HumanActionRepository>();
+        services.AddSingleton<AcceptanceReportRepository>();
+        services.AddSingleton<PublishRunner>();
+        services.AddHostedService<PublishWorker>();
+        services.AddHostedService<PullRequestWatcher>();
+        return services;
+    }
+}

@@ -13,7 +13,7 @@ public sealed class RouteTests
     {
         var route = Simulate(Defaults, TaskSource.Jira);
 
-        Assert.Equal([Refinement, Planning, Implement, WriteTests, Critic, Acceptance, Publish], route.Path);
+        Assert.Equal([Refinement, Planning, Implement, WriteTests, Critic, Acceptance, ReleaseNotes, Publish], route.Path);
         Assert.Equal(new Decision.Done(true, new RouteState(TaskSource.Jira, 1, 0, false)), route.Final);
         Assert.Empty(route.Waits);
     }
@@ -122,7 +122,7 @@ public sealed class RouteTests
         var route = Simulate(Defaults, TaskSource.Jira, (step, run) => step == Acceptance && run == 0 ? StepVerdict.Fail : null);
 
         Assert.Equal(
-            [Refinement, Planning, Implement, WriteTests, Critic, Acceptance, Implement, WriteTests, Critic, Acceptance, Publish],
+            [Refinement, Planning, Implement, WriteTests, Critic, Acceptance, Implement, WriteTests, Critic, Acceptance, ReleaseNotes, Publish],
             route.Path);
     }
 
@@ -168,7 +168,7 @@ public sealed class RouteTests
 
         var route = Simulate(pipeline, TaskSource.Jira, (step, run) => step == Acceptance && run == 0 ? StepVerdict.Fail : null);
 
-        Assert.Equal([Refinement, Planning, Implement, WriteTests, Acceptance, Implement, WriteTests, Acceptance, Publish], route.Path);
+        Assert.Equal([Refinement, Planning, Implement, WriteTests, Acceptance, Implement, WriteTests, Acceptance, ReleaseNotes, Publish], route.Path);
     }
 
     [Theory]

@@ -168,7 +168,7 @@ public sealed class HumanActionTests(PostgresFixture postgres) : OrchestratorTes
         Assert.Equal(HumanActionResult.Applied, take.Result);
         var resumed = await GetTaskAsync(id);
         Assert.Equal((FactoryTaskStatus.Running, (StopCode?)null, 2), (resumed.Status, resumed.StopCode, resumed.ChosenRound!.Value));
-        Assert.Equal([Acceptance, Publish], await RunUntilIdleAsync(id));
+        Assert.Equal([Acceptance, ReleaseNotes, Publish], await RunUntilIdleAsync(id));
         Assert.Equal(TaskOutcome.PrOpen, (await GetTaskAsync(id)).Outcome);
     }
 

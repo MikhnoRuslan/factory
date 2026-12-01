@@ -38,6 +38,9 @@ public enum MergeOutcome
 
 public sealed record MergeResult(MergeOutcome Outcome, string? Detail = null);
 
+/// <summary>The commit a squash or merge creates: its first line and its body.</summary>
+public sealed record MergeCommit(string Title, string Message);
+
 /// <summary>An SCM call that failed; the message carries the provider's own explanation.</summary>
 public sealed class ScmException(string message, HttpStatusCode? status = null, Exception? inner = null) : Exception(message, inner)
 {
@@ -77,5 +80,8 @@ public interface IScmProvider
     /// Merges the pull request if its head is still <paramref name="headCommit"/>, the commit the factory accepted. When
     /// the repository's own rules do not allow it yet, asks the SCM to merge it once they pass.
     /// </summary>
-    Task<MergeResult> MergeAsync(ScmRepository repository, int number, string headCommit, CancellationToken cancellationToken = default);
+    Task<MergeResult> MergeAsync(ScmRepository repository, int number, string headCommit, MergeCommit? commit, CancellationToken cancellationToken = default);
+
+    /// <summary>Turns off the SCM's own auto-merge of a pull request (its head moved away from the accepted commit).</summary>
+    Task DisableAutoMergeAsync(ScmRepository repository, int number, CancellationToken cancellationToken = default);
 }

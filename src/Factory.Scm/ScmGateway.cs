@@ -7,8 +7,13 @@ using Microsoft.Extensions.Logging;
 
 namespace Factory.Scm;
 
-/// <summary>A task to publish: its project, its worktree, and the pull request text and release rules from the profile.</summary>
-public sealed record PublishRequest(Project Project, TaskWorkspace Workspace, string Title, string Body, ReleaseSettings Release);
+/// <summary>
+/// A task to publish: its project, its worktree, the pull request text and release rules from the profile, and the
+/// message of the commit a squash or merge creates.
+/// </summary>
+/// <param name="AcceptedCommit">The commit acceptance passed on; a merge happens only when the pushed head is still it.</param>
+public sealed record PublishRequest(
+    Project Project, TaskWorkspace Workspace, string Title, string Body, ReleaseSettings Release, MergeCommit? Commit = null, string? AcceptedCommit = null);
 
 /// <param name="Commit">The pushed head of the task branch.</param>
 /// <param name="Merge">Null under <c>merge: pr_only</c>.</param>
@@ -55,9 +60,12 @@ public sealed partial class ScmGateway(IEnumerable<IScmProvider> providers, Work
             LogReviewersFailed(e, pullRequest.Url);
         }
 
+        // A step after acceptance (a project's own) may have committed: what was not accepted is not merged.
         var merge = request.Release.Merge != MergePolicy.AutoMerge ? null
             : pullRequest.State == PullRequestState.Merged ? new MergeResult(MergeOutcome.Merged)
-            : await provider.MergeAsync(repository, pullRequest.Number, commit, cancellationToken);
+            : request.AcceptedCommit is { } accepted && accepted != commit
+                ? new MergeResult(MergeOutcome.Blocked, $"The branch head {commit} is not the accepted commit {accepted}: a step after acceptance changed it.")
+            : await provider.MergeAsync(repository, pullRequest.Number, commit, request.Commit, cancellationToken);
         return new PublishResult(commit, pullRequest, merge, reviewersError);
     }
 

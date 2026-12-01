@@ -12,6 +12,7 @@ const STAGE_OF: Record<Exclude<StepKind, 'custom'>, Stage> = {
   critic: 'production',
   judge: 'production',
   acceptance: 'acceptance',
+  release_notes: 'release',
   publish: 'release',
 }
 

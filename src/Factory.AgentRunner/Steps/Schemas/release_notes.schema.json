@@ -1,0 +1,98 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "title",
+    "changes",
+    "notes",
+    "learnings",
+    "memory_cited"
+  ],
+  "properties": {
+    "title": {
+      "description": "One line: the commit summary and the pull request title, with the task's key as the skill says.",
+      "type": "string"
+    },
+    "changes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "new",
+        "update",
+        "fix",
+        "remove",
+        "refactor"
+      ],
+      "properties": {
+        "new": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "update": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fix": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "remove": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "refactor": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "notes": {
+      "description": "What a reviewer or another team must know beyond the diff; usually empty.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "learnings": {
+      "description": "Facts about the project worth remembering for later tasks, each with evidence (a file and line, a command output, a ticket). Empty when there is nothing new.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "area",
+          "text",
+          "evidence"
+        ],
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "memory_cited": {
+      "description": "Ids of the project memory facts this answer relied on.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

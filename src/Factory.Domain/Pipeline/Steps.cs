@@ -13,6 +13,9 @@ public enum StepKind
     Critic,
     Judge,
     Acceptance,
+
+    /// <summary>The commit message and pull request text, written by an agent before Publish PR; on only with it (ADR-0014).</summary>
+    ReleaseNotes,
     Publish,
     Custom,
 }
@@ -61,6 +64,7 @@ public sealed record StepRef
     public static readonly StepRef Critic = new(StepKind.Critic, null);
     public static readonly StepRef Judge = new(StepKind.Judge, null);
     public static readonly StepRef Acceptance = new(StepKind.Acceptance, null);
+    public static readonly StepRef ReleaseNotes = new(StepKind.ReleaseNotes, null);
     public static readonly StepRef Publish = new(StepKind.Publish, null);
 
     public override string ToString() => IsCustom ? $"custom:{CustomId}" : Kind.ToString();
@@ -82,7 +86,7 @@ public static class Stages
         StepKind.Refinement or StepKind.Planning or StepKind.PlanApproval => Stage.Preparation,
         StepKind.Implement or StepKind.WriteTests or StepKind.Critic or StepKind.Judge => Stage.Production,
         StepKind.Acceptance => Stage.Acceptance,
-        StepKind.Publish => Stage.Release,
+        StepKind.ReleaseNotes or StepKind.Publish => Stage.Release,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Custom steps carry their own stage."),
     };
 }
@@ -90,7 +94,7 @@ public static class Stages
 /// <summary>What a step reported. Each step accepts only its own verdicts.</summary>
 public enum StepVerdict
 {
-    /// <summary>Planning, Implement, Write tests, Publish finished.</summary>
+    /// <summary>Planning, Implement, Write tests, Release notes, Publish finished.</summary>
     Done,
 
     /// <summary>Refinement: nothing to ask.</summary>

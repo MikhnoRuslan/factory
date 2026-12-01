@@ -187,7 +187,7 @@ public sealed partial class GitHubScmProvider(IOptions<GitHubOptions> options, I
             new JsonObject { ["reviewers"] = users, ["team_reviewers"] = teams }, cancellationToken);
     }
 
-    public async Task<MergeResult> MergeAsync(ScmRepository repository, int number, string headCommit, CancellationToken cancellationToken = default)
+    public async Task<MergeResult> MergeAsync(ScmRepository repository, int number, string headCommit, MergeCommit? commit, CancellationToken cancellationToken = default)
     {
         var pull = await SendAsync(HttpMethod.Get, $"{Repo(repository)}/pulls/{number}", null, cancellationToken);
         switch (ReadPullRequest(pull).State)
@@ -198,9 +198,21 @@ public sealed partial class GitHubScmProvider(IOptions<GitHubOptions> options, I
                 return new MergeResult(MergeOutcome.Blocked, "The pull request is closed.");
         }
 
+        // An earlier attempt of the step already queued it (and died before recording that).
+        if (pull?["auto_merge"] is JsonObject)
+        {
+            return new MergeResult(MergeOutcome.Queued, "GitHub's auto-merge is already on.");
+        }
+
         var method = _options.MergeMethod.ToString().ToLowerInvariant();
-        var merge = await TrySendAsync(HttpMethod.Put, $"{Repo(repository)}/pulls/{number}/merge",
-            new JsonObject { ["merge_method"] = method, ["sha"] = headCommit }, cancellationToken);
+        var request = new JsonObject { ["merge_method"] = method, ["sha"] = headCommit };
+        if (commit is not null && _options.MergeMethod != GitHubMergeMethod.Rebase)
+        {
+            request["commit_title"] = commit.Title;
+            request["commit_message"] = commit.Message;
+        }
+
+        var merge = await TrySendAsync(HttpMethod.Put, $"{Repo(repository)}/pulls/{number}/merge", request, cancellationToken);
         switch (merge.Status)
         {
             case HttpStatusCode.OK:
@@ -211,7 +223,7 @@ public sealed partial class GitHubScmProvider(IOptions<GitHubOptions> options, I
                 // Not mergeable now: required checks or reviews pending, a conflict, or the method is not allowed.
                 var reason = ErrorText(merge.Body);
                 var nodeId = pull?["node_id"]?.GetValue<string>() ?? throw new ScmException("GitHub returned a pull request without node_id.");
-                var autoMergeError = await EnableAutoMergeAsync(nodeId, headCommit, cancellationToken);
+                var autoMergeError = await EnableAutoMergeAsync(nodeId, headCommit, commit, cancellationToken);
                 return autoMergeError is null
                     ? new MergeResult(MergeOutcome.Queued, reason)
                     : new MergeResult(MergeOutcome.Blocked, $"{reason}; auto-merge: {autoMergeError}");
@@ -221,15 +233,16 @@ public sealed partial class GitHubScmProvider(IOptions<GitHubOptions> options, I
     }
 
     /// <summary>Turns on GitHub's auto-merge; returns GitHub's error when it refuses (auto-merge off in the repository, a conflict).</summary>
-    private async Task<string?> EnableAutoMergeAsync(string nodeId, string headCommit, CancellationToken cancellationToken)
+    private async Task<string?> EnableAutoMergeAsync(string nodeId, string headCommit, MergeCommit? commit, CancellationToken cancellationToken)
     {
         const string mutation = """
-            mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) {
-              enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head}) {
+            mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!, $headline: String, $body: String) {
+              enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head, commitHeadline: $headline, commitBody: $body}) {
                 pullRequest { number }
               }
             }
             """;
+        var withMessage = commit is not null && _options.MergeMethod != GitHubMergeMethod.Rebase;
         var request = new JsonObject
         {
             ["query"] = mutation,
@@ -238,6 +251,8 @@ public sealed partial class GitHubScmProvider(IOptions<GitHubOptions> options, I
                 ["id"] = nodeId,
                 ["method"] = _options.MergeMethod.ToString().ToUpperInvariant(),
                 ["head"] = headCommit,
+                ["headline"] = withMessage ? commit!.Title : null,
+                ["body"] = withMessage ? commit!.Message : null,
             },
         };
         var response = await TrySendAsync(HttpMethod.Post, GraphQlUri, request, cancellationToken);
@@ -253,6 +268,25 @@ public sealed partial class GitHubScmProvider(IOptions<GitHubOptions> options, I
 
         // Anything else than the mutation's own payload (a proxy's page, an empty answer) did not turn it on.
         return response.Body?["data"]?["enablePullRequestAutoMerge"] is JsonObject ? null : "GitHub did not confirm auto-merge.";
+    }
+
+    public async Task DisableAutoMergeAsync(ScmRepository repository, int number, CancellationToken cancellationToken = default)
+    {
+        var pull = await SendAsync(HttpMethod.Get, $"{Repo(repository)}/pulls/{number}", null, cancellationToken);
+        var nodeId = pull?["node_id"]?.GetValue<string>() ?? throw new ScmException("GitHub returned a pull request without node_id.");
+        const string mutation = """
+            mutation($id: ID!) {
+              disablePullRequestAutoMerge(input: {pullRequestId: $id}) {
+                pullRequest { number }
+              }
+            }
+            """;
+        var response = await TrySendAsync(HttpMethod.Post, GraphQlUri,
+            new JsonObject { ["query"] = mutation, ["variables"] = new JsonObject { ["id"] = nodeId } }, cancellationToken);
+        if (response.Status != HttpStatusCode.OK || response.Body?["errors"] is JsonArray { Count: > 0 })
+        {
+            throw new ScmException($"GitHub could not turn off auto-merge of #{number}: {ErrorText(response.Body)}", response.Status);
+        }
     }
 
     private static PullRequest ReadPullRequest(JsonNode? pull)
@@ -326,6 +360,11 @@ public sealed partial class GitHubScmProvider(IOptions<GitHubOptions> options, I
         catch (HttpRequestException e)
         {
             throw new ScmException($"GitHub is unreachable at {uri.GetLeftPart(UriPartial.Authority)}: {e.Message}", null, e);
+        }
+        catch (TaskCanceledException e) when (!cancellationToken.IsCancellationRequested)
+        {
+            // HttpClient's own timeout: GitHub did not answer, which is an SCM failure, not a shutdown.
+            throw new ScmException($"GitHub at {uri.GetLeftPart(UriPartial.Authority)} did not answer in time.", null, e);
         }
     }
 

@@ -172,7 +172,10 @@ public sealed class ScmGatewayTests : IAsyncLifetime
             return ReviewersFail ? Task.FromException(new ScmException("Reviews may only be requested from collaborators: gone is not a collaborator")) : Task.CompletedTask;
         }
 
-        public Task<MergeResult> MergeAsync(ScmRepository repository, int number, string headCommit, CancellationToken cancellationToken = default)
+        public Task DisableAutoMergeAsync(ScmRepository repository, int number, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<MergeResult> MergeAsync(ScmRepository repository, int number, string headCommit, MergeCommit? commit, CancellationToken cancellationToken = default)
         {
             Merges.Add((repository, number, headCommit));
             return Task.FromResult(new MergeResult(MergeOutcome.Merged));

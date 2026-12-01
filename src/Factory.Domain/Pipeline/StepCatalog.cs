@@ -35,6 +35,7 @@ public static class StepCatalog
             StepKind.Critic => Agent("Critic", steps.Critic),
             StepKind.Judge => Agent("Judge", steps.Judge),
             StepKind.Acceptance => new StepSpec("Acceptance", Executor.Tool, null, null),
+            StepKind.ReleaseNotes => Agent("Release notes", steps.ReleaseNotes),
             StepKind.Publish => new StepSpec("Publish PR", Executor.Tool, null, null),
             _ => Custom(profile, step.CustomId!),
         };

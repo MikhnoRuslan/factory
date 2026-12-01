@@ -19,7 +19,7 @@ namespace Factory.AgentRunner.Tests;
 public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetime
 {
     private static readonly Executor[] All = [Executor.Claude, Executor.Codex, Executor.Tool];
-    private static readonly StepRef[] AgentSteps = [Refinement, Planning, Implement, WriteTests, Critic, Judge, Custom("x")];
+    private static readonly StepRef[] AgentSteps = [Refinement, Planning, Implement, WriteTests, Critic, Judge, ReleaseNotes, Custom("x")];
 
     private string _root = null!;
     private NpgsqlDataSource _db = null!;
@@ -81,6 +81,7 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     [InlineData("judge", """{"verdict":"decided","preferred_round":99,"rationale":"r","learnings":[],"memory_cited":[]}""", StepVerdict.Undecided)]
     [InlineData("judge", """{"verdict":"decided","preferred_round":0,"rationale":"r","learnings":[],"memory_cited":[]}""", StepVerdict.Undecided)]
     [InlineData("custom:x", """{"verdict":"fail","summary":"s","details":"d","learnings":[],"memory_cited":[]}""", StepVerdict.Fail)]
+    [InlineData("release_notes", """{"title":"REF-1: Add retries","changes":{"new":["Retry of webhooks"],"update":[],"fix":[],"remove":[],"refactor":[]},"notes":[],"learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
     public void Valid_answers_pass_the_schema_and_give_their_verdict(string step, string answer, StepVerdict verdict)
     {
         var json = JsonDocument.Parse(answer).RootElement;
@@ -169,6 +170,56 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         }
 
         Assert.DoesNotContain("SECRET", invocation.Prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Release_notes_get_the_change_the_tasks_key_and_the_built_in_skill_with_project_skills_on_top()
+    {
+        var task = await TaskAsync(
+            files: new Dictionary<string, string> { [".factory/skills/pr-format/SKILL.md"] = "Titles start with the branch." },
+            yaml: "skills:\n  - { path: skills/pr-format, steps: [release_notes] }\n");
+        await RunToCriticAsync(task);
+        await CompleteNextAsync(task, StepVerdict.Accept, """{"verdict":"accept","summary":"s","remarks":[],"learnings":[],"memory_cited":[]}""");
+        await CompleteNextAsync(task, StepVerdict.Pass, """{"passed":true}""");
+
+        var (claim, invocation, files) = await BuildNextAsync(task, async workspace =>
+        {
+            var skill = await File.ReadAllTextAsync(Path.Combine(workspace.Path, ".factory-run", "skills", "commit-and-pr", "SKILL.md"), Ct);
+            Assert.StartsWith("---\nname: commit-and-pr", skill.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        });
+
+        Assert.Equal(ReleaseNotes, claim.Step);
+        Assert.Equal(["task.md", "plan.json", "diff.patch", "release.json"], files);
+        Assert.Contains("class Retry {}", await ContextAsync(task, "diff.patch"), StringComparison.Ordinal);
+        using var key = JsonDocument.Parse(await ContextAsync(task, "release.json"));
+        Assert.Equal(("jira", "prefix"), (key.RootElement.GetProperty("source").GetString(), key.RootElement.GetProperty("key_style").GetString()));
+        Assert.StartsWith("REF-", key.RootElement.GetProperty("key").GetString(), StringComparison.Ordinal);
+        Assert.Contains("`.factory-run/skills/commit-and-pr/SKILL.md`", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Contains("`.factory/skills/pr-format`", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Contains("the project's win", invocation.Prompt, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(TaskSource.Jira, "ABC-123", "prefix", "ABC-123")]
+    [InlineData(TaskSource.GitHub, "acme/orders-api#12", "suffix", "#12")]
+    [InlineData(TaskSource.GitHub, "https://github.com/acme/orders-api/issues/12", "suffix", "#12")]
+    [InlineData(TaskSource.Manual, null, "none", null)]
+    public void Title_carries_the_tasks_key_as_its_source_names_it(TaskSource source, string? reference, string style, string? key)
+    {
+        var task = Context(ReleaseNotes, 1).Task with { Source = source, ExternalRef = reference };
+
+        var json = StepContracts.ReleaseKey(task);
+
+        Assert.Equal((style, key), (json["key_style"]!.GetValue<string>(), json["key"]?.GetValue<string>()));
+    }
+
+    [Fact]
+    public void Built_in_skills_are_embedded_and_only_release_notes_has_one_so_far()
+    {
+        Assert.Contains("commit-and-pr", BuiltinSkills.Names);
+        Assert.Equal(["commit-and-pr"], BuiltinSkills.For(ReleaseNotes).Select(s => s.Name));
+        Assert.Empty(BuiltinSkills.For(Implement));
+        Assert.Empty(BuiltinSkills.For(Custom("x")));
     }
 
     [Fact]

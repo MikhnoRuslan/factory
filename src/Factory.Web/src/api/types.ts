@@ -58,6 +58,7 @@ export type StepKind =
   | 'critic'
   | 'judge'
   | 'acceptance'
+  | 'release_notes'
   | 'publish'
   | 'custom'
 

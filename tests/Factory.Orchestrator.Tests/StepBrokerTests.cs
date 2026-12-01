@@ -217,7 +217,7 @@ public sealed class StepBrokerTests(PostgresFixture postgres) : OrchestratorTest
 
         var path = await RunUntilIdleAsync(id);
 
-        Assert.Equal([Refinement, Planning, Implement, Custom("contract"), WriteTests, Critic, Acceptance, Custom("smoke"), Publish], path);
+        Assert.Equal([Refinement, Planning, Implement, Custom("contract"), WriteTests, Critic, Acceptance, Custom("smoke"), ReleaseNotes, Publish], path);
         var runs = await StepRunsAsync(id);
         Assert.Equal((Executor.Codex, 1), runs.Where(r => r.Step == Custom("contract")).Select(r => (r.Executor, r.Round!.Value)).Single());
         Assert.Equal(Executor.Tool, runs.Single(r => r.Step == Custom("smoke")).Executor);
