@@ -1,0 +1,335 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Factory.Data;
+using Factory.Data.Queue;
+using Factory.Domain;
+using Factory.Domain.Pipeline;
+using Factory.Testing;
+using Factory.Workspace;
+using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Factory.Api.Tests;
+
+/// <summary>The Factory API against a real Factory DB (T-021): the shapes and codes of the UI's contract.</summary>
+public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IAsyncLifetime
+{
+    private string _root = null!;
+    private string _origin = null!;
+    private FactoryAppFactory _app = null!;
+    private HttpClient _client = null!;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public async ValueTask InitializeAsync()
+    {
+        _root = Path.Combine(Path.GetTempPath(), "factory-api-" + Guid.NewGuid().ToString("N")[..8]);
+        _origin = await CreateOriginAsync(Path.Combine(_root, "orders-api.git"));
+        _app = new FactoryAppFactory(await postgres.CreateDatabaseAsync(), migrate: true, liveEvents: true, dataDirectory: Path.Combine(_root, "data"));
+        _client = _app.CreateClient();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _client.Dispose();
+        await _app.DisposeAsync();
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    [Fact]
+    public async Task Repository_is_inspected_then_connected_with_the_default_profile()
+    {
+        var info = await PostJsonAsync("/api/projects/inspect", new { repoUrl = _origin });
+
+        Assert.Equal(("orders-api", "main", false, true), (info.GetProperty("name").GetString(), info.GetProperty("defaultBranch").GetString(),
+            info.GetProperty("hasFactoryProfile").GetBoolean(), info.GetProperty("hasAgentsMd").GetBoolean()));
+        Assert.Equal(["develop", "main"], info.GetProperty("branches").EnumerateArray().Select(b => b.GetString()).Order());
+
+        var project = await CreateProjectAsync(maxParallel: 3);
+        Assert.Equal(("orders-api", "auto_merge", 3), (project.GetProperty("name").GetString(), project.GetProperty("mergePolicy").GetString(),
+            project.GetProperty("maxParallel").GetInt32()));
+        var listed = await GetJsonAsync("/api/projects");
+        Assert.Equal(project.GetProperty("id").GetString(), Assert.Single(listed.EnumerateArray().ToList()).GetProperty("id").GetString());
+
+        await AssertProblemAsync(await _client.PostAsJsonAsync("/api/projects/inspect", new { repoUrl = _origin }, Ct), HttpStatusCode.Conflict, "repo_already_connected");
+        await AssertProblemAsync(await _client.PostAsJsonAsync("/api/projects/inspect", new { repoUrl = "ftp://example.com/x" }, Ct), HttpStatusCode.BadRequest, "repo_url_invalid");
+    }
+
+    [Theory]
+    [InlineData("Orders", "main", 2, "project_name_invalid")]
+    [InlineData("settings", "main", 2, "project_name_reserved")]
+    [InlineData("orders", "release", 2, "branch_missing")]
+    [InlineData("orders", "main", 9, "parallel_range")]
+    public async Task Connecting_a_repository_checks_the_form(string name, string branch, int maxParallel, string code)
+    {
+        var response = await _client.PostAsJsonAsync("/api/projects", new
+        {
+            repoUrl = _origin,
+            name,
+            color = "#5e6ad2",
+            defaultBranch = branch,
+            profileSource = "default",
+            mergePolicy = "pr_only",
+            maxParallel,
+        }, Ct);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, code);
+    }
+
+    [Fact]
+    public async Task Manual_task_waits_for_answers_and_the_answers_move_it_on()
+    {
+        var projectId = (await CreateProjectAsync()).GetProperty("id").GetString()!;
+        var created = await PostJsonAsync("/api/tasks", new { projectId, title = " Add retries ", description = "Retry webhooks." });
+        var id = created.GetProperty("id").GetString()!;
+        Assert.Equal(("Add retries", "manual", "running"), (created.GetProperty("title").GetString(), created.GetProperty("source").GetString(),
+            created.GetProperty("status").GetString()));
+
+        await AssertProblemAsync(await _client.PostAsJsonAsync($"/api/tasks/{id}/answers", new { answers = new { q1 = "billing" } }, Ct),
+            HttpStatusCode.Conflict, "invalid_state");
+
+        await CompleteNextAsync(StepVerdict.Questions, """{"summary":"Retries for webhooks","questions":[{"id":"q1","text":"Which queue?"}],"learnings":[],"memory_cited":[]}""");
+        var waiting = await GetJsonAsync($"/api/tasks/{id}");
+        Assert.Equal("waiting_human", waiting.GetProperty("status").GetString());
+        Assert.Equal("answers", waiting.GetProperty("waiting").GetProperty("kind").GetString());
+        Assert.Equal("Which queue?", waiting.GetProperty("waiting").GetProperty("questions")[0].GetProperty("text").GetString());
+        Assert.Equal(("refinement", "done"), (waiting.GetProperty("steps")[0].GetProperty("kind").GetString(), waiting.GetProperty("steps")[0].GetProperty("state").GetString()));
+
+        var answered = await _client.PostAsJsonAsync($"/api/tasks/{id}/answers", new { answers = new { q1 = "billing" } }, Ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, answered.StatusCode);
+        var resumed = await GetJsonAsync($"/api/tasks/{id}");
+        Assert.False(resumed.TryGetProperty("waiting", out _));
+        Assert.Equal("planning", resumed.GetProperty("steps").EnumerateArray().Last().GetProperty("kind").GetString());
+    }
+
+    [Fact]
+    public async Task Plan_to_approve_shows_the_merged_plan_and_both_drafts()
+    {
+        var projectId = (await CreateProjectAsync()).GetProperty("id").GetString()!;
+        var id = (await PostJsonAsync("/api/tasks", new { projectId, title = "Add retries", description = "" })).GetProperty("id").GetString()!;
+        await CompleteNextAsync(StepVerdict.NoQuestions, """{"summary":"s","questions":[],"learnings":[],"memory_cited":[]}""");
+        await CompleteNextAsync(StepVerdict.Done, """
+            {"summary":"Merged","steps":["a"],"files":["Retry.cs"],"risks":[],"split":null,"rationale":"Mostly plan 1",
+             "sources":[{"part":"a","from":"first","why":"simpler"}],"learnings":[],"memory_cited":[],
+             "drafts":[{"author":"first","model":"fable-5.2","plan":{"summary":"A"}},{"author":"second","model":"gpt-6.2-astra","plan":null,"error":"timed out"}]}
+            """);
+
+        var task = await GetJsonAsync($"/api/tasks/{id}");
+
+        var plan = task.GetProperty("waiting").GetProperty("plan");
+        Assert.Equal(("Merged", "Mostly plan 1"), (plan.GetProperty("summary").GetString(), plan.GetProperty("rationale").GetString()));
+        Assert.Equal(["fable-5.2", "gpt-6.2-astra"], plan.GetProperty("drafts").EnumerateArray().Select(d => d.GetProperty("model").GetString()));
+        Assert.False(plan.TryGetProperty("learnings", out _));
+        var approval = task.GetProperty("steps").EnumerateArray().Last();
+        Assert.Equal(("plan_approval", "waiting"), (approval.GetProperty("kind").GetString(), approval.GetProperty("state").GetString()));
+
+        await AssertProblemAsync(await _client.PostAsJsonAsync($"/api/tasks/{id}/plan/changes", new { comment = " " }, Ct), HttpStatusCode.BadRequest, "comment_required");
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.PostAsync(new Uri($"/api/tasks/{id}/plan/approve", UriKind.Relative), null, Ct)).StatusCode);
+        var approved = await GetJsonAsync($"/api/tasks/{id}");
+        Assert.Contains(approved.GetProperty("steps").EnumerateArray(), s => s.GetProperty("kind").GetString() == "plan_approval" && s.GetProperty("state").GetString() == "done");
+        Assert.Equal("implement", approved.GetProperty("steps").EnumerateArray().Last().GetProperty("kind").GetString());
+    }
+
+    [Fact]
+    public async Task Stale_page_cannot_approve_a_newer_plan_and_answers_must_be_complete()
+    {
+        var projectId = (await CreateProjectAsync()).GetProperty("id").GetString()!;
+        var id = (await PostJsonAsync("/api/tasks", new { projectId, title = "Add retries", description = "" })).GetProperty("id").GetString()!;
+        await CompleteNextAsync(StepVerdict.Questions, """{"summary":"s","questions":[{"id":"q1","text":"A?"},{"id":"q2","text":"B?"}],"learnings":[],"memory_cited":[]}""");
+
+        await AssertProblemAsync(await _client.PostAsJsonAsync($"/api/tasks/{id}/answers", new { answers = new { q1 = "yes" } }, Ct), HttpStatusCode.BadRequest, "answers_required");
+        var asked = (await GetJsonAsync($"/api/tasks/{id}")).GetProperty("waiting").GetProperty("stepId").GetString();
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.PostAsJsonAsync($"/api/tasks/{id}/answers", new { answers = new { q1 = "yes", q2 = "no" }, stepId = asked }, Ct)).StatusCode);
+        await CompleteNextAsync(StepVerdict.Done, """{"summary":"Plan","steps":[],"files":[],"risks":[],"split":null,"learnings":[],"memory_cited":[]}""");
+        var plan = (await GetJsonAsync($"/api/tasks/{id}")).GetProperty("waiting").GetProperty("stepId").GetString()!;
+
+        await AssertProblemAsync(await _client.PostAsJsonAsync($"/api/tasks/{id}/plan/approve", new { stepId = asked }, Ct), HttpStatusCode.Conflict, "invalid_state");
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.PostAsJsonAsync($"/api/tasks/{id}/plan/approve", new { stepId = plan }, Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Changes_from_another_origin_are_refused()
+    {
+        var projectId = (await CreateProjectAsync()).GetProperty("id").GetString()!;
+        var id = (await PostJsonAsync("/api/tasks", new { projectId, title = "Add retries", description = "" })).GetProperty("id").GetString()!;
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/tasks/{id}/cancel");
+        request.Headers.Add("Origin", "http://evil.example");
+
+        await AssertProblemAsync(await _client.SendAsync(request, Ct), HttpStatusCode.Forbidden, "origin_forbidden");
+        Assert.Equal("running", (await GetJsonAsync($"/api/tasks/{id}")).GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Unknown_task_and_project_are_codes()
+    {
+        await AssertProblemAsync(await _client.GetAsync(new Uri("/api/tasks/999", UriKind.Relative), Ct), HttpStatusCode.NotFound, "task_unknown");
+        await AssertProblemAsync(await _client.GetAsync(new Uri("/api/tasks/abc", UriKind.Relative), Ct), HttpStatusCode.NotFound, "task_unknown");
+        await AssertProblemAsync(await _client.PostAsJsonAsync("/api/tasks", new { projectId = "42", title = "x", description = "" }, Ct), HttpStatusCode.NotFound, "project_unknown");
+        var projectId = (await CreateProjectAsync()).GetProperty("id").GetString()!;
+        await AssertProblemAsync(await _client.PostAsJsonAsync("/api/tasks", new { projectId, title = "", description = "" }, Ct), HttpStatusCode.BadRequest, "title_required");
+    }
+
+    [Fact]
+    public async Task Profile_is_edited_in_the_settings_shape_and_saved_through_the_loader()
+    {
+        var projectId = (await CreateProjectAsync()).GetProperty("id").GetString()!;
+        var profile = await GetJsonAsync($"/api/projects/{projectId}/profile");
+        var planning = profile.GetProperty("steps").EnumerateArray().Single(s => s.GetProperty("kind").GetString() == "planning");
+        Assert.Equal(("fable-5.2", "gpt-6.2-astra"), (planning.GetProperty("model").GetString(), planning.GetProperty("secondPlan").GetProperty("model").GetString()));
+        Assert.Contains(planning.GetProperty("skills").EnumerateArray(), s => s.GetProperty("name").GetString() == "plan-synthesis");
+
+        var tooMany = Edit(profile, json => json.Replace("\"maxRounds\":3", "\"maxRounds\":9", StringComparison.Ordinal));
+        var rejected = await _client.PutAsync(new Uri($"/api/projects/{projectId}/profile", UriKind.Relative), tooMany, Ct);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, rejected.StatusCode);
+        var error = Assert.Single((await rejected.Content.ReadFromJsonAsync<JsonElement>(Ct)).EnumerateArray().ToList());
+        Assert.Equal(("thresholds.maxRounds", "range"), (error.GetProperty("path").GetString(), error.GetProperty("code").GetString()));
+
+        var fundamental = Edit(profile, json => json.Replace("\"kind\":\"implement\",\"name\":\"Implement\",\"fundamental\":true,\"enabled\":true",
+            "\"kind\":\"implement\",\"name\":\"Implement\",\"fundamental\":true,\"enabled\":false", StringComparison.Ordinal));
+        var off = await _client.PutAsync(new Uri($"/api/projects/{projectId}/profile", UriKind.Relative), fundamental, Ct);
+        Assert.Equal("steps[3].enabled", (await off.Content.ReadFromJsonAsync<JsonElement>(Ct))[0].GetProperty("path").GetString());
+
+        var edited = Edit(profile, json => json
+            .Replace("\"kind\":\"critic\",\"name\":\"Critic\",\"fundamental\":false,\"enabled\":true", "\"kind\":\"critic\",\"name\":\"Critic\",\"fundamental\":false,\"enabled\":false", StringComparison.Ordinal)
+            .Replace("\"secondPlan\":{\"enabled\":true", "\"secondPlan\":{\"enabled\":false", StringComparison.Ordinal));
+        Assert.Equal(HttpStatusCode.OK, (await _client.PutAsync(new Uri($"/api/projects/{projectId}/profile", UriKind.Relative), edited, Ct)).StatusCode);
+
+        var saved = await GetJsonAsync($"/api/projects/{projectId}/profile");
+        Assert.Equal(2, saved.GetProperty("version").GetInt32());
+        await AssertProblemAsync(await _client.PutAsync(new Uri($"/api/projects/{projectId}/profile", UriKind.Relative), edited, Ct), HttpStatusCode.Conflict, "profile_outdated");
+        Assert.False(saved.GetProperty("steps").EnumerateArray().Single(s => s.GetProperty("kind").GetString() == "critic").GetProperty("enabled").GetBoolean());
+        var yaml = await _client.GetStringAsync(new Uri($"/api/projects/{projectId}/profile/yaml", UriKind.Relative), Ct);
+        Assert.Contains("second_plan: {enabled: false", yaml, StringComparison.Ordinal);
+        Assert.StartsWith("# Exported from Dark Factory\nversion: 2", yaml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Logs_limits_and_the_openapi_description_are_served()
+    {
+        var projectId = (await CreateProjectAsync()).GetProperty("id").GetString()!;
+        var id = (await PostJsonAsync("/api/tasks", new { projectId, title = "Add retries", description = "" })).GetProperty("id").GetString()!;
+        var claim = (await Service<StepBroker>().ClaimAsync("w1", [Executor.Claude, Executor.Codex], Ct))!;
+        await Service<AgentRunRepository>().AddLogsAsync(claim.TaskId, claim.StepRunId, claim.ExecutionId,
+            [new AgentLogLine(DateTimeOffset.UtcNow, AgentLogKind.Tool, "Read: spec.md")], Ct);
+
+        var logs = await GetJsonAsync($"/api/tasks/{id}/logs");
+        var limits = await GetJsonAsync("/api/limits");
+        var openApi = await _client.GetStringAsync(new Uri("/api/openapi.json", UriKind.Relative), Ct);
+
+        var line = Assert.Single(logs.EnumerateArray().ToList());
+        Assert.Equal(("tool", "Read: spec.md", claim.StepRunId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            (line.GetProperty("kind").GetString(), line.GetProperty("text").GetString(), line.GetProperty("stepId").GetString()));
+        Assert.Equal("allowed", limits.GetProperty("claude").GetProperty("status").GetString());
+        Assert.Equal(0, limits.GetProperty("codex").GetProperty("tokensToday").GetInt64());
+        Assert.Contains("\"/api/tasks/{id}/plan/approve\"", openApi, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.GetAsync(new Uri($"/api/tasks/{id}/acceptance", UriKind.Relative), Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Live_hub_sends_task_updates_and_log_lines()
+    {
+        var projectId = (await CreateProjectAsync()).GetProperty("id").GetString()!;
+        var received = new List<JsonElement>();
+        var updated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var logged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var hub = new HubConnectionBuilder()
+            .WithUrl(new Uri(_client.BaseAddress!, "/api/live"), options => options.HttpMessageHandlerFactory = _ => _app.Server.CreateHandler())
+            .Build();
+        hub.On<JsonElement>("event", e =>
+        {
+            lock (received)
+            {
+                received.Add(e);
+            }
+
+            (e.GetProperty("type").GetString() switch { "task_updated" => updated, "log_line" => logged, _ => null })?.TrySetResult();
+        });
+        await hub.StartAsync(Ct);
+
+        await PostJsonAsync("/api/tasks", new { projectId, title = "Add retries", description = "" });
+        await updated.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        var claim = (await Service<StepBroker>().ClaimAsync("w1", [Executor.Claude, Executor.Codex], Ct))!;
+        await Service<AgentRunRepository>().AddLogsAsync(claim.TaskId, claim.StepRunId, claim.ExecutionId,
+            [new AgentLogLine(DateTimeOffset.UtcNow, AgentLogKind.Message, "Reading the spec")], Ct);
+        await logged.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+        lock (received)
+        {
+            var line = received.First(e => e.GetProperty("type").GetString() == "log_line");
+            Assert.Equal("Reading the spec", line.GetProperty("line").GetProperty("text").GetString());
+            Assert.False(line.TryGetProperty("projectId", out _));
+        }
+    }
+
+    private async Task<JsonElement> CreateProjectAsync(int maxParallel = 2) => await PostJsonAsync("/api/projects", new
+    {
+        repoUrl = _origin,
+        name = "orders-api",
+        color = "#5e6ad2",
+        defaultBranch = "main",
+        profileSource = "default",
+        mergePolicy = maxParallel == 3 ? "auto_merge" : "pr_only",
+        maxParallel,
+    });
+
+    private async Task CompleteNextAsync(StepVerdict verdict, string result)
+    {
+        var broker = Service<StepBroker>();
+        var claim = (await broker.ClaimAsync("w1", [Executor.Claude, Executor.Codex], Ct))!;
+        Assert.True(await broker.CompleteAsync(claim, "w1", verdict, result, Ct));
+    }
+
+    private T Service<T>() where T : notnull => _app.Services.GetRequiredService<T>();
+
+    private async Task<JsonElement> GetJsonAsync(string path) =>
+        await _client.GetFromJsonAsync<JsonElement>(new Uri(path, UriKind.Relative), Ct);
+
+    private async Task<JsonElement> PostJsonAsync(string path, object body)
+    {
+        var response = await _client.PostAsJsonAsync(path, body, Ct);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(Ct));
+        return await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+    }
+
+    private static StringContent Edit(JsonElement profile, Func<string, string> change)
+    {
+        var json = profile.GetRawText();
+        var changed = change(json);
+        Assert.NotEqual(json, changed);
+        return new StringContent(changed, System.Text.Encoding.UTF8, "application/json");
+    }
+
+    private static async Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string code)
+    {
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        Assert.True(response.StatusCode == status, $"{response.StatusCode}: {body}");
+        Assert.Equal(code, JsonDocument.Parse(body).RootElement.GetProperty("code").GetString());
+    }
+
+    private static async Task<string> CreateOriginAsync(string origin)
+    {
+        var git = new GitRunner();
+        var seed = origin + "-seed";
+        Directory.CreateDirectory(seed);
+        await git.RunAsync(Path.GetDirectoryName(origin)!, ["init", "--bare", "--quiet", "--initial-branch=main", origin], Ct);
+        await git.RunAsync(seed, ["init", "--quiet", "--initial-branch=main"], Ct);
+        await File.WriteAllTextAsync(Path.Combine(seed, "AGENTS.md"), "# Rules\n", Ct);
+        await git.RunAsync(seed, ["add", "--all"], Ct);
+        await git.RunAsync(seed, ["-c", "user.name=dev", "-c", "user.email=dev@example.com", "commit", "--quiet", "-m", "init"], Ct);
+        await git.RunAsync(seed, ["push", "--quiet", origin, "main", "main:develop"], Ct);
+        return origin;
+    }
+}

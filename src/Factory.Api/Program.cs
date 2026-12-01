@@ -1,4 +1,5 @@
 using Factory.AgentRunner;
+using Factory.Api.Api;
 using Factory.Api.Startup;
 using Factory.Orchestrator;
 using Factory.Scm;
@@ -77,12 +78,14 @@ builder.Services.AddFactoryAcceptance(
     new AcceptanceWorkerOptions { Enabled = builder.Configuration.GetValue("Factory:Acceptance:Enabled", true) });
 
 builder.Services.AddHealthChecks().AddCheck<FactoryDbHealthCheck>("factory-db", tags: ["ready"]);
+builder.Services.AddFactoryApi(liveEvents: builder.Configuration.GetValue("Factory:Api:LiveEvents", true));
 
 var app = builder.Build();
 
 // Liveness answers without dependencies; readiness includes Factory DB.
 app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false });
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") });
+app.MapFactoryApi();
 
 var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Factory.Startup");
 if (!await FactoryStartup.PrepareAsync(app.Services, app.Configuration, checkOnly, logger, app.Lifetime.ApplicationStopping))
