@@ -21,8 +21,11 @@ public sealed record AgentLogEntry(long Id, long TaskId, long StepRunId, DateTim
 public sealed record TokenUsageRecord(
     string Provider, string Model, long Input, long CacheRead, long CacheWrite, long Output, decimal? CostUsd);
 
-/// <summary>A subscription limit reading: <paramref name="UsedPercent"/> of the window, 0–100 and beyond.</summary>
-public sealed record RateLimitReading(string Provider, string Window, decimal UsedPercent, string Status, DateTimeOffset? ResetsAt);
+/// <summary>
+/// A subscription limit reading: <paramref name="UsedPercent"/> of the window, 0–100 and beyond; <paramref name="Status"/>
+/// is a <see cref="DbValues.LimitStatus"/> value. <paramref name="At"/> is set on the way out of the database.
+/// </summary>
+public sealed record RateLimitReading(string Provider, string Window, decimal UsedPercent, string Status, DateTimeOffset? ResetsAt, DateTimeOffset? At = null);
 
 /// <summary>Who wrote a plan of a Planning step: the step's own model or <c>steps.planning.second_plan</c>.</summary>
 public enum PlanAuthor
@@ -127,13 +130,21 @@ public sealed class AgentRunRepository(NpgsqlDataSource dataSource)
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    /// <summary>Latest reading per provider and window, for the limits panel.</summary>
+    /// <summary>
+    /// Latest reading per provider and window, for the limits panel and the budget. Readings are stored when a CLI
+    /// exits, so a long session can store an older reading after a newer one: within one window instance (the same
+    /// reset time) use only grows, so the fullest reading wins there; a later reset time is a newer window.
+    /// </summary>
     public async Task<IReadOnlyList<RateLimitReading>> LatestRateLimitsAsync(CancellationToken cancellationToken = default)
     {
         await using var command = dataSource.CreateCommand(
             """
-            SELECT DISTINCT ON (provider, limit_window) provider, limit_window, used_percent, status, resets_at
-            FROM rate_limit_snapshots ORDER BY provider, limit_window, at DESC
+            SELECT DISTINCT ON (provider, limit_window) provider, limit_window, used_percent, status, resets_at, at
+            FROM rate_limit_snapshots
+            ORDER BY provider, limit_window, resets_at DESC NULLS LAST,
+                     CASE WHEN resets_at IS NULL THEN 0 WHEN status = 'blocked' THEN 2 WHEN status = 'near_limit' THEN 1 ELSE 0 END DESC,
+                     CASE WHEN resets_at IS NULL THEN 0 ELSE used_percent END DESC,
+                     at DESC, id DESC
             """);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var readings = new List<RateLimitReading>();
@@ -141,7 +152,7 @@ public sealed class AgentRunRepository(NpgsqlDataSource dataSource)
         {
             readings.Add(new RateLimitReading(
                 reader.GetString(0), reader.GetString(1), reader.GetDecimal(2), reader.GetString(3),
-                reader.IsDBNull(4) ? null : reader.GetFieldValue<DateTimeOffset>(4)));
+                reader.IsDBNull(4) ? null : reader.GetFieldValue<DateTimeOffset>(4), reader.GetFieldValue<DateTimeOffset>(5)));
         }
 
         return readings;

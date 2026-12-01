@@ -113,7 +113,8 @@ public sealed class ClaudeStreamParser(Action<AgentEvent>? onEvent = null)
 
     /// <summary>
     /// A limit event names windows either in <c>unifiedWindows</c> (each with its own utilization, status and reset)
-    /// or at the top level (<c>rateLimitType</c> with <c>utilization</c>). The latest reading of each window wins.
+    /// or at the top level (<c>rateLimitType</c> with <c>utilization</c>). The latest reading of each window wins. A
+    /// rejected window without a utilization is a full one: the factory must see the refusal (T-028).
     /// </summary>
     private void ParseRateLimit(JsonElement info)
     {
@@ -122,22 +123,27 @@ public sealed class ClaudeStreamParser(Action<AgentEvent>? onEvent = null)
         {
             foreach (var window in windows.EnumerateObject())
             {
-                if (Utilization(window.Value) is { } used)
+                var windowStatus = window.Value.GetStringOrNull("status") ?? status;
+                if (Utilization(window.Value, windowStatus) is { } used)
                 {
-                    _windows[window.Name] = new RateLimitWindow(window.Name, used, window.Value.GetStringOrNull("status") ?? status, ResetsAt(window.Value));
+                    _windows[window.Name] = new RateLimitWindow(window.Name, used, windowStatus, ResetsAt(window.Value));
                 }
             }
         }
-        else if (info.GetStringOrNull("rateLimitType") is { } type && Utilization(info) is { } used)
+        else if (Utilization(info, status) is { } used)
         {
-            _windows[type] = new RateLimitWindow(type, used, status, ResetsAt(info));
+            var type = info.GetStringOrNull("rateLimitType") ?? (status == "rejected" ? "unified" : null);
+            if (type is not null)
+            {
+                _windows[type] = new RateLimitWindow(type, used, status, ResetsAt(info));
+            }
         }
     }
 
-    private static double? Utilization(JsonElement element) =>
+    private static double? Utilization(JsonElement element, string status) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty("utilization", out var value) && value.ValueKind == JsonValueKind.Number
             ? value.GetDouble()
-            : null;
+            : status == "rejected" ? 1.0 : null;
 
     private static DateTimeOffset? ResetsAt(JsonElement element) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty("resetsAt", out var at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out var seconds)

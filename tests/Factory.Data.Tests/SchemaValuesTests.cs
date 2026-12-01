@@ -22,6 +22,7 @@ public sealed partial class SchemaValuesTests(PostgresFixture postgres) : Databa
         { "step_runs", "status", [.. DbValues.StepRunStatus.DbValues] },
         { "human_actions", "kind", [.. DbValues.HumanActionKind.DbValues] },
         { "human_actions", "result", [.. DbValues.HumanActionResult.DbValues] },
+        { "rate_limit_snapshots", "status", [.. DbValues.LimitStatus.DbValues] },
     };
 
     [Theory]

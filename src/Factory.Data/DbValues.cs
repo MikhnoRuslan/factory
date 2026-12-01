@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using Factory.Domain;
+using Factory.Domain.Limits;
 using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
 
@@ -161,5 +162,12 @@ public static class DbValues
     {
         [Domain.HumanActionResult.Applied] = "applied",
         [Domain.HumanActionResult.Rejected] = "rejected",
+    });
+
+    public static readonly DbValueMap<LimitStatus> LimitStatus = new(new Dictionary<LimitStatus, string>
+    {
+        [Domain.Limits.LimitStatus.Allowed] = "allowed",
+        [Domain.Limits.LimitStatus.NearLimit] = "near_limit",
+        [Domain.Limits.LimitStatus.Blocked] = "blocked",
     });
 }

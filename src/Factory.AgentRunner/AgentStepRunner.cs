@@ -6,6 +6,7 @@ using Factory.AgentRunner.Agents;
 using Factory.Data;
 using Factory.Data.Queue;
 using Factory.Domain;
+using Factory.Domain.Limits;
 using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
 using Factory.Workspace;
@@ -44,6 +45,12 @@ public enum StepRunResult
 
     /// <summary>The worker lost the step (lease taken, task cancelled); nothing was recorded.</summary>
     Lost,
+
+    /// <summary>
+    /// The agent ran into its subscription limit: the step went back to the queue without using up an attempt and
+    /// waits for the window to reset (T-028).
+    /// </summary>
+    WaitingForLimit,
 }
 
 public sealed record AgentRunnerOptions
@@ -123,7 +130,9 @@ public sealed class AgentStepRunner(
 
             if (result.Outcome != RunOutcome.Succeeded)
             {
-                return await FailAsync(claim, worker, $"{backend.Executor} {result.Outcome}: {result.Error}", cancellationToken);
+                return HitLimit(result)
+                    ? await DeferAsync(claim, worker, $"{backend.Executor} subscription limit: {result.Error}", cancellationToken)
+                    : await FailAsync(claim, worker, $"{backend.Executor} {result.Outcome}: {result.Error}", cancellationToken);
             }
 
             if (output is null)
@@ -220,7 +229,7 @@ public sealed class AgentStepRunner(
             try
             {
                 await runs.AddRateLimitAsync(
-                    new RateLimitReading(provider, WindowName(window.Window), (decimal)window.Utilization * 100, LimitStatus(window.Status), window.ResetsAt),
+                    new RateLimitReading(provider, WindowName(window.Window), (decimal)window.Utilization * 100, DbValues.LimitStatus.ToDb(ReadStatus(window.Status)), window.ResetsAt),
                     CancellationToken.None);
             }
             catch (Npgsql.PostgresException)
@@ -311,7 +320,7 @@ public sealed class AgentStepRunner(
         var kept = await runs.ListPlanDraftsAsync(claim.StepRunId, cancellationToken);
         var missing = authors.Where(a => kept.All(k => k.Author != a.Author)).ToList();
         var leaseLost = false;
-        async Task<(PlanDraft? Draft, string? Error)> WriteAsync((PlanAuthor Author, string Model, Effort? Effort) author)
+        async Task<(PlanDraft? Draft, string? Error, bool Limited)> WriteAsync((PlanAuthor Author, string Model, Effort? Effort) author)
         {
             var label = author.Author == PlanAuthor.First ? "plan 1" : "plan 2";
             try
@@ -319,14 +328,14 @@ public sealed class AgentStepRunner(
                 var executor = StepCatalog.ForModel(author.Model);
                 if (!_backends.TryGetValue(executor, out var backend))
                 {
-                    return (null, $"{label}: no agent backend for {executor}");
+                    return (null, $"{label}: no agent backend for {executor}", false);
                 }
 
                 var request = Request(author.Model, author.Effort, invocation, author.Author == PlanAuthor.First ? "-plan1" : "-plan2");
                 var (result, output) = await RunAgentAsync(backend, claim, request, invocation, lost.Token, label);
                 if (result.Outcome != RunOutcome.Succeeded || output is null)
                 {
-                    return (null, $"{label} ({author.Model}) {result.Outcome}: {result.Error}");
+                    return (null, $"{label} ({author.Model}) {result.Outcome}: {result.Error}", HitLimit(result));
                 }
 
                 var draft = new PlanDraft(author.Author, executor == Executor.Codex ? "codex" : "claude", author.Model, claim.Attempt, output.Value.GetRawText());
@@ -334,21 +343,21 @@ public sealed class AgentStepRunner(
                 {
                     // The step is no longer this worker's: its plan must not reach the next attempt.
                     leaseLost = true;
-                    return (null, $"{label}: lease lost");
+                    return (null, $"{label}: lease lost", false);
                 }
 
-                return (draft, null);
+                return (draft, null, false);
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
                 // One plan's crash must not cost the other plan or the last attempt's fallback.
-                return (null, $"{label} ({author.Model}): {e.GetType().Name}: {e.Message}");
+                return (null, $"{label} ({author.Model}): {e.GetType().Name}: {e.Message}", false);
             }
         }
 
         // Two sessions of one CLI would share its skill folders in the worktree, so they take turns.
         var sideBySide = missing.Select(a => StepCatalog.ForModel(a.Model)).Distinct().Count() == missing.Count;
-        var written = new List<(PlanDraft? Draft, string? Error)>();
+        var written = new List<(PlanDraft? Draft, string? Error, bool Limited)>();
         if (sideBySide)
         {
             written.AddRange(await Task.WhenAll(missing.Select(WriteAsync)));
@@ -368,7 +377,13 @@ public sealed class AgentStepRunner(
 
         var drafts = kept.Concat(written.Select(w => w.Draft).OfType<PlanDraft>()).OrderBy(d => d.Author).ToList();
         var errors = written.Select(w => w.Error).OfType<string>().ToList();
-        if (drafts.Count == 0 || (errors.Count > 0 && claim.Attempt < broker.MaxAttempts))
+        if (written.Any(w => w.Limited))
+        {
+            // A plan stopped by the subscription limit is not a failed plan: the step waits, the other plan stays.
+            return await DeferAsync(claim, worker, string.Join("; ", written.Where(w => w.Limited).Select(w => w.Error)), cancellationToken);
+        }
+
+        if (drafts.Count == 0 || (errors.Count > 0 && !broker.IsLastAttempt(claim)))
         {
             // The plan that is there stays for the retry; only the missing one runs again.
             return await FailAsync(claim, worker, string.Join("; ", errors), cancellationToken);
@@ -386,6 +401,11 @@ public sealed class AgentStepRunner(
         if (lost.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             return StepRunResult.Lost;
+        }
+
+        if (merged.Outcome != RunOutcome.Succeeded && HitLimit(merged))
+        {
+            return await DeferAsync(claim, worker, $"synthesis subscription limit: {merged.Error}", cancellationToken);
         }
 
         if (merged.Outcome != RunOutcome.Succeeded || answer is null)
@@ -410,6 +430,16 @@ public sealed class AgentStepRunner(
 
     private async Task<StepRunResult> FailAsync(ClaimedStep claim, string worker, string error, CancellationToken cancellationToken) =>
         await broker.FailAsync(claim, worker, error, cancellationToken) ? StepRunResult.Failed : StepRunResult.Lost;
+
+    private async Task<StepRunResult> DeferAsync(ClaimedStep claim, string worker, string reason, CancellationToken cancellationToken) =>
+        await broker.DeferAsync(claim, worker, reason, cancellationToken) ? StepRunResult.WaitingForLimit : StepRunResult.Lost;
+
+    /// <summary>
+    /// The run stopped because the subscription said no: the CLI reported a window as rejected. Its reading is already
+    /// stored, so the worker holds the provider's new steps until the window resets.
+    /// </summary>
+    private static bool HitLimit(AgentResult result) =>
+        result.Outcome != RunOutcome.Succeeded && result.RateLimit?.Windows.Any(w => ReadStatus(w.Status) == LimitStatus.Blocked) == true;
 
     private async Task<FactoryProfile> LoadProfileAsync(long projectId, int version, CancellationToken cancellationToken)
     {
@@ -487,10 +517,10 @@ public sealed class AgentStepRunner(
     }, e.Text);
 
     /// <summary>Claude reports allowed, allowed_warning or rejected.</summary>
-    private static string LimitStatus(string status) => status switch
+    private static LimitStatus ReadStatus(string status) => status switch
     {
-        "rejected" or "blocked" => "blocked",
-        _ when status.Contains("warning", StringComparison.OrdinalIgnoreCase) => "near_limit",
-        _ => "allowed",
+        "rejected" or "blocked" => LimitStatus.Blocked,
+        _ when status.Contains("warning", StringComparison.OrdinalIgnoreCase) => LimitStatus.NearLimit,
+        _ => LimitStatus.Allowed,
     };
 }
