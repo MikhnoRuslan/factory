@@ -19,9 +19,10 @@ public sealed record OrchestrationOptions
 }
 
 /// <summary>
-/// A step leased to a worker. <see cref="Attempt"/> above 1 means an earlier execution died or failed; then
-/// <see cref="StartCommit"/> is the commit the worktree must be reset to before the retry (null if the first attempt
-/// died before recording it, or for a step that does not touch the worktree).
+/// A step leased to a worker. <see cref="Attempt"/> above 1 means an earlier execution died, failed or ran into a
+/// subscription limit; then <see cref="StartCommit"/> is the commit the worktree must be reset to before the retry
+/// (null if the first attempt died before recording it, or for a step that does not touch the worktree).
+/// <see cref="LimitWaits"/> of the executions ran into a subscription limit and do not count toward the attempts.
 /// </summary>
 public sealed record ClaimedStep(
     long StepRunId,
@@ -33,7 +34,8 @@ public sealed record ClaimedStep(
     int ProfileVersion,
     int? Round,
     int? Fix,
-    string? StartCommit = null);
+    string? StartCommit = null,
+    int LimitWaits = 0);
 
 /// <summary>
 /// The worker side of the step queue (ADR-0001, PoC-3): claim a step with <c>FOR UPDATE SKIP LOCKED</c>, keep its
@@ -45,6 +47,9 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
 {
     /// <summary>Executions a step gets before the task fails (<see cref="OrchestrationOptions.MaxAttempts"/>).</summary>
     public int MaxAttempts => options.MaxAttempts;
+
+    /// <summary>Whether a failure of this execution fails the task: executions stopped by a subscription limit do not count.</summary>
+    public bool IsLastAttempt(ClaimedStep claim) => claim.Attempt - claim.LimitWaits >= options.MaxAttempts;
 
     /// <summary>
     /// Leases the oldest step of the given executors that is queued or whose lease expired (its worker died), or
@@ -70,7 +75,7 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
             FROM step_runs s JOIN tasks t ON t.id = s.task_id
             WHERE s.executor = ANY(@executors)
               AND (@kinds::text[] IS NULL OR s.kind = ANY(@kinds))
-              AND (s.status = 'queued' OR (s.status = 'running' AND s.lease_until < clock_timestamp() AND s.attempt < @max_attempts))
+              AND (s.status = 'queued' OR (s.status = 'running' AND s.lease_until < clock_timestamp() AND s.attempt - s.limit_waits < @max_attempts))
               AND t.status = 'running'
             ORDER BY s.id
             FOR NO KEY UPDATE OF s SKIP LOCKED
@@ -112,7 +117,7 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
                 lease_until = clock_timestamp() + @lease, started_at = coalesce(s.started_at, clock_timestamp())
             FROM tasks t
             WHERE s.id = @id AND t.id = s.task_id
-            RETURNING s.kind, s.name, s.attempt, t.profile_version, s.round, s.fix, s.start_commit
+            RETURNING s.kind, s.name, s.attempt, t.profile_version, s.round, s.fix, s.start_commit, s.limit_waits
             """,
             connection,
             transaction))
@@ -128,7 +133,8 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
                 runId, taskId, projectId, step, reader.GetInt32(2), 0, reader.GetInt32(3),
                 reader.IsDBNull(4) ? null : reader.GetInt32(4),
                 reader.IsDBNull(5) ? null : reader.GetInt32(5),
-                reader.IsDBNull(6) ? null : reader.GetString(6));
+                reader.IsDBNull(6) ? null : reader.GetString(6),
+                reader.GetInt32(7));
         }
 
         await using (var execution = new NpgsqlCommand(
@@ -267,7 +273,7 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         await Transitions.LockProjectAsync(connection, transaction, claim.ProjectId, cancellationToken);
 
-        var exhausted = claim.Attempt >= options.MaxAttempts;
+        var exhausted = IsLastAttempt(claim);
         await using (var release = new NpgsqlCommand(
             """
             UPDATE step_runs
@@ -303,6 +309,46 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
             await Transitions.AdmitAsync(connection, transaction, task.ProjectId, profiles, cancellationToken);
         }
 
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+
+    /// <summary>
+    /// The agent ran into its subscription limit (T-028): the step goes back to the queue without using up an attempt,
+    /// and the worker claims no new steps of that provider until the window resets. Returns false when the worker no
+    /// longer owns the step.
+    /// </summary>
+    public async Task<bool> DeferAsync(ClaimedStep claim, string worker, string reason, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await Transitions.LockProjectAsync(connection, transaction, claim.ProjectId, cancellationToken);
+
+        await using (var release = new NpgsqlCommand(
+            """
+            UPDATE step_runs
+            SET status = 'queued', limit_waits = limit_waits + 1, error = @error, lease_owner = NULL, lease_until = NULL
+            WHERE id = @id AND lease_owner = @worker AND attempt = @attempt AND status = 'running'
+            """,
+            connection,
+            transaction))
+        {
+            release.Parameters.AddWithValue("error", reason);
+            release.Parameters.AddWithValue("id", claim.StepRunId);
+            release.Parameters.AddWithValue("worker", worker);
+            release.Parameters.AddWithValue("attempt", claim.Attempt);
+            if (await release.ExecuteNonQueryAsync(cancellationToken) == 0)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                await MarkExecutionAsync(connection, null, claim.ExecutionId, "lost_lease", cancellationToken);
+                return false;
+            }
+        }
+
+        await MarkExecutionAsync(connection, transaction, claim.ExecutionId, "rate_limited", cancellationToken);
+        await Transitions.LockTaskAsync(connection, transaction, claim.TaskId, cancellationToken);
+        await Transitions.EventAsync(connection, transaction, claim.TaskId, "step_waits_for_limit", EventActor.Worker, claim.StepRunId,
+            new JsonObject { ["attempt"] = claim.Attempt, ["reason"] = reason }, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return true;
     }

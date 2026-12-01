@@ -157,6 +157,37 @@ public sealed class AgentStepRunnerTests(PostgresFixture postgres) : IAsyncLifet
     }
 
     [Fact]
+    public async Task Agent_stopped_by_the_subscription_limit_waits_without_using_up_an_attempt()
+    {
+        var id = await TaskAsync();
+        var reset = DateTimeOffset.UtcNow.AddHours(3);
+        _claude.Script.Enqueue(new Turn(null, Outcome: RunOutcome.AgentError, RateLimit: new RateLimitInfo([new RateLimitWindow("five_hour", 1.0, "rejected", reset)])));
+
+        Assert.Equal(StepRunResult.WaitingForLimit, await RunNextAsync());
+
+        var step = (await _actions.ListStepRunsAsync(id, Ct))[0];
+        Assert.Equal(StepRunStatus.Queued, step.Status);
+        Assert.Contains("subscription limit", step.Error, StringComparison.Ordinal);
+        Assert.Equal(1, await ScalarAsync($"SELECT limit_waits FROM step_runs WHERE id = {step.Id}"));
+        Assert.Contains(await _runs.LatestRateLimitsAsync(Ct), l => l is { Window: "five_hour", Status: "blocked" });
+    }
+
+    [Fact]
+    public async Task Planning_waits_for_the_limit_and_keeps_the_plan_it_has()
+    {
+        var id = await TaskAsync();
+        await RunUntilAsync(id, StepKind.Planning);
+        _claude.Script.Enqueue(new Turn(null, Outcome: RunOutcome.AgentError, RateLimit: new RateLimitInfo([new RateLimitWindow("seven_day", 1.0, "rejected", null)])));
+        _codex.Script.Enqueue(new Turn("""{"verdict":"done","plan":2}"""));
+
+        Assert.Equal(StepRunResult.WaitingForLimit, await RunNextAsync());
+
+        var planning = (await _actions.ListStepRunsAsync(id, Ct)).Single(r => r.Step == StepRef.Planning);
+        Assert.Equal((StepRunStatus.Queued, 1L), (planning.Status, await ScalarAsync($"SELECT limit_waits FROM step_runs WHERE id = {planning.Id}")));
+        Assert.Equal(1, await ScalarAsync($"SELECT count(*) FROM plan_drafts WHERE step_run_id = {planning.Id} AND author = 'second'"));
+    }
+
+    [Fact]
     public async Task Cancelled_task_stops_the_agent_and_nothing_is_recorded()
     {
         var id = await TaskAsync();

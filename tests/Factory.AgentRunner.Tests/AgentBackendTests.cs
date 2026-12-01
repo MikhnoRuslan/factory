@@ -92,6 +92,19 @@ public sealed class AgentBackendTests
     }
 
     [Fact]
+    public void Claude_rejection_without_a_utilization_is_a_full_window()
+    {
+        var parser = new ClaudeStreamParser();
+
+        parser.OnLine("""{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","unifiedWindows":{"seven_day_opus":{"status":"rejected","resetsAt":1795950000},"five_hour":{"status":"allowed"}}}}""");
+        parser.OnLine("""{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}""");
+
+        Assert.Equal(("rejected", 1.0), (parser.RateLimit!["seven_day_opus"]!.Status, parser.RateLimit["seven_day_opus"]!.Utilization));
+        Assert.Equal(("rejected", 1.0), (parser.RateLimit["unified"]!.Status, parser.RateLimit["unified"]!.Utilization));
+        Assert.Null(parser.RateLimit["five_hour"]);
+    }
+
+    [Fact]
     public void Claude_giving_up_on_the_schema_is_reported_as_its_subtype()
     {
         var parser = new ClaudeStreamParser();

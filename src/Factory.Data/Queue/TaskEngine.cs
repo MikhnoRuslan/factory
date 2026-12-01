@@ -52,7 +52,7 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
                 UPDATE step_runs
                 SET status = 'failed', error = 'lease expired on every attempt', lease_owner = NULL, lease_until = NULL,
                     finished_at = clock_timestamp()
-                WHERE id = @id AND status = 'running' AND lease_until < clock_timestamp() AND attempt >= @max_attempts
+                WHERE id = @id AND status = 'running' AND lease_until < clock_timestamp() AND attempt - limit_waits >= @max_attempts
                 RETURNING CASE WHEN kind = 'custom' THEN 'custom:' || name ELSE kind END
                 """,
                 connection,
@@ -347,7 +347,7 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
         await using var command = dataSource.CreateCommand(
             """
             SELECT s.id, s.task_id, t.project_id FROM step_runs s JOIN tasks t ON t.id = s.task_id
-            WHERE s.status = 'running' AND s.lease_until < clock_timestamp() AND s.attempt >= @max_attempts
+            WHERE s.status = 'running' AND s.lease_until < clock_timestamp() AND s.attempt - s.limit_waits >= @max_attempts
             """);
         command.Parameters.AddWithValue("max_attempts", options.MaxAttempts);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);

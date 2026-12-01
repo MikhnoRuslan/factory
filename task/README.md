@@ -71,7 +71,7 @@
 |---|---|---|---|
 | [T-026: Eval-датасет v1](T-026-eval-dataset-v1.md) |  | — | todo |
 | [T-027: Eval Harness и экран Evals](T-027-eval-harness.md) |  | T-026, T-019, T-022 | todo |
-| [T-028: Учёт лимитов подписок](T-028-subscription-limits.md) |  | T-007, T-005 | todo |
+| [T-028: Учёт лимитов подписок](T-028-subscription-limits.md) |  | T-007, T-005 | done |
 | [T-030: Развёртывание на сервере AWS](T-030-aws-deployment.md) |  | T-025 | todo |
 
 ## Порядок работ для MVP
