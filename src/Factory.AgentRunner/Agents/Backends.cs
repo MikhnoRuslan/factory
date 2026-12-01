@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Factory.Domain.Pipeline;
+using Factory.Workspace;
 
 namespace Factory.AgentRunner.Agents;
 
@@ -254,9 +255,8 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
 /// <summary>
 /// The environment of an agent CLI: the factory's own profile and nothing personal. Credentials and provider switches
 /// the factory process may have inherited (an API key in the user's shell) would make the CLI use them instead of the
-/// factory profile's subscription; they are removed. The factory's own configuration (its SCM tokens, the database
-/// connection string) and SCM tokens of the user's shell are removed too: an agent's shell command must not reach
-/// them. Build servers are told not to outlive the step.
+/// factory profile's subscription; they are removed, and so are the factory's own secrets
+/// (<see cref="FactorySecrets"/>). Build servers are told not to outlive the step.
 /// </summary>
 public static class AgentEnvironment
 {
@@ -265,11 +265,7 @@ public static class AgentEnvironment
         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN",
         "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
         "OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY",
-        "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
     ];
-
-    /// <summary>Prefixes of the factory's configuration in environment variables (<c>Factory__Scm__GitHub__Token</c>).</summary>
-    public static readonly string[] RemovedPrefixes = ["Factory__", "ConnectionStrings__"];
 
     public static IReadOnlyDictionary<string, string?> Clean(Dictionary<string, string?> variables)
     {
@@ -278,14 +274,7 @@ public static class AgentEnvironment
             variables[name] = null;
         }
 
-        foreach (var name in System.Environment.GetEnvironmentVariables().Keys.OfType<string>())
-        {
-            if (RemovedPrefixes.Any(p => name.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
-            {
-                variables[name] = null;
-            }
-        }
-
+        FactorySecrets.Remove(variables);
         variables["MSBUILDDISABLENODEREUSE"] = "1";
         variables["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
         return variables;

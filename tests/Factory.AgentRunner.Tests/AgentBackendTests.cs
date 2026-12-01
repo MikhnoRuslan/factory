@@ -1,4 +1,5 @@
 using Factory.AgentRunner.Agents;
+using Factory.Workspace;
 
 namespace Factory.AgentRunner.Tests;
 

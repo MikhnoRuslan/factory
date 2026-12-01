@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 
-namespace Factory.AgentRunner.Agents;
+namespace Factory.Workspace;
 
 /// <summary>
 /// A CLI to run. <see cref="Environment"/> sets variables; a null value removes one inherited from the factory's own
@@ -19,7 +19,7 @@ public sealed record ProcessSpec(
 public sealed record ProcessOutcome(int? ExitCode, bool TimedOut, bool Cancelled, bool NotStarted, TimeSpan Duration, string Stderr);
 
 /// <summary>
-/// Runs an agent CLI (PoC-1): stdout line by line, the task through stdin which is always closed (Codex waits for it
+/// Runs a CLI in a worktree — an agent (PoC-1), a build, tests, the container engine: stdout line by line, the task through stdin which is always closed (Codex waits for it
 /// otherwise), and the whole process tree killed on timeout or cancellation — the Codex <c>.cmd</c> shim starts node,
 /// and the agent starts builds and tests.
 /// </summary>
