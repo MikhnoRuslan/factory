@@ -47,7 +47,14 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
     /// Leases the oldest step of the given executors that is queued or whose lease expired (its worker died), or
     /// returns null when there is none. A step that already used all attempts is left to the engine's sweep.
     /// </summary>
-    public async Task<ClaimedStep?> ClaimAsync(string worker, IReadOnlyCollection<Executor> executors, CancellationToken cancellationToken = default)
+    public Task<ClaimedStep?> ClaimAsync(string worker, IReadOnlyCollection<Executor> executors, CancellationToken cancellationToken = default) =>
+        ClaimAsync(worker, executors, null, cancellationToken);
+
+    /// <summary>
+    /// Same, limited to some step kinds: one executor serves several workers (the acceptance gates and publishing are
+    /// both tools).
+    /// </summary>
+    public async Task<ClaimedStep?> ClaimAsync(string worker, IReadOnlyCollection<Executor> executors, IReadOnlyCollection<StepKind>? kinds, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(worker);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
@@ -59,6 +66,7 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
             SELECT s.id, s.task_id, t.project_id
             FROM step_runs s JOIN tasks t ON t.id = s.task_id
             WHERE s.executor = ANY(@executors)
+              AND (@kinds::text[] IS NULL OR s.kind = ANY(@kinds))
               AND (s.status = 'queued' OR (s.status = 'running' AND s.lease_until < clock_timestamp() AND s.attempt < @max_attempts))
               AND t.status = 'running'
             ORDER BY s.id
@@ -71,6 +79,10 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
             candidate.Parameters.Add(new NpgsqlParameter("executors", NpgsqlDbType.Array | NpgsqlDbType.Text)
             {
                 Value = executors.Select(DbValues.Executor.ToDb).ToArray(),
+            });
+            candidate.Parameters.Add(new NpgsqlParameter("kinds", NpgsqlDbType.Array | NpgsqlDbType.Text)
+            {
+                Value = kinds is null ? DBNull.Value : kinds.Select(DbValues.StepKind.ToDb).ToArray(),
             });
             candidate.Parameters.AddWithValue("max_attempts", options.MaxAttempts);
             await using var reader = await candidate.ExecuteReaderAsync(cancellationToken);
@@ -181,8 +193,17 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
     /// Records the step's verdict and result and moves the task along its route, in one transaction. Returns false
     /// when the worker no longer owns the step: the result is discarded.
     /// </summary>
+    public Task<bool> CompleteAsync(
+        ClaimedStep claim, string worker, StepVerdict verdict, string? resultJson = null, CancellationToken cancellationToken = default) =>
+        CompleteAsync(claim, worker, verdict, resultJson, null, cancellationToken);
+
+    /// <summary>
+    /// Same, with more to write in the same transaction once the worker is confirmed as the step's owner (the
+    /// acceptance report): it is stored exactly when the step's result is.
+    /// </summary>
     public async Task<bool> CompleteAsync(
-        ClaimedStep claim, string worker, StepVerdict verdict, string? resultJson = null, CancellationToken cancellationToken = default)
+        ClaimedStep claim, string worker, StepVerdict verdict, string? resultJson,
+        Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task>? alongside, CancellationToken cancellationToken = default)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
@@ -209,6 +230,11 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
                 await MarkExecutionAsync(connection, null, claim.ExecutionId, "lost_lease", cancellationToken);
                 return false;
             }
+        }
+
+        if (alongside is not null)
+        {
+            await alongside(connection, transaction, cancellationToken);
         }
 
         var task = await Transitions.LockTaskAsync(connection, transaction, claim.TaskId, cancellationToken);

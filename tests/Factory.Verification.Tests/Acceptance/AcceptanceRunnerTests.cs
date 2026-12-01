@@ -1,0 +1,317 @@
+using System.Text.Json;
+using Factory.Data;
+using Factory.Data.Migrations;
+using Factory.Data.Queue;
+using Factory.Domain;
+using Factory.Domain.Pipeline;
+using Factory.Domain.Profiles;
+using Factory.Testing;
+using Factory.Verification.Acceptance;
+using Factory.Verification.Gates;
+using Factory.Workspace;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+
+[assembly: AssemblyFixture(typeof(PostgresFixture))]
+
+namespace Factory.Verification.Tests.Acceptance;
+
+/// <summary>
+/// The acceptance step on Factory DB (T-018): a pass moves the task to release, a new failure sends it to a fix with
+/// the report in the fix's context, a failure of the base commit does not, and after the last fix the task stops.
+/// </summary>
+public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLifetime
+{
+    /// <summary>Unit tests of the project: T.Ok passes, the names in failing.txt (if any) fail.</summary>
+    private const string UnitScript = """
+        param([string]$Results)
+        $list = @()
+        if (Test-Path failing.txt) { $list = @((Get-Content failing.txt -Raw).Trim() -split ',' | Where-Object { $_ }) }
+        $cases = @("<testcase classname='T' name='Ok' />")
+        foreach ($n in $list) { $cases += "<testcase classname='T' name='$n'><failure /></testcase>" }
+        Set-Content -Path (Join-Path $Results 'junit.xml') -Value "<testsuite>$($cases -join '')</testsuite>"
+        if ($list.Count -gt 0) { exit 1 }
+        """;
+
+    /// <summary>Integration tests: T.IntOk passes, the names in failing-int.txt fail; each run logs the filter it got.</summary>
+    private const string IntegrationScript = """
+        param([string]$Results, [string]$Log)
+        Add-Content -Path $Log -Value "[$env:FACTORY_TEST_FILTER]"
+        $list = @()
+        if (Test-Path failing-int.txt) { $list = @((Get-Content failing-int.txt -Raw).Trim() -split ',' | Where-Object { $_ }) }
+        $cases = @("<testcase classname='T' name='IntOk' />")
+        foreach ($n in $list) { $cases += "<testcase classname='T' name='$n'><failure /></testcase>" }
+        Set-Content -Path (Join-Path $Results 'junit.xml') -Value "<testsuite>$($cases -join '')</testsuite>"
+        if ($list.Count -gt 0) { exit 1 }
+        """;
+
+    private static readonly Executor[] Agents = [Executor.Claude, Executor.Codex];
+
+    private readonly GitRunner _git = new();
+    private string _root = null!;
+    private string _origin = null!;
+    private NpgsqlDataSource _db = null!;
+    private StepBroker _broker = null!;
+    private TaskEngine _engine = null!;
+    private TaskRepository _tasks = null!;
+    private ProjectRepository _projects = null!;
+    private HumanActionRepository _actions = null!;
+    private AcceptanceReportRepository _reports = null!;
+    private StepWorkspaces _steps = null!;
+    private WorkspaceManager _workspaces = null!;
+    private AcceptanceRunner _runner = null!;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public async ValueTask InitializeAsync()
+    {
+        _root = Path.Combine(Path.GetTempPath(), "factory-acc-" + Guid.NewGuid().ToString("N")[..8]);
+        _origin = await CreateOriginAsync();
+        _db = NpgsqlDataSource.Create(await postgres.CreateDatabaseAsync());
+        await new MigrationRunner(_db).MigrateAsync(Ct);
+        var queue = new OrchestrationOptions { Lease = TimeSpan.FromSeconds(30) };
+        var cache = new ProfileCache();
+        _broker = new StepBroker(_db, cache, queue);
+        _engine = new TaskEngine(_db, cache, queue);
+        _tasks = new TaskRepository(_db);
+        _projects = new ProjectRepository(_db);
+        _actions = new HumanActionRepository(_db);
+        _reports = new AcceptanceReportRepository(_db);
+        _workspaces = new WorkspaceManager(new WorkspaceOptions { Root = Path.Combine(_root, "factory") });
+        _steps = new StepWorkspaces(_workspaces, _broker, _tasks, _projects);
+
+        var options = new VerificationOptions { Instance = "t" + Guid.NewGuid().ToString("N")[..8], DockerHost = "unix:///tmp/none.sock", DataDirectory = Path.Combine(_root, "data") };
+        var services = new TestServices(options, NullLogger<TestServices>.Instance);
+        var environment = new AcceptanceEnvironment(options, services, NullLogger<AcceptanceEnvironment>.Instance);
+        var gates = new AcceptanceGates(options, environment, _workspaces);
+        _runner = new AcceptanceRunner(
+            _steps, _broker, _tasks, _projects, new ProfileRepository(_db), _reports, _workspaces, environment, services,
+            new Baselines(options, _workspaces, environment, services, gates), gates, new AcceptanceRunnerOptions { Lease = queue.Lease },
+            NullLogger<AcceptanceRunner>.Instance);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _db.DisposeAsync();
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (IOException)
+        {
+            // A temp folder left behind is not worth failing a test for.
+        }
+    }
+
+    [Fact]
+    public async Task Passing_acceptance_stores_the_report_and_moves_the_task_to_release()
+    {
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync());
+
+        Assert.Equal(AcceptanceRunResult.Passed, await RunAcceptanceAsync());
+
+        var report = Assert.Single(await _reports.ListAsync(id, Ct));
+        Assert.Equal((0, true), (report.Iteration, report.Passed));
+        using var json = JsonDocument.Parse(report.ReportJson);
+        Assert.Contains("### Acceptance passed (run 1)", json.RootElement.GetProperty("markdown").GetString(), StringComparison.Ordinal);
+        Assert.Equal(StepKind.Publish, (await _actions.ListStepRunsAsync(id, Ct))[^1].Step.Kind);
+    }
+
+    [Fact]
+    public async Task New_failure_sends_the_task_to_a_fix_with_the_report_in_its_context()
+    {
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync(), failing: "Export");
+
+        Assert.Equal(AcceptanceRunResult.Failed, await RunAcceptanceAsync());
+
+        var next = (await _actions.ListStepRunsAsync(id, Ct))[^1];
+        Assert.Equal((StepKind.Implement, 1), (next.Step.Kind, next.Fix));
+        var task = (await _tasks.GetAsync(id, Ct))!;
+        Assert.Equal((1, true), (task.FixCount, task.InFix));
+
+        // What the fix's context package reads (T-008).
+        var forFix = await new AgentRunRepository(_db).LatestAcceptanceReportAsync(id, cancellationToken: Ct);
+        using var json = JsonDocument.Parse(forFix!);
+        var unit = json.RootElement.GetProperty("gates").EnumerateArray().Single(g => g.GetProperty("kind").GetString() == "unit");
+        Assert.Equal(("failed", "T.Export"), (unit.GetProperty("status").GetString(), unit.GetProperty("new_failures")[0].GetString()));
+        Assert.False(json.RootElement.GetProperty("passed").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Failure_the_base_commit_has_too_does_not_block()
+    {
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync(), failing: "Legacy", baseFailing: "Legacy");
+
+        Assert.Equal(AcceptanceRunResult.Passed, await RunAcceptanceAsync());
+
+        using var json = JsonDocument.Parse(Assert.Single(await _reports.ListAsync(id, Ct)).ReportJson);
+        var unit = json.RootElement.GetProperty("gates").EnumerateArray().Single(g => g.GetProperty("kind").GetString() == "unit");
+        Assert.Equal("T.Legacy", unit.GetProperty("known_failures")[0].GetString());
+    }
+
+    [Fact]
+    public async Task Broken_build_is_a_failed_acceptance_with_the_build_output()
+    {
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync(build: "echo 'error CS1002: ; expected'; exit 3"));
+
+        Assert.Equal(AcceptanceRunResult.Failed, await RunAcceptanceAsync());
+
+        using var json = JsonDocument.Parse(Assert.Single(await _reports.ListAsync(id, Ct)).ReportJson);
+        var preparation = json.RootElement.GetProperty("preparation");
+        Assert.Equal("build_failed", preparation.GetProperty("status").GetString());
+        Assert.Contains("CS1002", preparation.GetProperty("build")[0].GetProperty("output").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task After_the_last_fix_fails_the_task_goes_to_a_human()
+    {
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync(maxFixes: 1), failing: "Export");
+
+        Assert.Equal(AcceptanceRunResult.Failed, await RunAcceptanceAsync());
+        await RunAgentsUntilAcceptanceAsync(id);
+        Assert.Equal(AcceptanceRunResult.Failed, await RunAcceptanceAsync());
+
+        var task = (await _tasks.GetAsync(id, Ct))!;
+        Assert.Equal(FactoryTaskStatus.WaitingHuman, task.Status);
+        Assert.Equal(StopCode.FixesExhausted, task.StopCode);
+        Assert.Equal([0, 1], (await _reports.ListAsync(id, Ct)).Select(r => r.Iteration));
+    }
+
+    [Fact]
+    public async Task Fix_runs_only_the_failed_integration_tests_and_all_of_them_once_it_passes()
+    {
+        var log = Path.Combine(_root, "integration.log");
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync(integrationLog: log), failingIntegration: "IntA");
+        Assert.Equal(AcceptanceRunResult.Failed, await RunAcceptanceAsync());
+
+        // The fix: the agent repairs what made T.IntA fail.
+        var workspace = await _steps.EnsureAsync(id, Ct);
+        File.Delete(Path.Combine(workspace.Path, "failing-int.txt"));
+        await _workspaces.CommitAsync(workspace, "factory: fix 1", Ct);
+        await RunAgentsUntilAcceptanceAsync(id);
+
+        Assert.Equal(AcceptanceRunResult.Passed, await RunAcceptanceAsync());
+
+        // Baseline, first acceptance and its retry, then the fix's filtered run and the full run before release.
+        var runs = await File.ReadAllLinesAsync(log, Ct);
+        Assert.Equal(["[]", "[]", "[FullyQualifiedName=T.IntA]", "[FullyQualifiedName=T.IntA]", "[]"], runs);
+        Assert.Equal([false, true], (await _reports.ListAsync(id, Ct)).Select(r => r.Passed));
+    }
+
+    [Fact]
+    public async Task Acceptance_that_cannot_run_is_retried_not_sent_to_a_fix()
+    {
+        // Neither the profile nor the repository's stack names a build command.
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync(build: null));
+
+        Assert.Equal(AcceptanceRunResult.Error, await RunAcceptanceAsync());
+
+        var step = (await _actions.ListStepRunsAsync(id, Ct))[^1];
+        Assert.Equal((StepKind.Acceptance, StepRunStatus.Queued), (step.Step.Kind, step.Status));
+        Assert.Equal(0, (await _tasks.GetAsync(id, Ct))!.FixCount);
+    }
+
+    private async Task<AcceptanceRunResult> RunAcceptanceAsync()
+    {
+        var claim = await _broker.ClaimAsync("acceptance", [Executor.Tool], [StepKind.Acceptance], Ct);
+        Assert.NotNull(claim);
+        return await _runner.RunAsync(claim, "acceptance", Ct);
+    }
+
+    private async Task<long> ProjectAsync(string? build = "echo ok", int maxFixes = 3, string? integrationLog = null)
+    {
+        var buildLine = build is null ? "" : $"  build: \"{build.Replace("\"", "\\\"", StringComparison.Ordinal)}\"\n";
+        var integration = integrationLog is null
+            ? "{ enabled: false }"
+            : $"{{ command: \"pwsh -NoProfile -NonInteractive -File integration.ps1 -Results {{results}} -Log {integrationLog.Replace('\\', '/')}\" }}";
+        var yaml = $"""
+            version: 1
+            environment:
+              restore: echo ok
+            {buildLine}acceptance:
+              max_fixes: {maxFixes}
+              tests:
+                unit: {"{"} command: "pwsh -NoProfile -NonInteractive -File unit.ps1 -Results {"{"}results{"}"}" {"}"}
+                integration: {integration}
+                lint: {"{"} enabled: false {"}"}
+                coverage: {"{"} enabled: false {"}"}
+                mutation: {"{"} enabled: false {"}"}
+            """;
+        var profile = ProfileLoader.FromYaml(yaml);
+        Assert.True(profile.Document is not null, string.Join("; ", profile.Errors.Select(e => e.ToString())));
+        return (await _projects.AddAsync(
+            new NewProject($"orders-{Guid.NewGuid():N}"[..20], "#5e6ad2", Scm.GitHub, _origin, "main"), ProfileSource.Repo,
+            profile.Document.ToJsonString(), cancellationToken: Ct)).Id;
+    }
+
+    /// <summary>
+    /// A task of the project at its acceptance step, with the agents' work committed in its worktree: failing.txt
+    /// names the tests that fail after the task. <paramref name="baseFailing"/> is what fails on the base commit.
+    /// </summary>
+    private async Task<long> TaskAtAcceptanceAsync(long projectId, string? failing = null, string? baseFailing = null, string? failingIntegration = null)
+    {
+        if (baseFailing is not null)
+        {
+            await PushAsync("failing.txt", baseFailing);
+        }
+
+        var (task, _) = await _tasks.AddAsync(new NewTask(projectId, TaskSource.Jira, $"REF-{Guid.NewGuid():N}", "Add order export", "d"), Ct);
+        await _engine.AdmitAllAsync(Ct);
+        var workspace = await _steps.EnsureAsync(task.Id, Ct);
+        await File.WriteAllTextAsync(Path.Combine(workspace.Path, "Export.cs"), "class Export {}", Ct);
+        if (failing is not null)
+        {
+            await File.WriteAllTextAsync(Path.Combine(workspace.Path, "failing.txt"), failing, Ct);
+        }
+
+        if (failingIntegration is not null)
+        {
+            await File.WriteAllTextAsync(Path.Combine(workspace.Path, "failing-int.txt"), failingIntegration, Ct);
+        }
+
+        await _workspaces.CommitAsync(workspace, "factory: implement", Ct);
+        await RunAgentsUntilAcceptanceAsync(task.Id);
+        return task.Id;
+    }
+
+    /// <summary>Completes the agent steps before the next acceptance with success verdicts (the agents are not under test).</summary>
+    private async Task RunAgentsUntilAcceptanceAsync(long taskId)
+    {
+        while ((await _actions.ListStepRunsAsync(taskId, Ct))[^1].Step.Kind != StepKind.Acceptance)
+        {
+            var claim = await _broker.ClaimAsync("agents", Agents, Ct);
+            Assert.NotNull(claim);
+            Assert.True(await _broker.CompleteAsync(claim, "agents", RouteSimulator.Success(claim.Step), cancellationToken: Ct));
+        }
+    }
+
+    private async Task<string> CreateOriginAsync()
+    {
+        var origin = Path.Combine(_root, "origin.git");
+        var seed = Path.Combine(_root, "seed");
+        Directory.CreateDirectory(_root);
+        await _git.RunAsync(_root, ["init", "--bare", "--quiet", "--initial-branch=main", origin], Ct);
+        await _git.RunAsync(_root, ["init", "--quiet", "--initial-branch=main", seed], Ct);
+        await File.WriteAllTextAsync(Path.Combine(seed, "unit.ps1"), UnitScript, Ct);
+        await File.WriteAllTextAsync(Path.Combine(seed, "integration.ps1"), IntegrationScript, Ct);
+        await File.WriteAllTextAsync(Path.Combine(seed, "README.md"), "# orders-api\n", Ct);
+        await _git.RunAsync(seed, ["add", "--all"], Ct);
+        await _git.RunAsync(seed, ["-c", "user.name=dev", "-c", "user.email=dev@example.com", "commit", "--quiet", "-m", "init"], Ct);
+        await _git.RunAsync(seed, ["push", "--quiet", origin, "main"], Ct);
+        return origin;
+    }
+
+    private async Task PushAsync(string file, string content)
+    {
+        var seed = Path.Combine(_root, "seed");
+        await File.WriteAllTextAsync(Path.Combine(seed, file), content, Ct);
+        await _git.RunAsync(seed, ["add", "--all"], Ct);
+        await _git.RunAsync(seed, ["-c", "user.name=dev", "-c", "user.email=dev@example.com", "commit", "--quiet", "-m", "change"], Ct);
+        await _git.RunAsync(seed, ["push", "--quiet", _origin, "main"], Ct);
+    }
+}

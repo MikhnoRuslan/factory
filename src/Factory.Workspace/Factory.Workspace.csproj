@@ -1,6 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Git worktree per task (ADR-0013). A shared library, not a container: Agent Runner, Verification and SCM work in the
-       same worktrees. Depends on no other factory project. -->
+  <!-- Git worktree per task (ADR-0013) and the worktree side of running a claimed step. A shared library, not a
+       container: Agent Runner, Verification and SCM work in the same worktrees. Uses Factory DB for the steps. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Factory.Domain\Factory.Domain.csproj" />
+    <ProjectReference Include="..\Factory.Data\Factory.Data.csproj" />
+  </ItemGroup>
 
 </Project>

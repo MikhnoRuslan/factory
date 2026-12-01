@@ -14,8 +14,9 @@ public sealed class ProjectDependencyTests
         ["Factory.Domain"] = [],
         ["Factory.Data"] = ["Factory.Domain"],
 
-        // Shared library, not a container: the git worktree of a task, used by every container that works in it.
-        ["Factory.Workspace"] = [],
+        // Shared library, not a container: the git worktree of a task and of a claimed step, used by every container
+        // that works in it.
+        ["Factory.Workspace"] = ["Factory.Domain", "Factory.Data"],
         ["Factory.Orchestrator"] = ["Factory.Domain", "Factory.Data"],
         ["Factory.AgentRunner"] = ["Factory.Domain", "Factory.Data", "Factory.Workspace"],
         ["Factory.Verification"] = ["Factory.Domain", "Factory.Data", "Factory.Workspace"],
