@@ -28,6 +28,9 @@ public interface IStepContracts
 {
     Task<StepInvocation> BuildAsync(StepContext context, CancellationToken cancellationToken);
 
+    /// <summary>The synthesis of a Planning step with two plans (T-034): the step's context plus the plans to merge.</summary>
+    Task<StepInvocation> BuildSynthesisAsync(StepContext context, IReadOnlyList<PlanDraft> drafts, CancellationToken cancellationToken);
+
     StepVerdict ReadVerdict(StepContext context, JsonElement result);
 }
 
@@ -101,6 +104,11 @@ public sealed class AgentStepRunner(
 
             var context = new StepContext(claim, task, project, profile, prepared.Workspace);
             var invocation = await contracts.BuildAsync(context, cancellationToken);
+            if (claim.Step == StepRef.Planning && profile.Steps.Planning.HasSecondPlan)
+            {
+                return await RunPlanningAsync(context, invocation, worker, lost, cancellationToken);
+            }
+
             var access = WritesCode(claim.Step, profile) ? AgentAccess.Write : AgentAccess.ReadOnly;
             var rules = Path.Combine(prepared.Workspace.Path, "AGENTS.md");
             var request = new AgentRequest(
@@ -150,10 +158,10 @@ public sealed class AgentStepRunner(
     /// failed round (T-007). Returns the last result and the valid answer, or null when both answers were invalid.
     /// </summary>
     private async Task<(AgentResult Result, JsonElement? Output)> RunAgentAsync(
-        IAgentBackend backend, ClaimedStep claim, AgentRequest request, StepInvocation invocation, CancellationToken cancellationToken)
+        IAgentBackend backend, ClaimedStep claim, AgentRequest request, StepInvocation invocation, CancellationToken cancellationToken, string? label = null)
     {
         var schema = JsonSchema.FromText(invocation.SchemaJson);
-        var result = await RunOnceAsync(backend, claim, request, cancellationToken);
+        var result = await RunOnceAsync(backend, claim, request, cancellationToken, label);
         if (result.Outcome != RunOutcome.Succeeded)
         {
             return (result, null);
@@ -169,9 +177,9 @@ public sealed class AgentStepRunner(
         {
             Prompt = request.Prompt + "\n\nYour previous answer did not match the required JSON schema (" + error
                 + "). Do the task again and answer strictly in the schema.",
-            RawLogPath = RawLogPath(claim, "-rerun"),
+            RawLogPath = request.RawLogPath.Replace(".jsonl.gz", "-rerun.jsonl.gz", StringComparison.Ordinal),
         };
-        result = await RunOnceAsync(backend, claim, rerun, cancellationToken);
+        result = await RunOnceAsync(backend, claim, rerun, cancellationToken, label);
         if (result.Outcome != RunOutcome.Succeeded)
         {
             return (result, null);
@@ -181,14 +189,16 @@ public sealed class AgentStepRunner(
         return error is null ? (result, result.StructuredOutput) : (result with { Error = error }, null);
     }
 
-    private async Task<AgentResult> RunOnceAsync(IAgentBackend backend, ClaimedStep claim, AgentRequest request, CancellationToken cancellationToken)
+    private async Task<AgentResult> RunOnceAsync(
+        IAgentBackend backend, ClaimedStep claim, AgentRequest request, CancellationToken cancellationToken, string? label = null)
     {
         var lines = Channel.CreateUnbounded<AgentLogLine>(new UnboundedChannelOptions { SingleReader = true });
         var writer = WriteLogsAsync(claim, lines.Reader);
         AgentResult result;
         try
         {
-            result = await backend.RunAsync(request, e => lines.Writer.TryWrite(ToLogLine(e)), cancellationToken);
+            // Sessions that run side by side in one step say whose line it is.
+            result = await backend.RunAsync(request, e => lines.Writer.TryWrite(label is null ? ToLogLine(e) : ToLogLine(e) with { Text = $"[{label}] {e.Text}" }), cancellationToken);
         }
         finally
         {
@@ -206,14 +216,37 @@ public sealed class AgentStepRunner(
 
         foreach (var window in result.RateLimit?.Windows ?? [])
         {
-            await runs.AddRateLimitAsync(
-                new RateLimitReading(provider, window.Window, (decimal)window.Utilization * 100, LimitStatus(window.Status), window.ResetsAt),
-                CancellationToken.None);
+            // A reading is for the limits view: one the database refuses must not fail the step (T-034 met a new window).
+            try
+            {
+                await runs.AddRateLimitAsync(
+                    new RateLimitReading(provider, WindowName(window.Window), (decimal)window.Utilization * 100, LimitStatus(window.Status), window.ResetsAt),
+                    CancellationToken.None);
+            }
+            catch (Npgsql.PostgresException)
+            {
+            }
         }
 
-        await runs.SetExecutionDetailsAsync(
-            claim.ExecutionId, null, result.SessionId, Path.GetRelativePath(options.DataDirectory, request.RawLogPath), result.ExitCode, CancellationToken.None);
+        // A plan of a two-plan Planning keeps its session with the plan; the execution row describes the synthesis.
+        if (label is null || label == SynthesisLabel)
+        {
+            await runs.SetExecutionDetailsAsync(
+                claim.ExecutionId, null, result.SessionId, RelativeLogPath(request), result.ExitCode, CancellationToken.None);
+        }
+
         return result;
+    }
+
+    private const string SynthesisLabel = "synthesis";
+
+    private string RelativeLogPath(AgentRequest request) => Path.GetRelativePath(options.DataDirectory, request.RawLogPath);
+
+    /// <summary>The window as the CLI names it (<c>five_hour</c>, <c>seven_day</c>, per-model weekly ones), in the stored form.</summary>
+    private static string WindowName(string window)
+    {
+        var name = new string([.. window.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_')]);
+        return name.Length > 40 ? name[..40] : name.Length == 0 ? "unknown" : name;
     }
 
     /// <summary>
@@ -252,6 +285,127 @@ public sealed class AgentStepRunner(
             batch.Clear();
             await Task.Delay(200);
         }
+    }
+
+    /// <summary>
+    /// Planning with two plans (ADR-0005, T-034): the step's model and the second plan's model write their plans at
+    /// the same time, each kept as soon as it is valid; the synthesis merges them into the step's result. A retry
+    /// reruns only what is missing. When one plan keeps failing, the last attempt merges the plan there is.
+    /// </summary>
+    private async Task<StepRunResult> RunPlanningAsync(
+        StepContext context, StepInvocation invocation, string worker, CancellationTokenSource lost, CancellationToken cancellationToken)
+    {
+        var claim = context.Claim;
+        var settings = context.Profile.Steps.Planning;
+        var timeout = Timeout(claim.Step, context.Profile);
+        var rules = Path.Combine(context.Workspace.Path, "AGENTS.md");
+        AgentRequest Request(string model, Effort? effort, StepInvocation from, string suffix) => new(
+            context.Workspace.Path, from.Prompt, model, effort is { } e ? DbValues.Effort.ToDb(e) : null, from.SchemaJson, AgentAccess.ReadOnly,
+            File.Exists(rules) ? rules : null, timeout, RawLogPath(claim, suffix), from.Skills);
+
+        (PlanAuthor Author, string Model, Effort? Effort)[] authors =
+        [
+            (PlanAuthor.First, settings.Model!, settings.Effort),
+            (PlanAuthor.Second, settings.SecondPlan!.Model!, settings.SecondPlan.Effort),
+        ];
+        var kept = await runs.ListPlanDraftsAsync(claim.StepRunId, cancellationToken);
+        var missing = authors.Where(a => kept.All(k => k.Author != a.Author)).ToList();
+        var leaseLost = false;
+        async Task<(PlanDraft? Draft, string? Error)> WriteAsync((PlanAuthor Author, string Model, Effort? Effort) author)
+        {
+            var label = author.Author == PlanAuthor.First ? "plan 1" : "plan 2";
+            try
+            {
+                var executor = StepCatalog.ForModel(author.Model);
+                if (!_backends.TryGetValue(executor, out var backend))
+                {
+                    return (null, $"{label}: no agent backend for {executor}");
+                }
+
+                var request = Request(author.Model, author.Effort, invocation, author.Author == PlanAuthor.First ? "-plan1" : "-plan2");
+                var (result, output) = await RunAgentAsync(backend, claim, request, invocation, lost.Token, label);
+                if (result.Outcome != RunOutcome.Succeeded || output is null)
+                {
+                    return (null, $"{label} ({author.Model}) {result.Outcome}: {result.Error}");
+                }
+
+                var draft = new PlanDraft(author.Author, executor == Executor.Codex ? "codex" : "claude", author.Model, claim.Attempt, output.Value.GetRawText());
+                if (!await runs.AddPlanDraftAsync(claim.TaskId, claim.StepRunId, worker, draft, result.SessionId, RelativeLogPath(request), cancellationToken))
+                {
+                    // The step is no longer this worker's: its plan must not reach the next attempt.
+                    leaseLost = true;
+                    return (null, $"{label}: lease lost");
+                }
+
+                return (draft, null);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                // One plan's crash must not cost the other plan or the last attempt's fallback.
+                return (null, $"{label} ({author.Model}): {e.GetType().Name}: {e.Message}");
+            }
+        }
+
+        // Two sessions of one CLI would share its skill folders in the worktree, so they take turns.
+        var sideBySide = missing.Select(a => StepCatalog.ForModel(a.Model)).Distinct().Count() == missing.Count;
+        var written = new List<(PlanDraft? Draft, string? Error)>();
+        if (sideBySide)
+        {
+            written.AddRange(await Task.WhenAll(missing.Select(WriteAsync)));
+        }
+        else
+        {
+            foreach (var author in missing)
+            {
+                written.Add(await WriteAsync(author));
+            }
+        }
+
+        if (leaseLost || (lost.IsCancellationRequested && !cancellationToken.IsCancellationRequested))
+        {
+            return StepRunResult.Lost;
+        }
+
+        var drafts = kept.Concat(written.Select(w => w.Draft).OfType<PlanDraft>()).OrderBy(d => d.Author).ToList();
+        var errors = written.Select(w => w.Error).OfType<string>().ToList();
+        if (drafts.Count == 0 || (errors.Count > 0 && claim.Attempt < broker.MaxAttempts))
+        {
+            // The plan that is there stays for the retry; only the missing one runs again.
+            return await FailAsync(claim, worker, string.Join("; ", errors), cancellationToken);
+        }
+
+        var synthesis = await contracts.BuildSynthesisAsync(context, drafts, cancellationToken);
+        var model = settings.Synthesis?.Model ?? settings.Model!;
+        if (!_backends.TryGetValue(StepCatalog.ForModel(model), out var synthesizer))
+        {
+            return await FailAsync(claim, worker, $"no agent backend for the synthesis model '{model}'", cancellationToken);
+        }
+
+        var (merged, answer) = await RunAgentAsync(
+            synthesizer, claim, Request(model, settings.Synthesis?.Effort ?? settings.Effort, synthesis, "-synthesis"), synthesis, lost.Token, SynthesisLabel);
+        if (lost.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return StepRunResult.Lost;
+        }
+
+        if (merged.Outcome != RunOutcome.Succeeded || answer is null)
+        {
+            return await FailAsync(claim, worker, $"synthesis {merged.Outcome}: {merged.Error}", cancellationToken);
+        }
+
+        // The human who approves the plan sees what it was merged from; the steps after it get the plan only.
+        var stored = JsonNode.Parse(answer.Value.GetRawText())!.AsObject();
+        stored["drafts"] = new JsonArray([.. authors.Select(a => (JsonNode)new JsonObject
+        {
+            ["author"] = a.Author == PlanAuthor.First ? "first" : "second",
+            ["model"] = a.Model,
+            ["plan"] = drafts.FirstOrDefault(d => d.Author == a.Author) is { } d ? JsonNode.Parse(d.PlanJson) : null,
+            ["error"] = drafts.Any(d => d.Author == a.Author) ? null : string.Join("; ", errors),
+        })]);
+        var verdict = contracts.ReadVerdict(context, answer.Value);
+        return await broker.CompleteAsync(claim, worker, verdict, stored.ToJsonString(), cancellationToken)
+            ? StepRunResult.Completed
+            : StepRunResult.Lost;
     }
 
     private async Task<StepRunResult> FailAsync(ClaimedStep claim, string worker, string error, CancellationToken cancellationToken) =>

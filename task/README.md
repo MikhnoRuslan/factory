@@ -32,7 +32,7 @@
 | [T-031: Память проекта: хранение, запись, куратор](T-031-memory-storage-and-learning.md) |  | T-002, T-005, T-008 | todo |
 | [T-032: Память проекта: выдача в пакете контекста и lint](T-032-memory-context-and-lint.md) |  | T-031, T-008 | todo |
 | [T-033: Встроенные агенты и skills шагов](T-033-builtin-agents-and-skills.md) | ✅ | T-007, T-008 | done |
-| [T-034: Planning: два плана и синтез](T-034-planning-two-plans-and-synthesis.md) | ✅ | T-008, T-033 | todo |
+| [T-034: Planning: два плана и синтез](T-034-planning-two-plans-and-synthesis.md) | ✅ | T-008, T-033 | done |
 
 ## M2 — Интеграции
 

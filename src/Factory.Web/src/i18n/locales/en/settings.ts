@@ -17,6 +17,12 @@ export const settings = {
     imported: 'Profile imported from the repository',
   },
   errorsSummary: 'Fix the errors before saving',
+  planning: {
+    secondPlan: 'Plan 2',
+    secondPlanHint: 'A second plan by another model, written at the same time as plan 1. Off: plan 1 is the plan.',
+    synthesis: 'Synthesis',
+    synthesisHint: 'Merges the two plans into the one you approve, and says what came from which.',
+  },
   steps: {
     title: 'Steps',
     hint: 'grouped by pipeline stage; fundamental steps cannot be disabled',

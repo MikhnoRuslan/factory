@@ -24,6 +24,9 @@ public static class BuiltinSkills
         [StepKind.ReleaseNotes] = ["commit-and-pr"],
     };
 
+    /// <summary>The synthesis of a Planning step with two plans (T-034): what a plan is, and how to merge two.</summary>
+    public static IReadOnlyList<SkillPackage> Synthesis => [Get("implementation-plan"), Get("plan-synthesis")];
+
     /// <summary>Added to Implement when it fixes a change that failed acceptance.</summary>
     public const string AcceptanceFix = "acceptance-fix";
 
@@ -41,8 +44,11 @@ public static class BuiltinSkills
         }
 
         var withFix = fix && step.Kind == StepKind.Implement ? [.. names, AcceptanceFix] : names;
-        return [.. withFix.Select(n => All.Value.TryGetValue(n, out var skill) ? skill : throw new InvalidOperationException($"Built-in skill '{n}' is not embedded."))];
+        return [.. withFix.Select(Get)];
     }
+
+    private static SkillPackage Get(string name) =>
+        All.Value.TryGetValue(name, out var skill) ? skill : throw new InvalidOperationException($"Built-in skill '{name}' is not embedded.");
 
     public static IReadOnlyCollection<string> Names => All.Value.Keys;
 

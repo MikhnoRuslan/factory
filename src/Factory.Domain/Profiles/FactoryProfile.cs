@@ -136,16 +136,31 @@ public record StepSettings
     public TimeSpan? TimeoutSpan => Timeout is null ? null : Durations.Parse(Timeout);
 }
 
+/// <summary>
+/// Planning (ADR-0005, T-034): the step's own model writes the first plan, <see cref="SecondPlan"/> writes another
+/// one independently and at the same time, and <see cref="Synthesis"/> merges them into the plan that goes on.
+/// Without a second plan the first one is the plan.
+/// </summary>
 public sealed record PlanningSettings : StepSettings
 {
-    public AltPlanSettings? AltPlan { get; init; }
+    public SecondPlanSettings? SecondPlan { get; init; }
+    public ModelSettings? Synthesis { get; init; }
+
+    /// <summary>Two plans and a synthesis: the second plan is on and has a model.</summary>
+    [JsonIgnore]
+    public bool HasSecondPlan => SecondPlan is { Enabled: true, Model: not null };
 }
 
-public sealed record AltPlanSettings
+/// <summary>A model and its effort, for a part of a step.</summary>
+public record ModelSettings
 {
-    public bool Enabled { get; init; } = true;
     public string? Model { get; init; }
     public Effort? Effort { get; init; }
+}
+
+public sealed record SecondPlanSettings : ModelSettings
+{
+    public bool Enabled { get; init; } = true;
 }
 
 public sealed record PlanApprovalSettings

@@ -43,6 +43,9 @@ public sealed record ClaimedStep(
 /// </summary>
 public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profiles, OrchestrationOptions options)
 {
+    /// <summary>Executions a step gets before the task fails (<see cref="OrchestrationOptions.MaxAttempts"/>).</summary>
+    public int MaxAttempts => options.MaxAttempts;
+
     /// <summary>
     /// Leases the oldest step of the given executors that is queued or whose lease expired (its worker died), or
     /// returns null when there is none. A step that already used all attempts is left to the engine's sweep.

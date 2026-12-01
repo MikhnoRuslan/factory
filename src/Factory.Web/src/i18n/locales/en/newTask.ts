@@ -9,7 +9,7 @@ export const newTask = {
   descriptionPlaceholder: 'What the result should be, constraints, links to similar code. Short is fine — the agent will ask.',
   titleError: 'Title: at least 5 characters',
   descriptionError: 'Describe the task in more detail: at least 20 characters',
-  hint: 'Next: Refinement (questions) → Planning (Claude + Codex alternative) → your approval → implementation.',
+  hint: 'Next: Refinement (questions) → Planning (two plans and a synthesis) → your approval → implementation.',
   create: 'Create task',
   cancel: 'Cancel',
   created: 'Task {{id}} created, the agent is studying it',

@@ -28,11 +28,35 @@ public sealed class ProfileFormatTests
         Assert.Equal(50, profile.Acceptance.Tests.Mutation.MinScore);
         Assert.Equal(TimeSpan.FromMinutes(45), profile.Steps.Implement.TimeoutSpan);
         Assert.Equal(Effort.Xhigh, profile.Steps.Planning.Effort);
-        Assert.Equal("gpt-6.2-astra", profile.Steps.Planning.AltPlan!.Model);
+        // Format 1 had alt_plan; it is read as the second plan (T-034).
+        Assert.Equal("gpt-6.2-astra", profile.Steps.Planning.SecondPlan!.Model);
+        Assert.True(profile.Steps.Planning.HasSecondPlan);
         Assert.Equal([TaskSourceKind.Manual, TaskSourceKind.Jira, TaskSourceKind.GitHub], profile.Tasks.Sources);
         Assert.Equal(Scm.GitHub, profile.Scm!.Provider);
         Assert.Equal([Severity.High, Severity.Critical], profile.Acceptance.Security.SecurityReview.BlockOn);
         Assert.Equal(["planning", "implement"], Assert.Single(profile.Skills).Steps);
+    }
+
+    [Fact]
+    public void Planning_defaults_to_two_plans_and_a_synthesis_on_fable()
+    {
+        var planning = Load("version: 2").Profile!.Steps.Planning;
+
+        Assert.Equal(("fable-5.2", Effort.High, TimeSpan.FromMinutes(60)), (planning.Model, planning.Effort, planning.TimeoutSpan));
+        Assert.Equal(("gpt-6.2-astra", Effort.High), (planning.SecondPlan!.Model, planning.SecondPlan.Effort));
+        Assert.Equal("fable-5.2", planning.Synthesis!.Model);
+        Assert.False(Load("version: 2\nsteps:\n  planning:\n    second_plan: { enabled: false }").Profile!.Steps.Planning.HasSecondPlan);
+    }
+
+    [Fact]
+    public void Alt_plan_is_migrated_from_format_1_and_unknown_in_format_2()
+    {
+        var migrated = Load("version: 1\nsteps:\n  planning:\n    alt_plan: { enabled: false, model: gpt-6.2-sol }");
+
+        Assert.Equal(2, (int)migrated.Document!["version"]!);
+        Assert.Equal(("gpt-6.2-sol", false), (migrated.Profile!.Steps.Planning.SecondPlan!.Model, migrated.Profile.Steps.Planning.SecondPlan.Enabled));
+        Assert.Null(migrated.Document["steps"]!["planning"]!["alt_plan"]);
+        Assert.False(Load("version: 2\nsteps:\n  planning:\n    alt_plan: { model: gpt-6.2-sol }").IsValid);
     }
 
     [Fact]

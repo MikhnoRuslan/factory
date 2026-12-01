@@ -22,7 +22,7 @@ public sealed class ProfileExportTests
     {
         var yaml = ProfileYaml.Write(Load(MiroExample).Document!, header: "Exported from Dark Factory");
 
-        Assert.StartsWith("# Exported from Dark Factory\nversion: 1\n\nproject:\n", yaml, StringComparison.Ordinal);
+        Assert.StartsWith("# Exported from Dark Factory\nversion: 2\n\nproject:\n", yaml, StringComparison.Ordinal);
         Assert.Contains("\n    mutation: {enabled: true, min_score: 50}\n", yaml, StringComparison.Ordinal);
         Assert.Contains("\n  sources: [manual, jira, github]\n", yaml, StringComparison.Ordinal);
         Assert.Contains("\ncustom_steps:\n- name: api-contract-check\n", yaml, StringComparison.Ordinal);
@@ -99,7 +99,7 @@ public sealed class ProfileExportTests
         var error = Single(Load("# from the future\nversion: 7\nsomething_new: true"));
 
         Assert.Equal(("version", ProfileErrorCodes.VersionUnsupported, 2), (error.Path, error.Code, error.Line));
-        Assert.Equal((7L, 1), ((long)error.Params!["version"], (int)error.Params["max"]));
+        Assert.Equal((7L, ProfileFormat.LatestVersion), ((long)error.Params!["version"], (int)error.Params["max"]));
     }
 
     [Fact]

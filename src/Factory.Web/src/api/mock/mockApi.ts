@@ -641,7 +641,7 @@ export class MockFactoryApi implements FactoryApi {
   }
 
   private startPlanning(t: Task) {
-    const planning = this.startStep(t, 'planning', {}, 'Drafting the plan; Codex prepares an alternative')
+    const planning = this.startStep(t, 'planning', {}, 'Claude and Codex write a plan each; the synthesis merges them')
     this.later(() => this.whenActive(t.id, (cur) => {
       Object.assign(planning, { state: 'done', finishedAt: this.now(), tokens: 88_000, verdict: '3-step plan' })
       // ADR-0012: only manual (free-text) tasks need a human to approve the plan.
@@ -651,17 +651,26 @@ export class MockFactoryApi implements FactoryApi {
         return
       }
       cur.steps.push({ ...this.newStep('plan_approval', 'Plan approval', 'human'), state: 'waiting' })
-      this.wait(cur, {
-        kind: 'plan_approval',
-        since: this.now(),
-        summary: 'The plan is ready and waiting for approval.',
-        plan: {
-          summary: `Implement “${cur.title}” with a minimal change to the existing module.`,
-          steps: ['Change the model and the service', 'Add an endpoint or a parameter', 'Tests for the main and edge cases'],
-          files: ['src/Domain/…', 'src/Api/…', 'tests/…'],
-          risks: ['Touches the public API contract'],
-        },
-      })
+      const plan = {
+        summary: `Implement “${cur.title}” with a minimal change to the existing module.`,
+        steps: ['Change the model and the service', 'Add an endpoint or a parameter', 'Tests for the main and edge cases'],
+        files: ['src/Domain/…', 'src/Api/…', 'tests/…'],
+        risks: ['Touches the public API contract'],
+      }
+      // Two plans and a synthesis only when the project's profile has the second plan on (T-034).
+      const settings = this.profiles[cur.projectId]?.steps.find((s) => s.kind === 'planning')
+      const merged = settings?.secondPlan?.enabled
+        ? {
+            ...plan,
+            rationale: 'Both plans change the same module; plan 2 adds the edge-case tests.',
+            sources: [{ part: 'Tests for the main and edge cases', from: 'second' as const, why: 'plan 1 tested the main case only' }],
+            drafts: [
+              { author: 'first' as const, model: settings.model ?? '—', plan: { summary: 'Change the service and add a parameter.', steps: ['Change the model and the service', 'Add a parameter'], files: ['src/Domain/…', 'src/Api/…'], risks: [] } },
+              { author: 'second' as const, model: settings.secondPlan.model, plan: { summary: 'Change the service, add a parameter and test the edges.', steps: ['Change the service', 'Add an endpoint', 'Edge-case tests'], files: ['src/Domain/…', 'tests/…'], risks: ['Touches the public API contract'] } },
+            ],
+          }
+        : plan
+      this.wait(cur, { kind: 'plan_approval', since: this.now(), summary: 'The plan is ready and waiting for approval.', plan: merged })
     }))
   }
 
@@ -998,7 +1007,9 @@ function q(v: string) {
 
 export function toYaml(p: Profile): string {
   const steps = p.steps
-    .map((s) => `  ${s.kind}: { enabled: ${s.enabled}${s.model ? `, model: ${q(s.model)}` : ''}${s.effort ? `, effort: ${s.effort}` : ''}${s.kind === 'critic' ? `, max_rounds: ${p.thresholds.maxRounds}` : ''} }`)
+    .map((s) => `  ${s.kind}: { enabled: ${s.enabled}${s.model ? `, model: ${q(s.model)}` : ''}${s.effort ? `, effort: ${s.effort}` : ''}${s.kind === 'critic' ? `, max_rounds: ${p.thresholds.maxRounds}` : ''}` +
+      (s.secondPlan ? `, second_plan: { enabled: ${s.secondPlan.enabled}, model: ${q(s.secondPlan.model)}${s.secondPlan.effort ? `, effort: ${s.secondPlan.effort}` : ''} }` : '') +
+      (s.synthesis ? `, synthesis: { model: ${q(s.synthesis.model)}${s.synthesis.effort ? `, effort: ${s.synthesis.effort}` : ''} }` : '') + ' }')
     .join('\n')
   const custom = p.customSteps.length === 0
     ? 'custom_steps: []'
@@ -1014,7 +1025,7 @@ export function toYaml(p: Profile): string {
     ? ''
     : 'skills:\n' + [...bound].map(([name, kinds]) => `  - { path: ${q(`skills/${name}`)}, steps: [${kinds.join(', ')}] }`).join('\n') + '\n'
   // Same layout as the backend's factory.yaml (T-006): critic rounds under steps, parallelism under tasks.
-  return `version: 1
+  return `version: 2
 tasks:
   max_parallel: ${p.maxParallel}
 steps:

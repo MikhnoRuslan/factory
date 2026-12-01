@@ -12,7 +12,7 @@ public sealed record ProfileMigration(int From, string Description, Action<JsonO
 /// </summary>
 public sealed class ProfileFormat
 {
-    public const int LatestVersion = 1;
+    public const int LatestVersion = 2;
 
     private readonly Dictionary<int, ProfileMigration> _migrations;
 
@@ -31,8 +31,19 @@ public sealed class ProfileFormat
         CurrentVersion = currentVersion;
     }
 
-    /// <summary>The factory's format: version 1 has nothing to migrate yet.</summary>
-    public static ProfileFormat Default { get; } = new(LatestVersion, []);
+    /// <summary>The factory's format and its migrations.</summary>
+    public static ProfileFormat Default { get; } = new(LatestVersion,
+    [
+        new ProfileMigration(1, "steps.planning.alt_plan became second_plan (T-034: two plans and a synthesis)", document =>
+        {
+            if (document["steps"] is JsonObject { } steps && steps["planning"] is JsonObject planning
+                && planning["alt_plan"] is { } alt && !planning.ContainsKey("second_plan"))
+            {
+                planning.Remove("alt_plan");
+                planning["second_plan"] = alt;
+            }
+        }),
+    ]);
 
     public int CurrentVersion { get; }
 

@@ -135,6 +135,46 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     }
 
     [Fact]
+    public async Task Synthesis_gets_both_plans_its_skills_and_its_schema()
+    {
+        var task = await TaskAsync(source: TaskSource.Manual);
+        await CompleteNextAsync(task, StepVerdict.NoQuestions, Refined);
+        PlanDraft[] drafts =
+        [
+            new(PlanAuthor.Second, "codex", "gpt-6.2-astra", 1, """{"summary":"PLAN-B"}"""),
+            new(PlanAuthor.First, "claude", "fable-5.2", 1, """{"summary":"PLAN-A"}"""),
+        ];
+
+        var (claim, invocation, _) = await BuildNextAsync(task, synthesis: drafts);
+
+        Assert.Equal(Planning, claim.Step);
+        Assert.Contains("PLAN-A", await ContextAsync(task, "plans/first.json"), StringComparison.Ordinal);
+        Assert.Contains("PLAN-B", await ContextAsync(task, "plans/second.json"), StringComparison.Ordinal);
+        Assert.Contains("- `.factory-run/context/plans/first.json`: the first plan, by fable-5.2.", invocation.Prompt, StringComparison.Ordinal);
+        Assert.StartsWith("You merge the plans", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Equal(["implementation-plan", "plan-synthesis"], invocation.Skills!.Select(s => s.Name));
+        Assert.Equal(StepContracts.SynthesisSchema, invocation.SchemaJson);
+        Assert.Contains("\"rationale\"", invocation.SchemaJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Steps_after_planning_get_the_merged_plan_without_its_drafts()
+    {
+        var task = await TaskAsync();
+        await CompleteNextAsync(task, StepVerdict.NoQuestions, Refined);
+        var merged = JsonNode.Parse(Plan)!.AsObject();
+        merged["drafts"] = new JsonArray(new JsonObject { ["author"] = "first", ["plan"] = new JsonObject { ["summary"] = "DRAFT-ONLY" } });
+        await CompleteNextAsync(task, StepVerdict.Done, merged.ToJsonString());
+
+        var (claim, _, _) = await BuildNextAsync(task);
+
+        Assert.Equal(Implement, claim.Step);
+        var plan = await ContextAsync(task, "plan.json");
+        Assert.Contains("add retry policy", plan, StringComparison.Ordinal);
+        Assert.DoesNotContain("DRAFT-ONLY", plan, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Second_round_implementation_gets_the_plan_and_the_reviewers_remarks()
     {
         var task = await TaskAsync();
@@ -239,7 +279,7 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     [Fact]
     public void Each_built_in_skill_is_in_the_native_format_and_used_by_a_step()
     {
-        var used = AgentSteps.SelectMany(s => BuiltinSkills.For(s, fix: true)).DistinctBy(s => s.Name).ToList();
+        var used = AgentSteps.SelectMany(s => BuiltinSkills.For(s, fix: true)).Concat(BuiltinSkills.Synthesis).DistinctBy(s => s.Name).ToList();
         Assert.Equal(BuiltinSkills.Names.Order(StringComparer.Ordinal), used.Select(s => s.Name).Order(StringComparer.Ordinal));
         foreach (var skill in used)
         {
@@ -594,7 +634,7 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     }
 
     private async Task<(ClaimedStep Claim, StepInvocation Invocation, IReadOnlyList<string> Files)> BuildNextAsync(
-        long task, Func<TaskWorkspace, Task>? then = null)
+        long task, Func<TaskWorkspace, Task>? then = null, IReadOnlyList<PlanDraft>? synthesis = null)
     {
         var claim = (await _broker.ClaimAsync("w1", All, Ct))!;
         await using var prepared = (await _workspaces.PrepareAsync(claim, "w1", Ct))!;
@@ -604,6 +644,11 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         var context = new StepContext(claim, row, project, ProfileLoader.FromJson(stored!.ProfileJson).Profile!, prepared.Workspace);
 
         var invocation = await _contracts.BuildAsync(context, Ct);
+        if (synthesis is not null)
+        {
+            invocation = await _contracts.BuildSynthesisAsync(context, synthesis, Ct);
+        }
+
         var files = (await _contracts.PackageAsync(context, Ct)).Select(f => f.Name).ToList();
         if (then is not null)
         {

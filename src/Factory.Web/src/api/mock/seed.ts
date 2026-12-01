@@ -22,7 +22,10 @@ const builtin = (...names: string[]): StepSkill[] => names.map((name) => ({ name
 
 export const defaultSteps = (projectSkills: Partial<Record<StepKind, string[]>> = {}): StepSetting[] => [
   { kind: 'refinement', name: 'Refinement', fundamental: true, enabled: true, executor: 'claude', model: 'opus-5.5', effort: 'high', skills: builtin('task-questions') },
-  { kind: 'planning', name: 'Planning', fundamental: true, enabled: true, executor: 'claude', model: 'opus-5.5 + gpt-6.2-astra', effort: 'xhigh', skills: builtin('implementation-plan') },
+  {
+    kind: 'planning', name: 'Planning', fundamental: true, enabled: true, executor: 'claude', model: 'fable-5.2', effort: 'high', skills: builtin('implementation-plan', 'plan-synthesis'),
+    secondPlan: { enabled: true, model: 'gpt-6.2-astra', effort: 'high' }, synthesis: { model: 'fable-5.2', effort: 'high' },
+  },
   { kind: 'plan_approval', name: 'Plan approval', fundamental: true, enabled: true, executor: 'human' },
   { kind: 'implement', name: 'Implement', fundamental: true, enabled: true, executor: 'claude', model: 'opus-5.5', effort: 'high', skills: builtin('existing-codebase', 'acceptance-fix') },
   { kind: 'write_tests', name: 'Write tests', fundamental: false, enabled: true, executor: 'claude', model: 'sonnet-5.5', effort: 'high', skills: builtin('tests-like-existing') },
@@ -87,7 +90,7 @@ export function seed(now: number) {
   const refine = (minutes: number, tokens = 22_000) =>
     step({ kind: 'refinement', name: 'Refinement', executor: 'claude', model: 'opus-5.5', state: 'done', startedAt: ago(minutes), finishedAt: ago(minutes - 2), tokens, verdict: 'no questions' })
   const plan = (minutes: number, tokens = 96_000) =>
-    step({ kind: 'planning', name: 'Planning', executor: 'claude', model: 'opus-5.5 + gpt-6.2-astra', state: 'done', startedAt: ago(minutes), finishedAt: ago(minutes - 4), tokens, verdict: '4-step plan' })
+    step({ kind: 'planning', name: 'Planning', executor: 'claude', model: 'fable-5.2 + gpt-6.2-astra', state: 'done', startedAt: ago(minutes), finishedAt: ago(minutes - 4), tokens, verdict: '4-step plan' })
   const approve = (minutes: number) =>
     step({ kind: 'plan_approval', name: 'Plan approval', executor: 'human', state: 'done', startedAt: ago(minutes), finishedAt: ago(minutes - 3), verdict: 'approved' })
   const implement = (round: number, state: StepRun['state'], minutes: number, tokens: number, fix?: number) =>
@@ -203,17 +206,42 @@ export function seed(now: number) {
     {
       id: 'M-61', title: 'Rate limiting for the public API', description: 'Limit the request rate to the public API per client key.',
       projectId: 'orders-api', source: 'manual', status: 'waiting_human', createdAt: ago(14), updatedAt: ago(2), criticRound: 0, fixCount: 0,
-      steps: [refine(14, 15_000), step({ kind: 'planning', name: 'Planning', executor: 'claude', model: 'opus-5.5 + gpt-6.2-astra', state: 'done', startedAt: ago(10), finishedAt: ago(3), tokens: 104_000, verdict: '4-step plan' }),
+      steps: [refine(14, 15_000), step({ kind: 'planning', name: 'Planning', executor: 'claude', model: 'fable-5.2 + gpt-6.2-astra', state: 'done', startedAt: ago(10), finishedAt: ago(3), tokens: 104_000, verdict: '4-step plan' }),
         step({ kind: 'plan_approval', name: 'Plan approval', executor: 'human', state: 'waiting', startedAt: ago(2) })],
       waiting: {
-        kind: 'plan_approval', since: ago(2), summary: 'Plan ready: 4 steps touching middleware and configuration. Codex proposed an alternative.',
+        kind: 'plan_approval', since: ago(2), summary: 'Plan ready: 4 steps touching middleware and configuration, merged from two plans.',
         plan: {
           summary: 'A fixed-window limiter on the built-in ASP.NET Core RateLimiter, keyed by the X-Client-Key header, limits from configuration.',
           steps: ['Add a RateLimiting configuration section with default and per-client limits', 'Register the RateLimiter middleware with a policy keyed by X-Client-Key',
             'Return 429 with a Retry-After header', 'Integration tests: limit exceeded, different clients, request without a key'],
           files: ['Program.cs', 'Configuration/RateLimitingOptions.cs', 'appsettings.json', 'tests/RateLimitingTests.cs'],
           risks: ['Requests without X-Client-Key: apply a shared limit or reject — to clarify', 'With several instances the limit is counted per instance'],
-          alternative: { summary: 'Codex suggests a sliding window with a distributed counter in Redis.', differences: ['Exact limit across several instances', 'A new Redis dependency in tests and environments'] },
+          rationale: 'Mostly plan 1: the built-in limiter fits a single instance, which is how the service runs. Plan 2’s Retry-After header and its test for requests without a key are taken; its Redis counter is left out until the service scales out.',
+          sources: [
+            { part: 'Built-in RateLimiter keyed by X-Client-Key', from: 'first', why: 'no new dependency; one instance today' },
+            { part: 'Retry-After header', from: 'second', why: 'clients need to know when to retry' },
+            { part: 'Integration tests', from: 'both', why: 'both plans test the limit; the no-key case comes from plan 2' },
+          ],
+          drafts: [
+            {
+              author: 'first', model: 'fable-5.2',
+              plan: {
+                summary: 'Fixed-window limiter on the built-in RateLimiter, keyed by X-Client-Key.',
+                steps: ['Add RateLimiting options', 'Register the middleware with a keyed policy', 'Integration tests for the limit and different clients'],
+                files: ['Program.cs', 'Configuration/RateLimitingOptions.cs', 'appsettings.json', 'tests/RateLimitingTests.cs'],
+                risks: ['Limit is per instance'],
+              },
+            },
+            {
+              author: 'second', model: 'gpt-6.2-astra',
+              plan: {
+                summary: 'Sliding window with a distributed counter in Redis.',
+                steps: ['Add a Redis counter service', 'Middleware returning 429 with Retry-After', 'Tests: limit, clients, request without a key'],
+                files: ['Program.cs', 'RateLimiting/RedisCounter.cs', 'docker-compose.yml', 'tests/RateLimitingTests.cs'],
+                risks: ['A new Redis dependency in tests and environments'],
+              },
+            },
+          ],
         },
       },
     },
