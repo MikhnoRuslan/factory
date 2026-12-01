@@ -113,6 +113,25 @@ public sealed class AgentBackendTests
     }
 
     [Fact]
+    public void Factory_configuration_and_scm_tokens_are_removed()
+    {
+        Environment.SetEnvironmentVariable("Factory__Scm__GitHub__Token", "secret");
+        try
+        {
+            var environment = AgentEnvironment.Clean([]);
+
+            foreach (var name in new[] { "Factory__Scm__GitHub__Token", "GH_TOKEN", "GITHUB_TOKEN" })
+            {
+                Assert.True(environment.TryGetValue(name, out var value) && value is null, name);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("Factory__Scm__GitHub__Token", null);
+        }
+    }
+
+    [Fact]
     public async Task Removed_variables_do_not_reach_the_process()
     {
         Environment.SetEnvironmentVariable("FACTORY_TEST_SECRET", "leaked");

@@ -55,6 +55,14 @@ if (-not $env:ConnectionStrings__FactoryDb) {
     $env:ConnectionStrings__FactoryDb = "Host=localhost;Port=$dbPort;Database=factory;Username=factory;Password=$dbPassword"
 }
 
+# Locally the SCM gateway uses the GitHub CLI's login, unless a token is set explicitly (T-010).
+if (-not $env:Factory__Scm__GitHub__Token -and (Get-Command gh -ErrorAction SilentlyContinue)) {
+    $ghToken = & gh auth token 2>$null
+    if ($LASTEXITCODE -eq 0 -and $ghToken) {
+        $env:Factory__Scm__GitHub__Token = "$ghToken".Trim()
+    }
+}
+
 function Assert-Engine {
     if (-not (Get-Command $engine -ErrorAction SilentlyContinue)) {
         throw "'$engine' is not on PATH. Install Podman, or set FACTORY_CONTAINER_ENGINE=docker."

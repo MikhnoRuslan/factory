@@ -106,6 +106,9 @@ dotnet format --verify-no-changes     # проверка стиля, как в C
 | `Factory:Claude` | `claude`, 2.1.332 – <3.0.0 | плюс `ConfigDir` — отдельный профиль Claude Code (`CLAUDE_CONFIG_DIR`), по умолчанию `DataDirectory/claude` |
 | `Factory:Codex` | `codex`, 0.172.0 – <1.0.0 | плюс `Home` — отдельный `CODEX_HOME`, по умолчанию `DataDirectory/codex` |
 | `Factory:Startup:CheckEnvironment`, `MigrateDatabase` | `true` | Проверка окружения и миграции при старте |
+| `Factory:Scm:GitHub:Token` | — (`factory.ps1` берёт `gh auth token`) | Токен GitHub для API и git по HTTPS: fine-grained, Contents и Pull requests на запись, Metadata на чтение. Без него git работает с учётными данными машины, PR не открываются |
+| `Factory:Scm:GitHub:Host`, `ApiUrl` | `github.com`, `https://api.github.com/` | Для GitHub Enterprise Server: свой хост и `https://<host>/api/v3/` |
+| `Factory:Scm:GitHub:MergeMethod` | `Squash` | Способ merge при `merge: auto_merge`: `Merge`, `Squash`, `Rebase`; репозиторий должен его разрешать |
 | `ConnectionStrings:FactoryDb` | база из `compose.yml` (порт 55433) | В режиме `Server` обязательна |
 
 Верхняя граница версии CLI — защита от смены формата стрима: новую major-версию сначала проверяем, потом поднимаем `MaxVersion`.
