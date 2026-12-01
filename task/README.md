@@ -31,6 +31,8 @@
 | [T-009: Workspace: git worktree на задачу](T-009-workspace-manager.md) | ✅ | T-003 | done |
 | [T-031: Память проекта: хранение, запись, куратор](T-031-memory-storage-and-learning.md) |  | T-002, T-005, T-008 | todo |
 | [T-032: Память проекта: выдача в пакете контекста и lint](T-032-memory-context-and-lint.md) |  | T-031, T-008 | todo |
+| [T-033: Встроенные агенты и skills шагов](T-033-builtin-agents-and-skills.md) | ✅ | T-007, T-008 | todo |
+| [T-034: Planning: два плана и синтез](T-034-planning-two-plans-and-synthesis.md) | ✅ | T-008, T-033 | todo |
 
 ## M2 — Интеграции
 
@@ -81,5 +83,6 @@
 5. T-012, T-016, T-021
 6. T-018, T-022
 7. T-019, T-023
+8. T-033, T-034 (решение 2026-12-01: встроенные агенты и skills шагов, два плана в Planning)
 
 Репозиторий публичный: в задачах и коде не должно быть деталей клиентских проектов.
