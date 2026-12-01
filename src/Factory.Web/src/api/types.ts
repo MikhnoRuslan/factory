@@ -144,6 +144,8 @@ export interface WaitingInfo {
   questions?: Question[]
   plan?: Plan
   decision?: DecisionContext
+  /** The step run that asked (answers, plan): sent back with the decision, so a stale page cannot act on a newer one. */
+  stepId?: string
 }
 
 /** `branch_ready`: acceptance passed and the branch is pushed, but Publish PR is off in the profile. */

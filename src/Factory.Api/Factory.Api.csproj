@@ -2,6 +2,10 @@
 
   <!-- Host process for now: Factory API plus the workers, wired in Program.cs. -->
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Factory.Domain\Factory.Domain.csproj" />
     <ProjectReference Include="..\Factory.Data\Factory.Data.csproj" />
     <ProjectReference Include="..\Factory.Orchestrator\Factory.Orchestrator.csproj" />

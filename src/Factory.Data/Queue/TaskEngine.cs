@@ -160,6 +160,15 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
         NpgsqlConnection connection, NpgsqlTransaction transaction, FactoryTask task, HumanAction action, JsonObject payload, CancellationToken cancellationToken)
     {
         var kind = DbValues.HumanActionKind.ToDb(action.Kind);
+
+        // An action can name the step whose result the human saw (T-021): a stale page must not approve a plan, or
+        // answer questions, that a newer run of the step replaced meanwhile.
+        if (payload["step_run_id"] is JsonValue seen && seen.TryGetValue<long>(out var seenStep)
+            && WaitingStepRun(task.WaitingJson) != seenStep)
+        {
+            return "invalid_state";
+        }
+
         var detail = new JsonObject { ["actor"] = action.Actor };
         foreach (var (key, value) in payload)
         {
@@ -168,7 +177,7 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
 
         switch (action.Kind)
         {
-            case HumanActionKind.AnswerQuestions when task.WaitingKind == WaitingKind.Answers && !AreAnswers(payload["answers"]):
+            case HumanActionKind.AnswerQuestions when task.WaitingKind == WaitingKind.Answers && !AreAnswers(payload["answers"], task.WaitingJson):
                 return "invalid_payload";
 
             case HumanActionKind.AnswerQuestions when task.WaitingKind == WaitingKind.Answers:
@@ -334,9 +343,24 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
         return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
-    /// <summary>Answers are an object of question id to answer text.</summary>
-    private static bool AreAnswers(JsonNode? answers) =>
-        answers is JsonObject map && map.All(a => a.Value is JsonValue value && value.TryGetValue<string>(out _));
+    /// <summary>Answers are an object of question id to answer text, one for every question asked.</summary>
+    private static bool AreAnswers(JsonNode? answers, string? waitingJson)
+    {
+        if (answers is not JsonObject map || !map.All(a => a.Value is JsonValue value && value.TryGetValue<string>(out _)))
+        {
+            return false;
+        }
+
+        var asked = (waitingJson is null ? null : JsonNode.Parse(waitingJson))?["result"]?["questions"] as JsonArray ?? [];
+        return asked.OfType<JsonObject>()
+            .Select(q => q["id"] is JsonValue id && id.TryGetValue<string>(out var text) ? text : null)
+            .OfType<string>()
+            .All(id => map[id] is JsonValue answer && !string.IsNullOrWhiteSpace(answer.GetValue<string>()));
+    }
+
+    /// <summary>The step run whose result the task waits on, from its <c>waiting_json</c>.</summary>
+    private static long? WaitingStepRun(string? waitingJson) =>
+        (waitingJson is null ? null : JsonNode.Parse(waitingJson))?["step_run_id"] is JsonValue value && value.TryGetValue<long>(out var id) ? id : null;
 
     /// <summary>A string field of a payload, or null when it is missing or not a string.</summary>
     private static string? Text(JsonObject payload, string name) =>

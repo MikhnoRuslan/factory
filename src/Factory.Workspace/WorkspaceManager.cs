@@ -25,6 +25,12 @@ public sealed record WorkspaceRequest(long ProjectId, long TaskId, string RepoUr
 /// <summary>A task's worktree: its folder, its branch <c>factory/&lt;task&gt;</c> and the commit it started from.</summary>
 public sealed record TaskWorkspace(long ProjectId, long TaskId, string Path, string Branch, string BaseCommit);
 
+/// <summary>A repository before it is connected: its branches and the default one (HEAD on the remote).</summary>
+public sealed record RemoteRepository(string DefaultBranch, IReadOnlyList<string> Branches);
+
+/// <summary>A branch's files the factory reads on connect: <c>.factory/</c> by path inside it, and whether <c>AGENTS.md</c> exists.</summary>
+public sealed record RemoteSnapshot(string Commit, IReadOnlyDictionary<string, string> FactoryFiles, bool HasAgentsMd);
+
 /// <summary>
 /// Git worktree per task (ADR-0013, PoC-2). Each project has one bare repository that holds the remote's branches only
 /// as remote-tracking refs, so its local branches are the factory's task branches and nothing else. Each task gets a
@@ -432,6 +438,98 @@ public sealed partial class WorkspaceManager
 
     private Task<string> GitDirAsync(string repository, CancellationToken cancellationToken, params string[] arguments) =>
         _git.RunAsync(_root, ["--git-dir", repository, .. arguments], cancellationToken);
+
+    /// <summary>
+    /// What a repository offers before it is connected (T-021): its branches and the one HEAD points to. Throws
+    /// <see cref="GitException"/> when the URL cannot be read with the factory's credentials.
+    /// </summary>
+    public async Task<RemoteRepository> InspectRemoteAsync(string url, CancellationToken cancellationToken = default)
+    {
+        RequireRemoteUrl(url);
+        Directory.CreateDirectory(_root);
+        var output = await _git.RunAsync(_root, ["ls-remote", "--symref", url, "HEAD", "refs/heads/*"], _credentials?.ConfigFor(url), cancellationToken);
+        string? head = null;
+        var branches = new List<string>();
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            // "ref: refs/heads/main\tHEAD" names the default branch; "<sha>\trefs/heads/x" lists the branches.
+            if (line.StartsWith("ref: refs/heads/", StringComparison.Ordinal) && line.EndsWith("\tHEAD", StringComparison.Ordinal))
+            {
+                head = line["ref: refs/heads/".Length..^"\tHEAD".Length];
+            }
+            else if (line.Split('\t') is [_, var reference] && reference.StartsWith("refs/heads/", StringComparison.Ordinal))
+            {
+                branches.Add(reference["refs/heads/".Length..]);
+            }
+        }
+
+        return new RemoteRepository(head ?? branches.FirstOrDefault() ?? "", branches);
+    }
+
+    /// <summary>
+    /// The files of a branch the factory reads when it connects a repository: <c>.factory/</c> (paths relative to it)
+    /// and whether <c>AGENTS.md</c> is in the root. Fetches one commit into a scratch repository that is removed after.
+    /// </summary>
+    /// <param name="readFactoryFiles">Read the contents of <c>.factory/</c> (to import it); otherwise only the paths are listed and the contents are empty.</param>
+    /// <param name="maxFileBytes">A file under <c>.factory/</c> larger than this is refused with <see cref="InvalidDataException"/>.</param>
+    public async Task<RemoteSnapshot> ReadRemoteAsync(
+        string url, string branch, bool readFactoryFiles = true, long maxFileBytes = 256 * 1024, CancellationToken cancellationToken = default)
+    {
+        RequireRemoteUrl(url);
+        await RequireBranchNameAsync(branch, cancellationToken);
+        var scratch = Path.Combine(_root, "inspect", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(scratch);
+        try
+        {
+            await _git.RunAsync(scratch, ["init", "--bare", "--quiet", "."], cancellationToken);
+            await _git.RunAsync(scratch, ["fetch", "--quiet", "--depth", "1", url, $"refs/heads/{branch}"], _credentials?.ConfigFor(url), cancellationToken);
+            var commit = (await _git.RunAsync(scratch, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], cancellationToken)).Trim();
+            // "<mode> <type> <object> <size>\t<path>" per entry; the size keeps a large file out of memory.
+            var listing = await _git.RunAsync(scratch, ["-c", "core.quotePath=false", "ls-tree", "-r", "-z", "-l", commit], cancellationToken);
+            var entries = listing.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .Select(e => e.Split('\t', 2))
+                .Where(e => e.Length == 2)
+                .Select(e => (Path: e[1], Size: long.TryParse(e[0].Split(' ', StringSplitOptions.RemoveEmptyEntries)[^1], out var size) ? size : 0))
+                .ToList();
+            var files = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (path, size) in entries.Where(e => e.Path.StartsWith(".factory/", StringComparison.Ordinal)))
+            {
+                if (readFactoryFiles && size > maxFileBytes)
+                {
+                    throw new InvalidDataException($"'{path}' is larger than {maxFileBytes} bytes.");
+                }
+
+                files[path[".factory/".Length..]] = readFactoryFiles ? await _git.RunAsync(scratch, ["show", $"{commit}:{path}"], cancellationToken) : "";
+            }
+
+            return new RemoteSnapshot(commit, files, entries.Any(e => e.Path == "AGENTS.md"));
+        }
+        finally
+        {
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(scratch, "*", SearchOption.AllDirectories))
+                {
+                    File.SetAttributes(file, FileAttributes.Normal);
+                }
+
+                Directory.Delete(scratch, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A scratch folder left behind is harmless; the next inspection uses a new one.
+            }
+        }
+    }
+
+    /// <summary>A repository URL the factory passes to git: never an option, never a transport git would run a command for.</summary>
+    private static void RequireRemoteUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || url.StartsWith('-') || url.Contains("::", StringComparison.Ordinal) || url.Any(char.IsControl))
+        {
+            throw new ArgumentException($"'{url}' is not a repository URL.", nameof(url));
+        }
+    }
 
     /// <summary>A git command that talks to origin, with the credentials for origin's URL as the repository has it.</summary>
     private async Task<string> RemoteAsync(string repository, CancellationToken cancellationToken, params string[] arguments)

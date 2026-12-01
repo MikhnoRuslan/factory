@@ -37,7 +37,7 @@ public sealed record PlanDraft(PlanAuthor Author, string Executor, string Model,
 /// <summary>What an agent execution leaves in Factory DB: log lines, tokens, limit readings, CLI details.</summary>
 public sealed class AgentRunRepository(NpgsqlDataSource dataSource)
 {
-    /// <summary>Channel of <c>pg_notify</c> sent for every batch of log lines: <c>{"task_id", "last_id"}</c>.</summary>
+    /// <summary>Channel of <c>pg_notify</c> sent for every batch of log lines: <c>{"task_id", "first_id", "last_id"}</c>.</summary>
     public const string LogsChannel = "agent_logs";
 
     private const int MaxLineLength = 4000;
@@ -58,7 +58,7 @@ public sealed class AgentRunRepository(NpgsqlDataSource dataSource)
                 FROM unnest(@at, @kind, @text) AS l(at, kind, text)
                 RETURNING id
             )
-            SELECT pg_notify('agent_logs', json_build_object('task_id', @task_id, 'last_id', max(id))::text) FROM inserted
+            SELECT pg_notify('agent_logs', json_build_object('task_id', @task_id, 'first_id', min(id), 'last_id', max(id))::text) FROM inserted
             """);
         command.Parameters.AddWithValue("task_id", taskId);
         command.Parameters.AddWithValue("step_run_id", stepRunId);

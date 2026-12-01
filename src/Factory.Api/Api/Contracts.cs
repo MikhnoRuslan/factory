@@ -1,0 +1,78 @@
+using System.Text.Json.Nodes;
+
+namespace Factory.Api.Api;
+
+// The Factory API contract (T-021): the shapes of src/Factory.Web/src/api/types.ts. Ids are strings on the wire (the
+// database ids), times are Unix milliseconds, enum values are snake_case.
+
+public sealed record ProjectDto(
+    string Id, string Name, string Color, string Scm, string MergePolicy, int MaxParallel, string RepoUrl, string DefaultBranch);
+
+public sealed record RepositoryInfoDto(
+    string RepoUrl, string Scm, string Name, string DefaultBranch, IReadOnlyList<string> Branches, bool HasFactoryProfile, bool HasAgentsMd);
+
+public sealed record NewProjectInput(
+    string RepoUrl, string Name, string Color, string DefaultBranch, string ProfileSource, string MergePolicy, int MaxParallel);
+
+public sealed record QueueReasonDto(string Code, int? Running = null, int? Capacity = null);
+
+public sealed record StepRunDto(
+    string Id, string Kind, string Name, string Executor, string? Model, string State, int? Round, int? Fix,
+    long? StartedAt, long? FinishedAt, long Tokens, string? Verdict);
+
+public sealed record QuestionDto(string Id, string Text, string? Answer = null);
+
+public sealed record RemarkDto(string Severity, string Text, string? File = null, int? Line = null);
+
+public sealed record CriticVerdictDto(string Verdict, IReadOnlyList<RemarkDto> Remarks);
+
+public sealed record RoundSummaryDto(int Round, string Commit, int Added, int Removed, string Diff, CriticVerdictDto Critic);
+
+public sealed record JudgeDto(string Verdict, string Rationale, int? PreferredRound);
+
+public sealed record DecisionContextDto(string Reason, IReadOnlyList<RoundSummaryDto> Rounds, JudgeDto Judge);
+
+/// <summary>
+/// <c>plan</c> is the planning step's result as the UI reads it (summary, steps, files, risks, rationale, sources,
+/// drafts). <c>stepId</c> is the step run that asked: answers and plan decisions send it back.
+/// </summary>
+public sealed record WaitingInfoDto(
+    string Kind, long Since, string Summary, IReadOnlyList<QuestionDto>? Questions = null, JsonObject? Plan = null, DecisionContextDto? Decision = null,
+    string? StepId = null);
+
+public sealed record TaskDto(
+    string Id, string Title, string Description, string ProjectId, string Source, string Status, long CreatedAt, long UpdatedAt,
+    int CriticRound, int FixCount, IReadOnlyList<StepRunDto> Steps, WaitingInfoDto? Waiting, QueueReasonDto? QueueReason,
+    string? Outcome, string? StopReason, string? PrUrl, string? ExternalRef);
+
+public sealed record LogLineDto(long Id, long At, string StepId, string Kind, string Text);
+
+public sealed record GateDto(string Kind, string Name, string Group, string Status, double DurationSec, string Detail);
+
+public sealed record EscapedMutantDto(string File, int Line, string Mutator, string Replacement);
+
+public sealed record AcceptanceReportDto(
+    string TaskId, int Iteration, IReadOnlyList<GateDto> Gates, double NewLineCoverage, double MutationScore, IReadOnlyList<EscapedMutantDto> EscapedMutants);
+
+public sealed record ClaudeLimitsDto(double FiveHour, double SevenDay, string Status);
+
+public sealed record CodexLimitsDto(long TokensToday);
+
+public sealed record LimitsDto(ClaudeLimitsDto Claude, CodexLimitsDto Codex);
+
+public sealed record NewTaskInput(string ProjectId, string Title, string Description);
+
+public sealed record AnswersInput(IReadOnlyDictionary<string, string>? Answers, string? StepId = null);
+
+public sealed record CommentInput(string? Comment, string? StepId = null);
+
+/// <summary>The step whose result the human decided on (<c>WaitingInfo.stepId</c>); optional.</summary>
+public sealed record SeenStepInput(string? StepId);
+
+/// <summary><c>take_round</c> with <c>round</c>, <c>restart</c> with <c>hint</c>, or <c>cancel</c>.</summary>
+public sealed record StopActionInput(string Action, int? Round = null, string? Hint = null);
+
+public sealed record ValidationErrorDto(string Path, string Code, IReadOnlyDictionary<string, object>? Params = null);
+
+/// <summary>What the live hub sends: the <see cref="Type"/> of the UI's <c>LiveEvent</c> and its fields.</summary>
+public sealed record LiveEventDto(string Type, string? TaskId = null, LogLineDto? Line = null, string? ProjectId = null);
