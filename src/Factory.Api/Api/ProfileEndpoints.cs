@@ -82,21 +82,22 @@ public static class ProfileEndpoints
     }
 }
 
-/// <summary>Subscription limits for the top bar (UI: <c>Limits</c>); T-028 refines what the factory does with them.</summary>
+/// <summary>
+/// Subscription limits for the top bar (UI: <c>Limits</c>, T-028): the used share of Claude's windows as a fraction
+/// (0.38 is 38%), the status against the factory's budget, and Codex's tokens today (Codex reports no limits).
+/// </summary>
 public static class LimitEndpoints
 {
     public static void MapLimitEndpoints(this IEndpointRouteBuilder api) => api.MapGet("/limits", GetAsync);
 
-    private static async Task<LimitsDto> GetAsync(AgentRunRepository runs, ApiReadRepository reads, TimeProvider clock, CancellationToken cancellationToken)
+    private static async Task<LimitsDto> GetAsync(SubscriptionLimits limits, CancellationToken cancellationToken)
     {
-        var readings = await runs.LatestRateLimitsAsync(cancellationToken);
-        var claude = readings.Where(r => r.Provider == "claude").ToList();
-        var fiveHour = claude.FirstOrDefault(r => r.Window == "five_hour");
-        var sevenDay = claude.FirstOrDefault(r => r.Window == "seven_day");
-        var status = claude.Any(r => r.Status == "blocked") ? "blocked" : claude.Any(r => r.Status == "near_limit") ? "near_limit" : "allowed";
-        var today = new DateTimeOffset(clock.GetUtcNow().UtcDateTime.Date, TimeSpan.Zero);
+        var snapshot = await limits.GetAsync(cancellationToken);
+        var claude = snapshot.Claude;
         return new LimitsDto(
-            new ClaudeLimitsDto((double)(fiveHour?.UsedPercent ?? 0), (double)(sevenDay?.UsedPercent ?? 0), status),
-            new CodexLimitsDto(await reads.ProviderTokensSinceAsync("codex", today, cancellationToken)));
+            new ClaudeLimitsDto(
+                (double)((claude["five_hour"]?.UsedPercent ?? 0) / 100), (double)((claude["seven_day"]?.UsedPercent ?? 0) / 100),
+                DbValues.LimitStatus.ToDb(claude.Budget.Status)),
+            new CodexLimitsDto(snapshot.Codex.TokensToday));
     }
 }

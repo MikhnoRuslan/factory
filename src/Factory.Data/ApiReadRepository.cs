@@ -2,7 +2,7 @@ using Npgsql;
 
 namespace Factory.Data;
 
-/// <summary>Reads the Factory API needs on top of the step queue (T-021): tokens per step, tokens per provider, slots.</summary>
+/// <summary>Reads the Factory API needs on top of the step queue (T-021): tokens per step, log batches, active tasks, slots.</summary>
 public sealed class ApiReadRepository(NpgsqlDataSource dataSource)
 {
     /// <summary>All tokens (input, cache, output) each step run of a task used, over all its executions.</summary>
@@ -24,19 +24,6 @@ public sealed class ApiReadRepository(NpgsqlDataSource dataSource)
         }
 
         return tokens;
-    }
-
-    /// <summary>Tokens a provider (<c>claude</c>, <c>codex</c>) used since <paramref name="since"/>.</summary>
-    public async Task<long> ProviderTokensSinceAsync(string provider, DateTimeOffset since, CancellationToken cancellationToken = default)
-    {
-        await using var command = dataSource.CreateCommand(
-            """
-            SELECT coalesce(sum(input_tokens + cache_read_tokens + cache_write_tokens + output_tokens), 0)::bigint
-            FROM token_usage WHERE provider = @provider AND at >= @since
-            """);
-        command.Parameters.AddWithValue("provider", provider);
-        command.Parameters.AddWithValue("since", since);
-        return (long)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
     /// <summary>

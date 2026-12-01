@@ -36,6 +36,7 @@ public sealed partial class LiveEventsBridge(
     NpgsqlDataSource dataSource, ApiReadRepository reads, LiveEvents live, ILogger<LiveEventsBridge> logger) : BackgroundService
 {
     private static readonly TimeSpan Reconnect = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan LimitsRefresh = TimeSpan.FromMinutes(1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -60,7 +61,11 @@ public sealed partial class LiveEventsBridge(
 
                 while (!stoppingToken.IsCancellationRequested)
                 {
-                    await connection.WaitAsync(stoppingToken);
+                    // A pause ends when its window resets, which no notification says: the limits are re-read now and then.
+                    if (!await connection.WaitAsync(LimitsRefresh, stoppingToken))
+                    {
+                        await live.SendAsync(new LiveEventDto("limits_updated"), stoppingToken);
+                    }
                     while (pending.TryDequeue(out var notification))
                     {
                         await DispatchAsync(notification, stoppingToken);
