@@ -173,11 +173,14 @@ public sealed partial class WorkspaceJanitor(WorkspaceManager workspaces, TaskRe
 
 public static class AgentRunnerServiceCollectionExtensions
 {
-    /// <summary>Task worktrees under <paramref name="options"/>.Root and their cleanup; needs Factory DB registered.</summary>
+    /// <summary>
+    /// Task worktrees under <paramref name="options"/>.Root and their cleanup; needs Factory DB registered. Git uses the
+    /// registered <see cref="IGitCredentials"/> (the SCM gateway's), or the machine's credentials without one.
+    /// </summary>
     public static IServiceCollection AddFactoryWorkspaces(this IServiceCollection services, Func<IServiceProvider, WorkspaceOptions> options)
     {
         services.AddSingleton(options);
-        services.AddSingleton(provider => new WorkspaceManager(provider.GetRequiredService<WorkspaceOptions>()));
+        services.AddSingleton(provider => new WorkspaceManager(provider.GetRequiredService<WorkspaceOptions>(), provider.GetService<IGitCredentials>()));
         services.AddSingleton<TaskRepository>();
         services.AddSingleton<ProjectRepository>();
         services.AddSingleton<StepWorkspaces>();

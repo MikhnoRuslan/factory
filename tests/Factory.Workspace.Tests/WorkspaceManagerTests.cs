@@ -26,6 +26,94 @@ public sealed class WorkspaceManagerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Push_puts_the_task_branch_on_the_remote_and_overwrites_it_after_a_reset()
+    {
+        var workspace = await Manager.EnsureAsync(_git.Request(5), Ct);
+        await File.WriteAllTextAsync(Path.Combine(workspace.Path, "round1.cs"), "class Round1 {}", Ct);
+        var round1 = await Manager.CommitAsync(workspace, "factory: round 1", Ct);
+
+        Assert.Equal(round1, await Manager.PushAsync(workspace, Ct));
+        Assert.Equal(round1, await _git.RunAsync(_git.Origin, "rev-parse", "refs/heads/factory/5"));
+
+        // A retry rewrites the task branch; the next push replaces the remote one.
+        await Manager.ResetAsync(workspace, workspace.BaseCommit, Ct);
+        var retried = await Manager.CommitAsync(workspace, "factory: round 1, retried", Ct);
+
+        Assert.Equal(retried, await Manager.PushAsync(workspace, Ct));
+        Assert.Equal(retried, await _git.RunAsync(_git.Origin, "rev-parse", "refs/heads/factory/5"));
+    }
+
+    [Fact]
+    public async Task Fetch_and_push_get_the_credentials_for_the_remote_url()
+    {
+        // The project URL does not exist; only the environment from the credentials redirects git to the real remote,
+        // so the clone, the fetch and the push succeed only if every one of them gets it.
+        const string url = "https://example.invalid/acme/orders-api.git";
+        var credentials = new RedirectingCredentials(url, _git.Origin.Replace('\\', '/'));
+        var manager = new WorkspaceManager(new WorkspaceOptions { Root = _git.WorkspaceRoot }, credentials);
+
+        var workspace = await manager.EnsureAsync(new WorkspaceRequest(2, 9, url, "main"), Ct);
+        var commit = await manager.CommitAsync(workspace, "factory: round 1", Ct);
+        await manager.PushAsync(workspace, Ct);
+
+        Assert.Equal(commit, await _git.RunAsync(_git.Origin, "rev-parse", "refs/heads/factory/9"));
+        Assert.All(credentials.Asked, asked => Assert.Equal(url, asked));
+        Assert.True(credentials.Asked.Count >= 2);
+    }
+
+    [Fact]
+    public async Task Credentials_config_is_added_to_the_runtime_config_the_factory_already_has()
+    {
+        // A harmless key: other tests running at the same time see it too.
+        Environment.SetEnvironmentVariable("GIT_CONFIG_COUNT", "1");
+        Environment.SetEnvironmentVariable("GIT_CONFIG_KEY_0", "factory-test.inherited");
+        Environment.SetEnvironmentVariable("GIT_CONFIG_VALUE_0", "yes");
+        try
+        {
+            var config = new Dictionary<string, string> { ["factory-test.added"] = "also" };
+
+            var inherited = await _git.Git.RunAsync(_git.Root, ["config", "--get", "factory-test.inherited"], config, Ct);
+            var added = await _git.Git.RunAsync(_git.Root, ["config", "--get", "factory-test.added"], config, Ct);
+
+            Assert.Equal(("yes", "also"), (inherited, added));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("GIT_CONFIG_COUNT", null);
+            Environment.SetEnvironmentVariable("GIT_CONFIG_KEY_0", null);
+            Environment.SetEnvironmentVariable("GIT_CONFIG_VALUE_0", null);
+        }
+    }
+
+    [Fact]
+    public async Task Changed_project_url_is_used_for_the_next_fetch()
+    {
+        await Manager.EnsureAsync(_git.Request(1), Ct);
+        var moved = Path.Combine(_git.Root, "moved.git");
+        Directory.Move(_git.Origin, moved);
+
+        var workspace = await Manager.EnsureAsync(new WorkspaceRequest(1, 2, moved, "main"), Ct);
+
+        Assert.Equal(moved, await _git.RunAsync(_git.Root, "--git-dir", Manager.RepositoryPath(1), "config", "--get", "remote.origin.url"));
+        Assert.True(File.Exists(Path.Combine(workspace.Path, "README.md")));
+    }
+
+    private sealed class RedirectingCredentials(string url, string target) : IGitCredentials
+    {
+        public List<string> Asked { get; } = [];
+
+        public IReadOnlyDictionary<string, string> ConfigFor(string remoteUrl)
+        {
+            lock (Asked)
+            {
+                Asked.Add(remoteUrl);
+            }
+
+            return new Dictionary<string, string> { [$"url.{target}.insteadOf"] = url };
+        }
+    }
+
+    [Fact]
     public async Task New_task_starts_from_the_latest_default_branch()
     {
         await Manager.EnsureAsync(_git.Request(1), Ct);

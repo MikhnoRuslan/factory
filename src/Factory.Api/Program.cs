@@ -1,6 +1,7 @@
 using Factory.AgentRunner;
 using Factory.Api.Startup;
 using Factory.Orchestrator;
+using Factory.Scm;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -24,6 +25,7 @@ builder.Services.AddSingleton<IToolProbe, ProcessToolProbe>();
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(FactoryStartup.ResolveConnectionString(builder.Configuration)));
 
 builder.Services.AddFactoryOrchestrator();
+builder.Services.AddFactoryScm();
 builder.Services.AddFactoryWorkspaces(provider =>
 {
     var factory = provider.GetRequiredService<IOptions<FactoryOptions>>().Value;

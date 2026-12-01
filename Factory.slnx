@@ -17,6 +17,7 @@
     <Project Path="tests/Factory.Orchestrator.Tests/Factory.Orchestrator.Tests.csproj" />
     <Project Path="tests/Factory.Workspace.Tests/Factory.Workspace.Tests.csproj" />
     <Project Path="tests/Factory.AgentRunner.Tests/Factory.AgentRunner.Tests.csproj" />
+    <Project Path="tests/Factory.Scm.Tests/Factory.Scm.Tests.csproj" />
     <Project Path="tests/Factory.Testing/Factory.Testing.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">

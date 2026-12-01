@@ -41,10 +41,14 @@ public sealed partial class WorkspaceManager
     private readonly WorkspaceOptions _options;
     private readonly string _root;
     private readonly GitRunner _git;
+    private readonly IGitCredentials? _credentials;
 
-    public WorkspaceManager(WorkspaceOptions options)
+    /// <param name="options">Where the repositories and worktrees live, and how the factory commits.</param>
+    /// <param name="credentials">Credentials for fetch and push; null means the machine's own git credentials.</param>
+    public WorkspaceManager(WorkspaceOptions options, IGitCredentials? credentials = null)
     {
         _options = options;
+        _credentials = credentials;
         _root = Path.GetFullPath(options.Root);
         _git = new GitRunner(options.GitCommand);
 
@@ -124,7 +128,7 @@ public sealed partial class WorkspaceManager
             if (!await CommitExistsAsync(repository, baseCommit, cancellationToken))
             {
                 // A cache older than the stored base: get it from the remote first.
-                await GitDirAsync(repository, cancellationToken, "fetch", "--quiet", "origin");
+                await RemoteAsync(repository, cancellationToken, "fetch", "--quiet", "origin");
             }
 
             await GitDirAsync(repository, cancellationToken, "worktree", "add", "--quiet", "-b", branch, partial, baseCommit);
@@ -155,6 +159,22 @@ public sealed partial class WorkspaceManager
             "commit", "--allow-empty", "--no-verify", "--quiet", "-m", message,
         ], cancellationToken);
         return await HeadAsync(workspace, cancellationToken);
+    }
+
+    /// <summary>
+    /// Pushes the task branch to the remote and returns the pushed commit. The remote branch <c>factory/&lt;task&gt;</c>
+    /// belongs to the factory and is overwritten: a retry or a taken round rewrites the task branch. Local pre-push
+    /// hooks do not run.
+    /// </summary>
+    public async Task<string> PushAsync(TaskWorkspace workspace, CancellationToken cancellationToken = default)
+    {
+        var repository = RepositoryPath(workspace.ProjectId);
+        var reference = $"refs/heads/{workspace.Branch}";
+        await using var repositoryLock = await LockRepositoryAsync(workspace.ProjectId, cancellationToken);
+        var commit = await GitDirAsync(repository, cancellationToken, "rev-parse", "--verify", "--end-of-options", $"{reference}^{{commit}}");
+        // The resolved commit, not the branch: a commit or reset in between cannot make the push differ from the result.
+        await RemoteAsync(repository, cancellationToken, "push", "--quiet", "--no-verify", "origin", $"+{commit}:{reference}");
+        return commit;
     }
 
     /// <summary>
@@ -228,20 +248,26 @@ public sealed partial class WorkspaceManager
     }
 
     /// <summary>
-    /// Creates the project's bare repository, or recreates one that is not a valid repository (an empty folder, a
-    /// clone killed half-way). Branches of the remote land in <c>refs/remotes/origin/*</c> only: a branch named like a
-    /// task branch on the remote never becomes a local task branch.
-    /// </summary>
-    /// <summary>
     /// Files the factory writes into a worktree and never commits: the step's context package and the generated
     /// compose copy (ADR-0007, ADR-0013). Listed in the repository's own exclude file, shared by all its worktrees.
     /// </summary>
     public const string RunFolder = ".factory-run";
 
+    /// <summary>
+    /// Creates the project's bare repository, or recreates one that is not a valid repository (an empty folder, a
+    /// clone killed half-way). Branches of the remote land in <c>refs/remotes/origin/*</c> only: a branch named like a
+    /// task branch on the remote never becomes a local task branch.
+    /// </summary>
     private async Task EnsureRepositoryAsync(string repository, string repoUrl, CancellationToken cancellationToken)
     {
         if (await IsRepositoryAsync(repository, cancellationToken))
         {
+            // The project's URL may have changed since the clone (a moved or renamed repository).
+            if (await RemoteUrlAsync(repository, cancellationToken) != repoUrl)
+            {
+                await GitDirAsync(repository, cancellationToken, "remote", "set-url", "--", "origin", repoUrl);
+            }
+
             await EnsureExcludedAsync(repository, cancellationToken);
             return;
         }
@@ -254,7 +280,7 @@ public sealed partial class WorkspaceManager
         await GitDirAsync(partial, cancellationToken, "config", "core.longpaths", "true");
         await GitDirAsync(partial, cancellationToken, "remote", "add", "--", "origin", repoUrl);
         await GitDirAsync(partial, cancellationToken, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
-        await GitDirAsync(partial, cancellationToken, "fetch", "--quiet", "origin");
+        await RemoteAsync(partial, cancellationToken, "fetch", "--quiet", "origin");
         Directory.Move(partial, repository);
         await EnsureExcludedAsync(repository, cancellationToken);
     }
@@ -279,7 +305,7 @@ public sealed partial class WorkspaceManager
     /// <summary>Fetches and returns the default branch's commit; the caller holds the repository lock.</summary>
     private async Task<string> FetchBaseAsync(string repository, string defaultBranch, CancellationToken cancellationToken)
     {
-        await GitDirAsync(repository, cancellationToken, "fetch", "--prune", "--quiet", "origin");
+        await RemoteAsync(repository, cancellationToken, "fetch", "--prune", "--quiet", "origin");
         return await GitDirAsync(repository, cancellationToken, "rev-parse", "--verify", "--end-of-options", $"refs/remotes/origin/{defaultBranch}^{{commit}}");
     }
 
@@ -324,6 +350,20 @@ public sealed partial class WorkspaceManager
 
     private Task<string> GitDirAsync(string repository, CancellationToken cancellationToken, params string[] arguments) =>
         _git.RunAsync(_root, ["--git-dir", repository, .. arguments], cancellationToken);
+
+    /// <summary>A git command that talks to origin, with the credentials for origin's URL as the repository has it.</summary>
+    private async Task<string> RemoteAsync(string repository, CancellationToken cancellationToken, params string[] arguments)
+    {
+        var url = await RemoteUrlAsync(repository, cancellationToken);
+        var config = url is null ? null : _credentials?.ConfigFor(url);
+        return await _git.RunAsync(_root, ["--git-dir", repository, .. arguments], config, cancellationToken);
+    }
+
+    private async Task<string?> RemoteUrlAsync(string repository, CancellationToken cancellationToken)
+    {
+        var result = await _git.TryRunAsync(_root, ["--git-dir", repository, "config", "--get", "remote.origin.url"], cancellationToken);
+        return result.ExitCode == 0 ? result.Output.Trim() : null;
+    }
 
     /// <summary>A branch name from the project settings: a valid ref name, never an option or a revision expression.</summary>
     private async Task RequireBranchNameAsync(string branch, CancellationToken cancellationToken)

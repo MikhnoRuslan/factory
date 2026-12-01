@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 
 namespace Factory.Workspace;
@@ -23,15 +24,26 @@ public sealed class GitRunner(string executable = "git", TimeSpan? timeout = nul
     private readonly TimeSpan _timeout = timeout ?? TimeSpan.FromMinutes(10);
 
     /// <summary>Runs git and throws <see cref="GitException"/> on a non-zero exit; returns trimmed standard output.</summary>
-    public async Task<string> RunAsync(string workingDirectory, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    public Task<string> RunAsync(string workingDirectory, IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
+        RunAsync(workingDirectory, arguments, null, cancellationToken);
+
+    /// <summary>
+    /// Same, with extra git configuration for this git process only (credentials of a remote). It is passed in
+    /// <c>GIT_CONFIG_*</c> variables after the ones the factory process already has, so those still apply, and never
+    /// appears on the command line.
+    /// </summary>
+    public async Task<string> RunAsync(string workingDirectory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? config, CancellationToken cancellationToken)
     {
-        var result = await TryRunAsync(workingDirectory, arguments, cancellationToken);
+        var result = await TryRunAsync(workingDirectory, arguments, config, cancellationToken);
         return result.ExitCode == 0
             ? result.Output.Trim()
             : throw new GitException(string.Join(' ', arguments), result.ExitCode, result.Error);
     }
 
-    public async Task<GitResult> TryRunAsync(string workingDirectory, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    public Task<GitResult> TryRunAsync(string workingDirectory, IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
+        TryRunAsync(workingDirectory, arguments, null, cancellationToken);
+
+    public async Task<GitResult> TryRunAsync(string workingDirectory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? config, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var startInfo = new ProcessStartInfo(executable)
@@ -49,6 +61,22 @@ public sealed class GitRunner(string executable = "git", TimeSpan? timeout = nul
         // Never wait for a password: a missing credential must fail, not hang the worker.
         startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
         startInfo.Environment["GCM_INTERACTIVE"] = "never";
+        if (config is { Count: > 0 })
+        {
+            var count = startInfo.Environment.TryGetValue("GIT_CONFIG_COUNT", out var existing)
+                && int.TryParse(existing, NumberStyles.None, CultureInfo.InvariantCulture, out var inherited)
+                    ? inherited
+                    : 0;
+            foreach (var (key, value) in config)
+            {
+                startInfo.Environment[$"GIT_CONFIG_KEY_{count}"] = key;
+                startInfo.Environment[$"GIT_CONFIG_VALUE_{count}"] = value;
+                count++;
+            }
+
+            startInfo.Environment["GIT_CONFIG_COUNT"] = count.ToString(CultureInfo.InvariantCulture);
+        }
+
         foreach (var argument in arguments)
         {
             startInfo.ArgumentList.Add(argument);
@@ -100,6 +128,18 @@ public sealed class GitRunner(string executable = "git", TimeSpan? timeout = nul
             throw new GitException(string.Join(' ', arguments), -1, $"did not finish in {_timeout.TotalMinutes:0.#} min");
         }
     }
+}
+
+/// <summary>
+/// Credentials for git talking to a remote (fetch, push), given to each such git process as runtime configuration in
+/// its environment: never in the remote URL, the repository config or the worktree, so agents working in a worktree do
+/// not see them. The SCM gateway provides them from the factory's own secrets (ADR-0013); without them git uses
+/// whatever credentials the machine has.
+/// </summary>
+public interface IGitCredentials
+{
+    /// <summary>Git configuration (key → value) for working with <paramref name="remoteUrl"/>; empty when the factory has none for it.</summary>
+    IReadOnlyDictionary<string, string> ConfigFor(string remoteUrl);
 }
 
 /// <summary>
