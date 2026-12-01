@@ -114,6 +114,7 @@ public static class DbValues
         [Domain.Pipeline.StepKind.Critic] = "critic",
         [Domain.Pipeline.StepKind.Judge] = "judge",
         [Domain.Pipeline.StepKind.Acceptance] = "acceptance",
+        [Domain.Pipeline.StepKind.ReleaseNotes] = "release_notes",
         [Domain.Pipeline.StepKind.Publish] = "publish",
         [Domain.Pipeline.StepKind.Custom] = "custom",
     });

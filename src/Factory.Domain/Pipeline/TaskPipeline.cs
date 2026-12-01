@@ -7,7 +7,7 @@ namespace Factory.Domain.Pipeline;
 /// </summary>
 /// <remarks>
 /// <para>The forward line is Refinement → Planning → Plan approval → Implement → Write tests → Critic → Acceptance →
-/// Publish. Each built-in step is followed by the custom steps anchored to it, in profile order.</para>
+/// Release notes → Publish; Release notes goes with Publish PR. Each built-in step is followed by the custom steps anchored to it, in profile order.</para>
 /// <para>Custom steps run only when their anchor completes successfully and the route moves on along the line: never
 /// on a loop back (a new critic round, a fix). Custom steps after Critic run only when the critic accepts, not on the
 /// way to the judge; custom steps after Judge run only when the judge picked a round; custom steps after Plan approval
@@ -22,7 +22,7 @@ public sealed class TaskPipeline
     private static readonly StepKind[] Line =
     [
         StepKind.Refinement, StepKind.Planning, StepKind.PlanApproval, StepKind.Implement, StepKind.WriteTests,
-        StepKind.Critic, StepKind.Judge, StepKind.Acceptance, StepKind.Publish,
+        StepKind.Critic, StepKind.Judge, StepKind.Acceptance, StepKind.ReleaseNotes, StepKind.Publish,
     ];
 
     private readonly PipelineOptions _options;
@@ -159,7 +159,7 @@ public sealed class TaskPipeline
                 ? Advance(completed, state)
                 : FailedFix(state, "acceptance failed"),
 
-            StepKind.Publish => Advance(completed, Expect(completed, verdict, state, StepVerdict.Done)),
+            StepKind.ReleaseNotes or StepKind.Publish => Advance(completed, Expect(completed, verdict, state, StepVerdict.Done)),
 
             _ => throw new ArgumentException($"{completed} is not a step that completes.", nameof(completed)),
         };
@@ -331,7 +331,7 @@ public sealed class TaskPipeline
         StepKind.WriteTests => options.WriteTests,
         StepKind.Critic => options.Critic,
         StepKind.Judge => options.Judge,
-        StepKind.Publish => options.Publish,
+        StepKind.ReleaseNotes or StepKind.Publish => options.Publish,
         _ => true,
     };
 

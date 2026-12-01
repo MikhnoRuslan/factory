@@ -18,7 +18,7 @@ public sealed class CustomStepTests
         var route = Simulate(pipeline, TaskSource.Jira);
 
         Assert.Equal(
-            [Refinement, Planning, Implement, Custom("lint"), Custom("format"), WriteTests, Critic, Acceptance, Custom("smoke"), Publish],
+            [Refinement, Planning, Implement, Custom("lint"), Custom("format"), WriteTests, Critic, Acceptance, Custom("smoke"), ReleaseNotes, Publish],
             route.Path);
     }
 
@@ -41,7 +41,7 @@ public sealed class CustomStepTests
 
         Assert.Equal(
             [Critic, Implement, WriteTests, Critic, Custom("notify"), Acceptance],
-            route.Path.SkipWhile(s => s != Critic).TakeWhile(s => s != Publish));
+            route.Path.SkipWhile(s => s != Critic).TakeWhile(s => s != ReleaseNotes));
     }
 
     [Fact]
@@ -155,7 +155,7 @@ public sealed class CustomStepTests
         });
 
         Assert.Equal(
-            [Refinement, Planning, PlanApproval, Implement, Custom("lint"), WriteTests, Judge, Custom("explain"), Acceptance, Publish],
+            [Refinement, Planning, PlanApproval, Implement, Custom("lint"), WriteTests, Judge, Custom("explain"), Acceptance, ReleaseNotes, Publish],
             pipeline.Steps);
     }
 

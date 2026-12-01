@@ -90,6 +90,12 @@ public sealed partial class AcceptanceRunner(
                     : AcceptanceRunResult.Lost;
             }
 
+            // Without Publish PR the task ends with its branch on the remote (branch_ready): nothing later pushes it.
+            if (report.Passed && !profile.Steps.Publish.Enabled)
+            {
+                await workspaces.PushAsync(workspace, lost.Token);
+            }
+
             var result = new JsonObject
             {
                 ["passed"] = report.Passed,

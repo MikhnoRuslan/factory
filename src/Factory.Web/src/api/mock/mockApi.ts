@@ -33,10 +33,10 @@ import { projectNameError } from '../../domain/project'
 import { anchorsOf } from '../../domain/profile'
 import { FactoryApiError } from '../errors'
 
-const STEP_KINDS: StepKind[] = ['refinement', 'planning', 'plan_approval', 'implement', 'write_tests', 'critic', 'judge', 'acceptance', 'publish', 'custom']
+const STEP_KINDS: StepKind[] = ['refinement', 'planning', 'plan_approval', 'implement', 'write_tests', 'critic', 'judge', 'acceptance', 'release_notes', 'publish', 'custom']
 
 /** Ticks (seconds in live mode) a step takes before the simulation completes it. */
-const STEP_TICKS: Partial<Record<StepKind, number>> = { implement: 18, write_tests: 10, critic: 9, acceptance: 22, publish: 4 }
+const STEP_TICKS: Partial<Record<StepKind, number>> = { implement: 18, write_tests: 10, critic: 9, acceptance: 22, release_notes: 3, publish: 4 }
 
 export interface MockOptions {
   /** Delay of simulated agent work in ms (refinement, planning). Tests set it to 0. */
@@ -715,8 +715,11 @@ export class MockFactoryApi implements FactoryApi {
         this.startStep(t, 'acceptance', { fix: s.fix })
         break
       case 'acceptance':
-        if (enabled('publish')) this.startStep(t, 'publish', {})
+        if (enabled('publish')) this.startStep(t, 'release_notes', {})
         else this.finish(t, 'done', 'branch_ready') // no PR: the branch is pushed for a human to take over
+        break
+      case 'release_notes':
+        this.startStep(t, 'publish', {})
         break
       case 'publish': {
         const merge = this.profiles[t.projectId]?.release.merge ?? 'pr_only'
@@ -733,11 +736,11 @@ export class MockFactoryApi implements FactoryApi {
   private startStep(t: Task, kind: StepKind, extra: { round?: number; fix?: number }, message?: string) {
     const names: Record<StepKind, string> = {
       refinement: 'Refinement', planning: 'Planning', plan_approval: 'Plan approval', implement: 'Implement', write_tests: 'Write tests',
-      critic: 'Critic', judge: 'Judge', acceptance: 'Acceptance', publish: 'Publish PR', custom: 'Custom step',
+      critic: 'Critic', judge: 'Judge', acceptance: 'Acceptance', release_notes: 'Release notes', publish: 'Publish PR', custom: 'Custom step',
     }
     const executor: Record<StepKind, StepRun['executor']> = {
       refinement: 'claude', planning: 'claude', plan_approval: 'human', implement: 'claude', write_tests: 'claude',
-      critic: 'codex', judge: 'codex', acceptance: 'tool', publish: 'tool', custom: 'claude',
+      critic: 'codex', judge: 'codex', acceptance: 'tool', release_notes: 'claude', publish: 'tool', custom: 'claude',
     }
     const model = this.profiles[t.projectId]?.steps.find((x) => x.kind === kind)?.model
     const step: StepRun = { ...this.newStep(kind, names[kind], executor[kind], model), ...extra }
@@ -976,6 +979,7 @@ function randomToolLine(kind: StepKind) {
     write_tests: ['Write tests/…/ServiceTests.cs', 'Bash dotnet test --filter New'],
     critic: ['exec git diff base..HEAD', 'exec rg "public" src', 'checking item 2 against the plan'],
     acceptance: ['stryker: 12/79 mutants checked', 'integration: 140/386', 'semgrep ci: 0 findings'],
+    release_notes: ['Read .factory-run/context/diff.patch', 'Read .factory-run/skills/commit-and-pr/SKILL.md'],
     publish: ['push factory/<task>', 'opening the PR'],
     refinement: ['Read README.md', 'Grep "Controller" src'],
     planning: ['Read src/Program.cs', 'Glob **/*Options.cs'],

@@ -109,6 +109,7 @@ dotnet format --verify-no-changes     # проверка стиля, как в C
 | `Factory:Scm:GitHub:Token` | — (`factory.ps1` берёт `gh auth token`) | Токен GitHub для API и git по HTTPS: fine-grained, Contents и Pull requests на запись, Metadata на чтение. Без него git работает с учётными данными машины, PR не открываются |
 | `Factory:Scm:GitHub:Host`, `ApiUrl` | `github.com`, `https://api.github.com/` | Для GitHub Enterprise Server: свой хост и `https://<host>/api/v3/` |
 | `Factory:Scm:GitHub:MergeMethod` | `Squash` | Способ merge при `merge: auto_merge`: `Merge`, `Squash`, `Rebase`; репозиторий должен его разрешать |
+| `Factory:Url` | — | Адрес UI фабрики, который открывают люди (`http://localhost:5180`): PR ссылается на свою задачу. Без него ссылки нет |
 | `ConnectionStrings:FactoryDb` | база из `compose.yml` (порт 55433) | В режиме `Server` обязательна |
 
 Верхняя граница версии CLI — защита от смены формата стрима: новую major-версию сначала проверяем, потом поднимаем `MaxVersion`.

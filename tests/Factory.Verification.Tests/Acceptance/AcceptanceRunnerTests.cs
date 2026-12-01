@@ -109,7 +109,7 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
     }
 
     [Fact]
-    public async Task Passing_acceptance_stores_the_report_and_moves_the_task_to_release()
+    public async Task Passing_acceptance_stores_the_report_and_moves_the_task_on_to_the_release_notes()
     {
         var id = await TaskAtAcceptanceAsync(await ProjectAsync());
 
@@ -119,7 +119,7 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
         Assert.Equal((0, true), (report.Iteration, report.Passed));
         using var json = JsonDocument.Parse(report.ReportJson);
         Assert.Contains("### Acceptance passed (run 1)", json.RootElement.GetProperty("markdown").GetString(), StringComparison.Ordinal);
-        Assert.Equal(StepKind.Publish, (await _actions.ListStepRunsAsync(id, Ct))[^1].Step.Kind);
+        Assert.Equal(StepKind.ReleaseNotes, (await _actions.ListStepRunsAsync(id, Ct))[^1].Step.Kind);
     }
 
     [Fact]
@@ -204,6 +204,19 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
     }
 
     [Fact]
+    public async Task Without_publish_pr_a_passed_acceptance_pushes_the_branch_and_ends_the_task_branch_ready()
+    {
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync(publish: false));
+
+        Assert.Equal(AcceptanceRunResult.Passed, await RunAcceptanceAsync());
+
+        var task = (await _tasks.GetAsync(id, Ct))!;
+        Assert.Equal((FactoryTaskStatus.Done, TaskOutcome.BranchReady), (task.Status, task.Outcome));
+        var pushed = await _git.RunAsync(_root, ["--git-dir", _origin, "rev-parse", $"refs/heads/{task.Branch}"], Ct);
+        Assert.Equal(await _git.RunAsync(_root, ["--git-dir", Path.Combine(_root, "factory", "repos", $"{task.ProjectId}.git"), "rev-parse", $"refs/heads/{task.Branch}"], Ct), pushed);
+    }
+
+    [Fact]
     public async Task Acceptance_that_cannot_run_is_retried_not_sent_to_a_fix()
     {
         // Neither the profile nor the repository's stack names a build command.
@@ -223,15 +236,16 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
         return await _runner.RunAsync(claim, "acceptance", Ct);
     }
 
-    private async Task<long> ProjectAsync(string? build = "echo ok", int maxFixes = 3, string? integrationLog = null)
+    private async Task<long> ProjectAsync(string? build = "echo ok", int maxFixes = 3, string? integrationLog = null, bool publish = true)
     {
         var buildLine = build is null ? "" : $"  build: \"{build.Replace("\"", "\\\"", StringComparison.Ordinal)}\"\n";
         var integration = integrationLog is null
             ? "{ enabled: false }"
             : $"{{ command: \"pwsh -NoProfile -NonInteractive -File integration.ps1 -Results {{results}} -Log {integrationLog.Replace('\\', '/')}\" }}";
+        var steps = publish ? "" : "steps:\n  publish: { enabled: false }\n";
         var yaml = $"""
             version: 1
-            environment:
+            {steps}environment:
               restore: echo ok
             {buildLine}acceptance:
               max_fixes: {maxFixes}

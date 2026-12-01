@@ -174,6 +174,9 @@ public sealed record StepsSettings
     public required CriticSettings Critic { get; init; }
     public required StepSettings Judge { get; init; }
     public SwitchSettings Acceptance { get; init; } = new();
+
+    /// <summary>Model of the commit and pull request text; runs whenever Publish PR does, it has no switch of its own.</summary>
+    public required StepSettings ReleaseNotes { get; init; }
     public SwitchSettings Publish { get; init; } = new();
 }
 

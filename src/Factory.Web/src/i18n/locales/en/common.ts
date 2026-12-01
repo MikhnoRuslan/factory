@@ -58,7 +58,7 @@ export const common = {
     publish: 'PR',
   },
   queue: { no_free_slot: 'no free slot {{running}}/{{capacity}}', waiting_for_slot: 'waiting for a free slot' },
-  stepName: { refinement: 'Refinement', planning: 'Planning', plan_approval: 'Plan approval', implement: 'Implement', write_tests: 'Write tests', critic: 'Critic', judge: 'Judge', acceptance: 'Acceptance', publish: 'Publish PR', humanDecision: 'Human decision' },
+  stepName: { refinement: 'Refinement', planning: 'Planning', plan_approval: 'Plan approval', implement: 'Implement', write_tests: 'Write tests', critic: 'Critic', judge: 'Judge', acceptance: 'Acceptance', release_notes: 'Release notes', publish: 'Publish PR', humanDecision: 'Human decision' },
   stepInfo: {
     refinement: 'Reads the task and the code, asks clarifying questions and writes a spec.',
     planning: 'Claude drafts the implementation plan; Codex proposes an alternative.',
@@ -68,6 +68,7 @@ export const common = {
     critic: 'Codex reviews the diff against the plan; a reject sends the task back to Implement, up to the round limit.',
     judge: 'When the critic still rejects after the last round, Codex picks the best round or stops for a human.',
     acceptance: 'Runs the gates below in an isolated environment; failures that also happen on main do not block.',
+    release_notes: 'Writes the commit message and the PR text by the factory\'s built-in skill and the project\'s own rules. Runs only with Publish PR.',
     publish: 'Pushes the branch and opens a PR in GitHub or Bitbucket. Off: the task ends with a pushed branch and no PR.',
     humanDecision: 'A human resolved a STOP.',
     customAgent: 'Custom project step: an agent runs with its own prompt.',

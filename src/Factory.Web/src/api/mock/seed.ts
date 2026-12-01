@@ -25,6 +25,7 @@ export const defaultSteps = (): StepSetting[] => [
   { kind: 'critic', name: 'Critic', fundamental: false, enabled: true, executor: 'codex', model: 'gpt-6.2-sol', effort: 'high' },
   { kind: 'judge', name: 'Judge', fundamental: false, enabled: true, executor: 'codex', model: 'gpt-6.2-astra', effort: 'xhigh' },
   { kind: 'acceptance', name: 'Acceptance (tests + security)', fundamental: true, enabled: true, executor: 'tool' },
+  { kind: 'release_notes', name: 'Release notes', fundamental: true, enabled: true, executor: 'claude', model: 'haiku-5.5', effort: 'low' },
   { kind: 'publish', name: 'Publish PR', fundamental: false, enabled: true, executor: 'tool' },
 ]
 

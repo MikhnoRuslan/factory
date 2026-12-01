@@ -11,7 +11,7 @@ describe('stages', () => {
     const grouped = STAGES.flatMap((s) => stageRows(profile, s).map((r) => (r.type === 'builtin' ? r.step.kind : '')))
     expect(grouped).toEqual(profile.steps.map((s) => s.kind))
     expect(stageOf('plan_approval')).toBe('preparation')
-    expect(anchorsOf('release')).toEqual(['publish'])
+    expect(anchorsOf('release')).toEqual(['release_notes', 'publish'])
   })
 
   it('custom steps appear right after their anchor, in the order they were added', () => {
@@ -24,6 +24,6 @@ describe('stages', () => {
   it('a custom step anchored outside its stage still shows in its stage', () => {
     const profile = defaultProfile('p', 'pr_only', 2)
     profile.customSteps = [custom({ stage: 'release', after: 'implement' })]
-    expect(stageRows(profile, 'release').map((r) => r.type)).toEqual(['builtin', 'custom'])
+    expect(stageRows(profile, 'release').map((r) => r.type)).toEqual(['builtin', 'builtin', 'custom'])
   })
 })

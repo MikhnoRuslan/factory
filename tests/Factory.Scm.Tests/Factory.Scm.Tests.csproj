@@ -2,6 +2,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Factory.Scm\Factory.Scm.csproj" />
+    <ProjectReference Include="..\Factory.Testing\Factory.Testing.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql" />
   </ItemGroup>
 
 </Project>

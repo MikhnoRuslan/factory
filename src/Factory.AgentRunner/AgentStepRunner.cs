@@ -283,6 +283,7 @@ public sealed class AgentStepRunner(
             StepKind.WriteTests => steps.WriteTests,
             StepKind.Critic => steps.Critic,
             StepKind.Judge => steps.Judge,
+            StepKind.ReleaseNotes => steps.ReleaseNotes,
             _ => null,
         };
         var custom = step.IsCustom ? profile.CustomSteps.FirstOrDefault(c => c.Name == step.CustomId)?.Timeout : null;

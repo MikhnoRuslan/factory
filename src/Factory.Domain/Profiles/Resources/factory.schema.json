@@ -128,6 +128,16 @@
         },
         "judge": { "$ref": "#/$defs/agentStep" },
         "acceptance": { "$ref": "#/$defs/switch" },
+        "release_notes": {
+          "description": "Commit message and pull request text before Publish PR; runs with Publish PR, no switch of its own (ADR-0014).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "model": { "$ref": "#/$defs/model" },
+            "effort": { "$ref": "#/$defs/effort" },
+            "timeout": { "$ref": "#/$defs/duration" }
+          }
+        },
         "publish": { "$ref": "#/$defs/switch" }
       }
     },
