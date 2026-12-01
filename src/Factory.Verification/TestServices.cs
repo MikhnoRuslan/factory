@@ -47,6 +47,21 @@ public sealed partial record VerificationOptions
 
     public TimeSpan EngineCommandTimeout { get; init; } = TimeSpan.FromMinutes(2);
 
+    /// <summary>Unit, property and lint gates.</summary>
+    public TimeSpan TestTimeout { get; init; } = TimeSpan.FromMinutes(20);
+
+    /// <summary>Integration tests took 19 minutes on a real project (PoC-4).</summary>
+    public TimeSpan IntegrationTimeout { get; init; } = TimeSpan.FromMinutes(60);
+
+    /// <summary>Stryker on one project took about 3 minutes (PoC-4); a solution takes longer.</summary>
+    public TimeSpan MutationTimeout { get; init; } = TimeSpan.FromMinutes(60);
+
+    /// <summary>How long a task waits for another one computing the baseline of the same base commit.</summary>
+    public TimeSpan BaselineLockTimeout { get; init; } = TimeSpan.FromHours(2);
+
+    /// <summary>Holds the baseline cache (<c>baselines/</c>).</summary>
+    public string? DataDirectory { get; init; }
+
     /// <summary>A stable instance id for an installation: derived from its data folder.</summary>
     public static string InstanceOf(string dataDirectory) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(dataDirectory).ToLowerInvariant())))[..8];

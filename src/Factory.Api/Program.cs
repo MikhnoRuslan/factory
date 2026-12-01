@@ -33,6 +33,7 @@ builder.Services.AddFactoryVerification(provider =>
     return new VerificationOptions
     {
         Instance = VerificationOptions.InstanceOf(factory.DataDirectory),
+        DataDirectory = factory.DataDirectory,
         ContainerCommand = factory.ContainerEngine.Command,
     };
 });

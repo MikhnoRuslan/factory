@@ -139,6 +139,64 @@ public sealed partial class WorkspaceManager
         return new TaskWorkspace(request.ProjectId, request.TaskId, path, branch, baseCommit);
     }
 
+    /// <summary>
+    /// A detached worktree of <paramref name="commit"/> (<c>worktrees/&lt;project&gt;/base-&lt;commit&gt;</c>), for the
+    /// acceptance baseline on a task's base commit. Callers hold <see cref="LockBaseAsync"/> and remove it with
+    /// <see cref="RemoveBaseAsync"/> when done; it is never committed to. Its task id is 0.
+    /// </summary>
+    public async Task<TaskWorkspace> EnsureBaseAsync(long projectId, string repoUrl, string commit, CancellationToken cancellationToken = default)
+    {
+        RequireCommit(commit);
+        var path = BasePath(projectId, commit);
+        var repository = RepositoryPath(projectId);
+        await using var repositoryLock = await LockRepositoryAsync(projectId, cancellationToken);
+        await EnsureRepositoryAsync(repository, repoUrl, cancellationToken);
+        if (!await IsWorktreeOfAsync(path, repository, cancellationToken))
+        {
+            if (!await CommitExistsAsync(repository, commit, cancellationToken))
+            {
+                await RemoteAsync(repository, cancellationToken, "fetch", "--quiet", "origin");
+            }
+
+            await RemoveWorktreeAsync(repository, path, cancellationToken);
+            var partial = path + ".partial";
+            await RemoveWorktreeAsync(repository, partial, cancellationToken);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await GitDirAsync(repository, cancellationToken, "worktree", "add", "--quiet", "--detach", partial, commit);
+            await GitDirAsync(repository, cancellationToken, "worktree", "move", partial, path);
+        }
+
+        return new TaskWorkspace(projectId, 0, path, "", commit);
+    }
+
+    /// <summary>
+    /// The lock of a base commit's worktree: one baseline run per commit at a time, across processes. A baseline can
+    /// take as long as the project's tests, so the caller says how long to wait.
+    /// </summary>
+    public async Task<IAsyncDisposable> LockBaseAsync(long projectId, string commit, TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        var locks = Path.Combine(_root, "locks");
+        Directory.CreateDirectory(locks);
+        return await RepositoryLock.AcquireAsync(Path.Combine(locks, $"base-{Id(projectId)}-{RequireCommit(commit)}.lock"), timeout, cancellationToken);
+    }
+
+    public async Task RemoveBaseAsync(long projectId, string commit, CancellationToken cancellationToken = default)
+    {
+        var path = BasePath(projectId, commit);
+        await using var repositoryLock = await LockRepositoryAsync(projectId, cancellationToken);
+        var repository = RepositoryPath(projectId);
+        if (await IsRepositoryAsync(repository, cancellationToken))
+        {
+            await RemoveWorktreeAsync(repository, path, cancellationToken);
+        }
+        else
+        {
+            DeleteDirectory(path);
+        }
+    }
+
+    private string BasePath(long projectId, string commit) => Path.Combine(_root, "worktrees", Id(projectId), $"base-{RequireCommit(commit)}");
+
     /// <summary>The commit the worktree is on; a step records it before it starts.</summary>
     public Task<string> HeadAsync(TaskWorkspace workspace, CancellationToken cancellationToken = default) =>
         _git.RunAsync(workspace.Path, ["rev-parse", "HEAD"], cancellationToken);
@@ -300,7 +358,15 @@ public sealed partial class WorkspaceManager
 
     /// <summary>The change between two commits as a patch; <paramref name="to"/> null means the worktree's HEAD.</summary>
     public Task<string> DiffAsync(TaskWorkspace workspace, string from, string? to = null, CancellationToken cancellationToken = default) =>
-        _git.RunAsync(workspace.Path, ["diff", "--no-color", "--no-ext-diff", RequireCommit(from), to is null ? "HEAD" : RequireCommit(to), "--", ".", $":(exclude){RunFolder}"], cancellationToken);
+        DiffAsync(workspace, from, to, null, cancellationToken);
+
+    /// <summary>Same, with <paramref name="unified"/> lines of context (0: only the changed lines, for line-level gates).</summary>
+    public Task<string> DiffAsync(TaskWorkspace workspace, string from, string? to, int? unified, CancellationToken cancellationToken = default) =>
+        _git.RunAsync(workspace.Path,
+        [
+            "diff", "--no-color", "--no-ext-diff", .. unified is { } lines ? new[] { $"-U{lines.ToString(CultureInfo.InvariantCulture)}" } : [],
+            RequireCommit(from), to is null ? "HEAD" : RequireCommit(to), "--", ".", $":(exclude){RunFolder}",
+        ], cancellationToken);
 
     /// <summary>Fetches and returns the default branch's commit; the caller holds the repository lock.</summary>
     private async Task<string> FetchBaseAsync(string repository, string defaultBranch, CancellationToken cancellationToken)

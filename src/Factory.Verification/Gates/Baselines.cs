@@ -1,0 +1,132 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Factory.Domain;
+using Factory.Domain.Profiles;
+using Factory.Workspace;
+
+namespace Factory.Verification.Gates;
+
+/// <summary>A run of the test gates on a base commit: how its environment was prepared and what each gate said.</summary>
+public sealed record BaselineRun(Baseline Baseline, PreparationStatus Preparation, string? PreparationError, IReadOnlyList<GateResult> Gates);
+
+/// <summary>
+/// The baseline of a base commit (ADR-0011, PoC-4): the test gates on a clean worktree of that commit, so failures that
+/// were there before the task do not block it. Cached per commit and per the profile's environment and gate settings
+/// (another command gives other failures), in <c>&lt;DataDirectory&gt;/baselines/</c>. The same run on the default
+/// branch is the dry run of acceptance when a project is connected. A baseline whose environment could not be
+/// prepared is not cached.
+/// </summary>
+public sealed class Baselines(VerificationOptions options, WorkspaceManager workspaces, AcceptanceEnvironment environment, TestServices services, AcceptanceGates gates)
+{
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+
+    /// <summary>The cached baseline, or a new run of it. <paramref name="taskId"/> labels the run's test services.</summary>
+    public async Task<Baseline> GetAsync(Project project, long taskId, FactoryProfile profile, string commit, CancellationToken cancellationToken = default)
+    {
+        if (await ReadAsync(project.Id, commit, profile, cancellationToken) is { } cached)
+        {
+            return cached;
+        }
+
+        await using var baseLock = await workspaces.LockBaseAsync(project.Id, commit, options.BaselineLockTimeout, cancellationToken);
+
+        // Another task with the same base may have computed it while this one waited.
+        return await ReadAsync(project.Id, commit, profile, cancellationToken)
+            ?? (await RunLockedAsync(project, taskId, profile, commit, cancellationToken)).Baseline;
+    }
+
+    /// <summary>Runs the gates on <paramref name="commit"/> now, whatever is cached, and caches the result (the dry run).</summary>
+    public async Task<BaselineRun> RunAsync(Project project, long taskId, FactoryProfile profile, string commit, CancellationToken cancellationToken = default)
+    {
+        await using var baseLock = await workspaces.LockBaseAsync(project.Id, commit, options.BaselineLockTimeout, cancellationToken);
+        return await RunLockedAsync(project, taskId, profile, commit, cancellationToken);
+    }
+
+    private async Task<BaselineRun> RunLockedAsync(Project project, long taskId, FactoryProfile profile, string commit, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var workspace = await workspaces.EnsureBaseAsync(project.Id, project.RepoUrl, commit, cancellationToken) with { TaskId = taskId };
+            await using var prepared = await environment.PrepareAsync(workspace, profile.Environment, services.ProjectName(taskId, "baseline"), cancellationToken);
+            BaselineRun run;
+            if (prepared.Status != PreparationStatus.Ready)
+            {
+                // A base commit that does not build gives no failures to compare with: the report says why.
+                run = new BaselineRun(new Baseline(commit, new Dictionary<GateKind, IReadOnlyList<string>>(), prepared.Error), prepared.Status, prepared.Error, []);
+            }
+            else
+            {
+                var results = await gates.RunAsync(workspace, prepared, profile.Acceptance.Tests, new GateRun(GatePurpose.Baseline, commit), cancellationToken);
+                run = new BaselineRun(new Baseline(commit, AcceptanceGates.Failures(results)), prepared.Status, null, results);
+            }
+
+            // A baseline without results (the engine was down, a restore hit the network) is not kept: the next
+            // task tries again instead of being compared with nothing.
+            if (run.Baseline.Error is null)
+            {
+                await WriteAsync(project.Id, profile, run.Baseline, cancellationToken);
+            }
+
+            return run;
+        }
+        finally
+        {
+            await workspaces.RemoveBaseAsync(project.Id, commit, CancellationToken.None);
+        }
+    }
+
+    private async Task<Baseline?> ReadAsync(long projectId, string commit, FactoryProfile profile, CancellationToken cancellationToken)
+    {
+        var path = CachePath(projectId, commit, profile);
+        if (path is null || !File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            await using var stream = File.OpenRead(path);
+            var stored = await JsonSerializer.DeserializeAsync<StoredBaseline>(stream, Json, cancellationToken);
+            return stored is null ? null : new Baseline(
+                stored.Commit,
+                stored.Failures.ToDictionary(f => Enum.Parse<GateKind>(f.Key, ignoreCase: true), f => (IReadOnlyList<string>)f.Value),
+                stored.Error);
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or IOException)
+        {
+            // A damaged cache entry is computed again.
+            return null;
+        }
+    }
+
+    private async Task WriteAsync(long projectId, FactoryProfile profile, Baseline baseline, CancellationToken cancellationToken)
+    {
+        var path = CachePath(projectId, baseline.Commit, profile);
+        if (path is null)
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var stored = new StoredBaseline(baseline.Commit, baseline.Failures.ToDictionary(f => AcceptanceGates.Name(f.Key), f => f.Value.ToList()), baseline.Error);
+        var temporary = path + ".tmp";
+        await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(stored, Json), cancellationToken);
+        File.Move(temporary, path, overwrite: true);
+    }
+
+    /// <summary>One file per project, commit and settings; no cache without a data folder.</summary>
+    private string? CachePath(long projectId, string commit, FactoryProfile profile)
+    {
+        if (options.DataDirectory is null)
+        {
+            return null;
+        }
+
+        var settings = JsonSerializer.Serialize(new { profile.Environment, profile.Acceptance.Tests });
+        var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(settings)))[..12];
+        return Path.Combine(options.DataDirectory, "baselines", projectId.ToString(System.Globalization.CultureInfo.InvariantCulture), $"{commit}-{key}.json");
+    }
+
+    private sealed record StoredBaseline(string Commit, Dictionary<string, List<string>> Failures, string? Error);
+}

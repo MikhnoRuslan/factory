@@ -306,7 +306,10 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
-        "command": { "$ref": "#/$defs/text" }
+        "command": {
+          "description": "Replaces the stack's default. {results} is the folder for TRX, JUnit XML or cobertura files, {base} the base commit, {filter} a dotnet test --filter option.",
+          "$ref": "#/$defs/text"
+        }
       }
     }
   }
