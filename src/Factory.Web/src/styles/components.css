@@ -181,6 +181,12 @@ button { font: inherit; }
 .step-row { display: grid; grid-template-columns: 1fr 150px 110px 44px; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .step-row:last-child { border-bottom: none; }
 .lock { font-size: 11px; color: var(--text-3); }
+.step-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.step-skills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 11px; }
+.step-skills.off { opacity: .5; }
+.skill { font: 11px/18px var(--mono); padding: 0 6px; border-radius: 4px; background: var(--surface-2); color: var(--text-2); }
+.skill.project { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--text); }
+.skill-source { margin-left: 4px; font-family: var(--font); color: var(--text-3); }
 .code { font: 12px/1.55 var(--mono); background: var(--surface-2); border-radius: 6px; padding: 10px 12px; white-space: pre; overflow-x: auto; margin: 0; }
 
 /* ---------- Charts ---------- */

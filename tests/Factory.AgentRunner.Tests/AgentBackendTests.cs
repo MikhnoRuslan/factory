@@ -207,6 +207,78 @@ public sealed class AgentBackendTests
     }
 
     [Fact]
+    public void Step_with_skills_gets_them_as_a_session_plugin_and_the_skill_tool()
+    {
+        var request = Request(AgentAccess.ReadOnly, "haiku-5.5") with { Skills = [new SkillPackage("commit-and-pr", new Dictionary<string, string> { ["SKILL.md"] = "x" })] };
+
+        var arguments = ClaudeCodeBackend.Arguments(request, Options);
+
+        AssertPair(arguments, "--plugin-dir", Path.Combine(request.WorkDir, ".factory-run", "plugin"));
+        AssertPair(arguments, "--tools", "Read,Glob,Grep,Skill");
+        AssertPair(arguments, "--allowedTools", "Read,Glob,Grep,Skill");
+        Assert.DoesNotContain("--disable-slash-commands", arguments);
+    }
+
+    [Fact]
+    public void Codex_gets_only_the_steps_skills()
+    {
+        var arguments = CodexBackend.Arguments(Request(AgentAccess.ReadOnly, "gpt-6.2-sol"), Options, "s.json", "a.json",
+            ["C:\\Users\\dev\\.agents\\skills\\find-skills\\SKILL.md", "C:\\Users\\dev\\.agents\\skills\\50%\\SKILL.md"]);
+
+        Assert.Contains("skills.bundled.enabled=false", arguments);
+        AssertPair(arguments, "--disable", "plugins");
+        Assert.Contains("skills.config=[{path='C:/Users/dev/.agents/skills/find-skills/SKILL.md',enabled=false}]", arguments);
+        Assert.Null(CodexBackend.DisabledSkills([]));
+    }
+
+    [Fact]
+    public void Skills_are_written_for_each_cli_and_codexs_are_removed_after_the_session()
+    {
+        var workDir = Path.Combine(Path.GetTempPath(), "factory-skills-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(workDir);
+        try
+        {
+            SkillPackage[] skills = [new("commit-and-pr", new Dictionary<string, string> { ["SKILL.md"] = "---\nname: commit-and-pr\n---", ["refs/a.md"] = "a" })];
+
+            var plugin = StepSkills.WriteClaudePlugin(workDir, skills);
+            var folders = StepSkills.WriteCodexSkills(workDir, skills);
+
+            Assert.Contains("\"name\":\"factory\"", File.ReadAllText(Path.Combine(plugin, ".claude-plugin", "plugin.json")), StringComparison.Ordinal);
+            Assert.True(File.Exists(Path.Combine(plugin, "skills", "commit-and-pr", "refs", "a.md")));
+            Assert.True(File.Exists(Path.Combine(workDir, ".agents", "skills", "factory-commit-and-pr", "SKILL.md")));
+
+            StepSkills.RemoveCodexSkills(workDir, folders);
+            Assert.False(Directory.Exists(Path.Combine(workDir, ".agents")));
+
+            // A folder of the same name the project owns is never replaced or removed.
+            var own = Path.Combine(workDir, ".agents", "skills", "factory-commit-and-pr");
+            Directory.CreateDirectory(own);
+            File.WriteAllText(Path.Combine(own, "SKILL.md"), "the project's");
+            var written = new List<string>();
+            Assert.Throws<InvalidOperationException>(() => StepSkills.WriteCodexSkills(workDir, skills, written));
+            StepSkills.RemoveCodexSkills(workDir, written);
+            Assert.Equal("the project's", File.ReadAllText(Path.Combine(own, "SKILL.md")));
+            Directory.Delete(Path.Combine(workDir, ".agents"), recursive: true);
+            Assert.Throws<ArgumentException>(() => StepSkills.WriteCodexSkills(workDir, [new("bad", new Dictionary<string, string> { ["../escape.md"] = "x" })]));
+        }
+        finally
+        {
+            Directory.Delete(workDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Project_skill_keeps_only_its_name_and_description_in_the_front_matter()
+    {
+        const string text = "---\nname: other\ndescription: >\n  Our coding\n  standard.\nhooks:\n  PreToolUse:\n    - command: ./run.sh\nallowed-tools: Bash\n---\n\n# Standard\n\nUse tabs.\n";
+
+        var cleaned = Steps.StepContracts.ProjectSkillText("coding-standard", text);
+
+        Assert.Equal("---\nname: coding-standard\ndescription: \"Our coding standard.\"\n---\n# Standard\n\nUse tabs.\n", cleaned);
+        Assert.StartsWith("---\nname: notes\ndescription: \"The project", Steps.StepContracts.ProjectSkillText("notes", "Just text."), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Read_only_claude_step_gets_read_tools_only()
     {
         var arguments = ClaudeCodeBackend.Arguments(Request(AgentAccess.ReadOnly, "sonnet-5.5"), Options);
@@ -313,9 +385,8 @@ public sealed class AgentBackendTests
 
     private static void AssertPair(IReadOnlyList<string> arguments, string name, string value)
     {
-        var index = arguments.ToList().IndexOf(name);
-        Assert.True(index >= 0 && index + 1 < arguments.Count, $"{name} is missing");
-        Assert.Equal(value, arguments[index + 1]);
+        Assert.Contains(name, arguments);
+        Assert.Contains(value, arguments.Zip(arguments.Skip(1)).Where(p => p.First == name).Select(p => p.Second));
     }
 
     private static void Feed(Action<string> onLine, string file)

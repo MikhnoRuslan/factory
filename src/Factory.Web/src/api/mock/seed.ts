@@ -12,22 +12,29 @@ import type {
   StepRun,
   StepSetting,
   Task,
+  StepSkill,
 } from '../types'
 
 const MIN = 60_000
 
-export const defaultSteps = (): StepSetting[] => [
-  { kind: 'refinement', name: 'Refinement', fundamental: true, enabled: true, executor: 'claude', model: 'opus-5.5', effort: 'high' },
-  { kind: 'planning', name: 'Planning', fundamental: true, enabled: true, executor: 'claude', model: 'opus-5.5 + gpt-6.2-astra', effort: 'xhigh' },
+/** The factory's built-in skills per step, as the backend ships them (`BuiltinSkills.ByStep`). */
+const builtin = (...names: string[]): StepSkill[] => names.map((name) => ({ name, source: 'factory' }))
+
+export const defaultSteps = (projectSkills: Partial<Record<StepKind, string[]>> = {}): StepSetting[] => [
+  { kind: 'refinement', name: 'Refinement', fundamental: true, enabled: true, executor: 'claude', model: 'opus-5.5', effort: 'high', skills: builtin('task-questions') },
+  { kind: 'planning', name: 'Planning', fundamental: true, enabled: true, executor: 'claude', model: 'opus-5.5 + gpt-6.2-astra', effort: 'xhigh', skills: builtin('implementation-plan') },
   { kind: 'plan_approval', name: 'Plan approval', fundamental: true, enabled: true, executor: 'human' },
-  { kind: 'implement', name: 'Implement', fundamental: true, enabled: true, executor: 'claude', model: 'opus-5.5', effort: 'high' },
-  { kind: 'write_tests', name: 'Write tests', fundamental: false, enabled: true, executor: 'claude', model: 'sonnet-5.5', effort: 'high' },
-  { kind: 'critic', name: 'Critic', fundamental: false, enabled: true, executor: 'codex', model: 'gpt-6.2-sol', effort: 'high' },
-  { kind: 'judge', name: 'Judge', fundamental: false, enabled: true, executor: 'codex', model: 'gpt-6.2-astra', effort: 'xhigh' },
+  { kind: 'implement', name: 'Implement', fundamental: true, enabled: true, executor: 'claude', model: 'opus-5.5', effort: 'high', skills: builtin('existing-codebase', 'acceptance-fix') },
+  { kind: 'write_tests', name: 'Write tests', fundamental: false, enabled: true, executor: 'claude', model: 'sonnet-5.5', effort: 'high', skills: builtin('tests-like-existing') },
+  { kind: 'critic', name: 'Critic', fundamental: false, enabled: true, executor: 'codex', model: 'gpt-6.2-sol', effort: 'high', skills: builtin('code-review') },
+  { kind: 'judge', name: 'Judge', fundamental: false, enabled: true, executor: 'codex', model: 'gpt-6.2-astra', effort: 'xhigh', skills: builtin('code-review', 'compare-rounds') },
   { kind: 'acceptance', name: 'Acceptance (tests + security)', fundamental: true, enabled: true, executor: 'tool' },
-  { kind: 'release_notes', name: 'Release notes', fundamental: true, enabled: true, executor: 'claude', model: 'haiku-5.5', effort: 'low' },
+  { kind: 'release_notes', name: 'Release notes', fundamental: true, enabled: true, executor: 'claude', model: 'haiku-5.5', effort: 'low', skills: builtin('commit-and-pr') },
   { kind: 'publish', name: 'Publish PR', fundamental: false, enabled: true, executor: 'tool' },
-]
+].map((step) => {
+  const own = projectSkills[step.kind as StepKind] ?? []
+  return own.length === 0 ? step : { ...step, skills: [...(step.skills ?? []), ...own.map((name) => ({ name, source: 'project' as const }))] }
+}) as StepSetting[]
 
 /** Gates in the order of the "Acceptance · gates" zone; build runs first and cannot be skipped. */
 export const defaultGates = (): GateSetting[] => [
@@ -336,7 +343,10 @@ export function seed(now: number) {
       {
         projectId: p.id,
         version: 1,
-        steps: defaultSteps(),
+        // orders-api keeps its coding standard as a project skill for the steps that write and review code.
+        steps: p.id === 'orders-api'
+          ? defaultSteps({ implement: ['coding-standard'], write_tests: ['coding-standard'], critic: ['coding-standard'] })
+          : defaultSteps(),
         customSteps: p.id === 'orders-api'
           ? [{ id: 'cs1', name: 'api-contract-check', kind: 'agent', stage: 'production' as const, after: 'implement' as StepKind, model: 'sonnet-5.5', prompt: 'prompts/api-contract.md', enabled: true }]
           : [],

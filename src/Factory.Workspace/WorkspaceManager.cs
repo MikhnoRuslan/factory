@@ -343,17 +343,21 @@ public sealed partial class WorkspaceManager
         await EnsureExcludedAsync(repository, cancellationToken);
     }
 
+    /// <summary>The factory's Codex skill folders of a step (T-033): written for one session, never committed.</summary>
+    public const string SkillFolders = ".agents/skills/factory-*";
+
     private static async Task EnsureExcludedAsync(string repository, CancellationToken cancellationToken)
     {
         var exclude = Path.Combine(repository, "info", "exclude");
-        var line = $"/{RunFolder}/";
-        if (File.Exists(exclude) && (await File.ReadAllLinesAsync(exclude, cancellationToken)).Contains(line))
+        var existing = File.Exists(exclude) ? await File.ReadAllLinesAsync(exclude, cancellationToken) : [];
+        var missing = new[] { $"/{RunFolder}/", $"/{SkillFolders}/" }.Where(l => !existing.Contains(l)).ToList();
+        if (missing.Count == 0)
         {
             return;
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(exclude)!);
-        await File.AppendAllTextAsync(exclude, $"\n# Dark Factory: never committed\n{line}\n", cancellationToken);
+        await File.AppendAllTextAsync(exclude, $"\n# Dark Factory: never committed\n{string.Join('\n', missing)}\n", cancellationToken);
     }
 
     /// <summary>The change between two commits as a patch; <paramref name="to"/> null means the worktree's HEAD.</summary>
@@ -367,6 +371,18 @@ public sealed partial class WorkspaceManager
             "diff", "--no-color", "--no-ext-diff", .. unified is { } lines ? new[] { $"-U{lines.ToString(CultureInfo.InvariantCulture)}" } : [],
             RequireCommit(from), to is null ? "HEAD" : RequireCommit(to), "--", ".", $":(exclude){RunFolder}",
         ], cancellationToken);
+
+    /// <summary>The files git tracks in the worktree, as repository paths with forward slashes.</summary>
+    public async Task<IReadOnlyList<string>> ListFilesAsync(TaskWorkspace workspace, CancellationToken cancellationToken = default) =>
+        Paths(await _git.RunAsync(workspace.Path, ["-c", "core.quotePath=false", "ls-files", "-z"], cancellationToken));
+
+    /// <summary>The files changed between <paramref name="from"/> and the worktree's HEAD, without deleted ones.</summary>
+    public async Task<IReadOnlyList<string>> ChangedFilesAsync(TaskWorkspace workspace, string from, CancellationToken cancellationToken = default) =>
+        Paths(await _git.RunAsync(workspace.Path,
+            ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--diff-filter=d", RequireCommit(from), "HEAD", "--", ".", $":(exclude){RunFolder}"],
+            cancellationToken));
+
+    private static string[] Paths(string output) => output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>Fetches and returns the default branch's commit; the caller holds the repository lock.</summary>
     private async Task<string> FetchBaseAsync(string repository, string defaultBranch, CancellationToken cancellationToken)

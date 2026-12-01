@@ -1,0 +1,36 @@
+---
+name: acceptance-fix
+description: Fix a change that failed the factory's acceptance gates, working through the acceptance report in order - failing tests, then uncovered new lines, then surviving mutants, then security findings - without weakening any test. Use when a step gives you an acceptance report to fix.
+---
+
+# Fixing after acceptance
+
+The change passed review but failed the acceptance gates. `acceptance.json` says which gates failed and why. The
+gates run again after you finish; your goal is to make them pass honestly.
+
+## Order of work
+
+1. **Failing build or tests.** Read the failure: message, stack trace, the test's code. Decide whether the production
+   code or the test is wrong. Usually it is the production code: fix it. Change a test only when it is provably wrong
+   about the behaviour the task asks for, and say so in `notes`.
+2. **Tests that failed before the change too** are listed as already failing (the baseline): leave them alone unless
+   your change touches them.
+3. **Coverage of new lines.** Add tests that exercise the uncovered lines the report lists, through the public
+   behaviour, with real assertions. If a line cannot be reached, remove it rather than test around it.
+4. **Surviving mutants.** Each survivor is a change of the code that no test noticed. Add or sharpen an assertion that
+   fails for that mutant: a boundary value, the other branch, the exact result instead of "not null".
+5. **Security findings.** Fix the cause (validate input, parameterize queries, remove the secret, update the
+   vulnerable package to a fixed version). Do not suppress a finding unless it is a proven false positive, and then
+   explain it in `notes`.
+
+## Never
+
+- Delete, skip or disable a test, or loosen its assertions, to make a gate pass.
+- Lower thresholds, exclude files from coverage or mutation, or change the gates' configuration.
+- Catch and swallow an exception to make a test green.
+- Rewrite the feature. Change only what the report is about.
+
+## When the critic rejected the previous fix
+
+When `review.json` is there too, the critic rejected your previous fix: answer its high and medium remarks in this
+fix as well.

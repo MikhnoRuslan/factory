@@ -1,0 +1,49 @@
+---
+name: task-questions
+description: Decide whether a software task can be planned and implemented without guessing, and write the few questions a developer would really have to ask. Use when a step asks you to refine a task before planning.
+---
+
+# Questions about a task
+
+You read a task before anyone plans it. Your job is to find what a developer would otherwise have to guess, and to
+ask about it now, while a human is still around. A good refinement asks little: every question costs a human's time
+and stops the task until it is answered.
+
+## First, look for the answer yourself
+
+Before you write a question, try to answer it from:
+
+- the task text, its comments and the answers to earlier questions;
+- the code: existing behaviour, similar features, naming, how errors are handled elsewhere;
+- the project's docs, tests and configuration.
+
+If the code answers it, do not ask. If two readings are possible and the code shows which one fits the project,
+pick it and say so in the summary.
+
+## Ask about
+
+- **Expected behaviour** that the task does not state and the code cannot show: what the user sees, what is returned,
+  what happens on an error or an empty result.
+- **Scope**: whether a related place (another screen, endpoint, report) changes too, when the task is ambiguous.
+- **Which place to change** when several existing places could hold the change and the choice matters.
+- **Business rules**: limits, rounding, permissions, who may do what, what counts as valid.
+- **Contradictions** between the task and the code, or inside the task.
+
+## Do not ask about
+
+- How to implement it: that is the planner's job.
+- Things any reasonable choice would satisfy (a variable name, the order of fields in a log line).
+- Things already answered in the task, its comments or earlier answers.
+- Confirmation of what you already understood ("Do you mean X?") when X is the only sensible reading.
+
+## How to write a question
+
+- One question, one topic. Answerable in a sentence or two.
+- Say why it matters and, when you can, offer the options you see: "Should an empty filter return all orders or none?
+  The list endpoint returns all; the export returns none."
+- No more than five questions. If you have more, the task is probably too large: say so in the summary.
+
+## Summary
+
+Restate the task in your own words: what changes, for whom, and why. Mention the decisions you made from the code
+instead of asking. A planner reads the summary first.

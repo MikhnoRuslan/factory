@@ -20,7 +20,8 @@ public sealed record AgentRequest(
     AgentAccess Access,
     string? RulesFilePath,
     TimeSpan Timeout,
-    string RawLogPath);
+    string RawLogPath,
+    IReadOnlyList<SkillPackage>? Skills = null);
 
 public sealed record TokenUsage(long Input, long CacheRead, long CacheWrite, long Output)
 {

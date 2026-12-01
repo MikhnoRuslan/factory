@@ -373,7 +373,10 @@ export class MockFactoryApi implements FactoryApi {
     if (errors.length > 0) return errors
     const current = this.profiles[profile.projectId]
     if (!current) return [{ path: 'projectId', code: 'project_unknown' }]
-    this.profiles[profile.projectId] = { ...clone(profile), version: current.version + 1, repoChange: current.repoChange }
+    // Skills are not editable: the factory's ship with it, the project's come from the repository (ADR-0014).
+    const saved = clone(profile)
+    for (const step of saved.steps) step.skills = current.steps.find((s) => s.kind === step.kind)?.skills
+    this.profiles[profile.projectId] = { ...saved, version: current.version + 1, repoChange: current.repoChange }
     this.emit({ type: 'profile_updated', projectId: profile.projectId })
     this.admit(profile.projectId)
     return []
@@ -979,7 +982,7 @@ function randomToolLine(kind: StepKind) {
     write_tests: ['Write tests/…/ServiceTests.cs', 'Bash dotnet test --filter New'],
     critic: ['exec git diff base..HEAD', 'exec rg "public" src', 'checking item 2 against the plan'],
     acceptance: ['stryker: 12/79 mutants checked', 'integration: 140/386', 'semgrep ci: 0 findings'],
-    release_notes: ['Read .factory-run/context/diff.patch', 'Read .factory-run/skills/commit-and-pr/SKILL.md'],
+    release_notes: ['Read .factory-run/context/diff.patch', 'Skill factory:commit-and-pr'],
     publish: ['push factory/<task>', 'opening the PR'],
     refinement: ['Read README.md', 'Grep "Controller" src'],
     planning: ['Read src/Program.cs', 'Glob **/*Options.cs'],
@@ -1004,6 +1007,12 @@ export function toYaml(p: Profile): string {
         (c.description ? `\n    description: ${q(c.description)}` : '') +
         (c.kind === 'agent' ? `\n    model: ${q(c.model ?? 'sonnet-5.5')}\n    prompt: ${q(c.prompt ?? '')}` : `\n    run: ${q(c.run ?? '')}`))
       .join('\n')
+  // Project skills are bound to steps in the repository (`.factory/skills/<name>`); the factory's own are not listed.
+  const bound = new Map<string, StepKind[]>()
+  for (const s of p.steps) for (const k of s.skills ?? []) if (k.source === 'project') bound.set(k.name, [...(bound.get(k.name) ?? []), s.kind])
+  const skills = bound.size === 0
+    ? ''
+    : 'skills:\n' + [...bound].map(([name, kinds]) => `  - { path: ${q(`skills/${name}`)}, steps: [${kinds.join(', ')}] }`).join('\n') + '\n'
   // Same layout as the backend's factory.yaml (T-006): critic rounds under steps, parallelism under tasks.
   return `version: 1
 tasks:
@@ -1023,5 +1032,5 @@ release:
   merge: ${p.release.merge}
   reviewers: [${p.release.reviewers.map(q).join(', ')}]
 ${custom}
-`
+${skills}`
 }

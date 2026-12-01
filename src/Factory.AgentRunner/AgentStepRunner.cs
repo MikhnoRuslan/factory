@@ -17,7 +17,8 @@ namespace Factory.AgentRunner;
 public sealed record StepContext(ClaimedStep Claim, FactoryTask Task, Project Project, FactoryProfile Profile, TaskWorkspace Workspace);
 
 /// <summary>The agent's task for one step: the prompt (through stdin) and the JSON Schema of its answer, without <c>$schema</c>.</summary>
-public sealed record StepInvocation(string Prompt, string SchemaJson);
+/// <param name="Skills">The step's skills, loaded natively for its session: the factory's own, then the project's.</param>
+public sealed record StepInvocation(string Prompt, string SchemaJson, IReadOnlyList<SkillPackage>? Skills = null);
 
 /// <summary>
 /// What each step gives the agent and how its answer turns into a verdict (ADR-0007, T-008): context package,
@@ -104,7 +105,7 @@ public sealed class AgentStepRunner(
             var rules = Path.Combine(prepared.Workspace.Path, "AGENTS.md");
             var request = new AgentRequest(
                 prepared.Workspace.Path, invocation.Prompt, spec.Model, spec.Effort is { } effort ? DbValues.Effort.ToDb(effort) : null,
-                invocation.SchemaJson, access, File.Exists(rules) ? rules : null, Timeout(claim.Step, profile), RawLogPath(claim, ""));
+                invocation.SchemaJson, access, File.Exists(rules) ? rules : null, Timeout(claim.Step, profile), RawLogPath(claim, ""), invocation.Skills);
 
             var (result, output) = await RunAgentAsync(backend, claim, request, invocation, lost.Token);
             if (lost.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

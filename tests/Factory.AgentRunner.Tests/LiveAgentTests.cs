@@ -73,6 +73,35 @@ public sealed class LiveAgentTests
         Assert.Contains("Calc.cs", result.StructuredOutput.Value.GetProperty("files").GetRawText(), StringComparison.Ordinal);
     }
 
+    /// <summary>The step's skill is loaded natively (T-033) and, for Codex, cleaned out of the worktree afterwards.</summary>
+    [Theory]
+    [InlineData("claude", "sonnet-5.5")]
+    [InlineData("codex", "gpt-6.2-sol")]
+    public async Task Step_skill_is_loaded_for_the_session_only(string agent, string model)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("FACTORY_LIVE_AGENTS") == "1", "Set FACTORY_LIVE_AGENTS=1 to run real agents.");
+        IAgentBackend backend = agent == "claude" ? new ClaudeCodeBackend(Options) : new CodexBackend(Options);
+        var root = Path.Combine(Path.GetTempPath(), "factory-live-" + Guid.NewGuid().ToString("N")[..8]);
+        var repo = Path.Combine(root, "repo");
+        Directory.CreateDirectory(repo);
+        await new GitRunner().RunAsync(repo, ["init", "--quiet"], Ct);
+        SkillPackage skill = new("secret-word", new Dictionary<string, string>
+        {
+            ["SKILL.md"] = "---\nname: secret-word\ndescription: Gives the secret word of this project. Use when asked for the secret word.\n---\n\nThe secret word is `CORMORANT-5521`.\n",
+        });
+        const string schema = """{"type":"object","properties":{"word":{"type":"string"}},"required":["word"],"additionalProperties":false}""";
+
+        var result = await backend.RunAsync(
+            new AgentRequest(repo, "Use the `secret-word` skill of this step and answer with the secret word in `word`.", model, "low", schema,
+                AgentAccess.ReadOnly, null, TimeSpan.FromMinutes(5), Path.Combine(root, "raw.jsonl.gz"), [skill]),
+            _ => { },
+            Ct);
+
+        Assert.True(result.Outcome == RunOutcome.Succeeded, $"{result.Outcome}: {result.Error}");
+        Assert.Equal("CORMORANT-5521", result.StructuredOutput!.Value.GetProperty("word").GetString());
+        Assert.False(Directory.Exists(Path.Combine(repo, ".agents")));
+    }
+
     private static async Task RunAsync(IAgentBackend backend, string model, string effort)
     {
         var root = Path.Combine(Path.GetTempPath(), "factory-live-" + Guid.NewGuid().ToString("N")[..8]);
