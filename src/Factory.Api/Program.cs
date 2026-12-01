@@ -3,6 +3,8 @@ using Factory.Api.Startup;
 using Factory.Orchestrator;
 using Factory.Scm;
 using Factory.Verification;
+using Factory.Verification.Acceptance;
+using Factory.Workspace;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -61,6 +63,10 @@ builder.Services.AddFactoryAgentRunner(
         Lease = provider.GetRequiredService<IOptions<OrchestratorOptions>>().Value.Lease,
     },
     new AgentWorkerOptions { Enabled = builder.Configuration.GetValue("Factory:AgentRunner:Enabled", true) });
+
+builder.Services.AddFactoryAcceptance(
+    provider => new AcceptanceRunnerOptions { Lease = provider.GetRequiredService<IOptions<OrchestratorOptions>>().Value.Lease },
+    new AcceptanceWorkerOptions { Enabled = builder.Configuration.GetValue("Factory:Acceptance:Enabled", true) });
 
 builder.Services.AddHealthChecks().AddCheck<FactoryDbHealthCheck>("factory-db", tags: ["ready"]);
 

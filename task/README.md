@@ -49,7 +49,7 @@
 | [T-015: Приёмка: подготовка окружения и сервисов](T-015-acceptance-environment.md) | ✅ | T-006, T-009 | done |
 | [T-016: Приёмка: тестовые гейты и baseline](T-016-acceptance-test-gates.md) | ✅ | T-015 | done |
 | [T-017: Приёмка: security](T-017-acceptance-security-gates.md) |  | T-015, T-007 | todo |
-| [T-018: Приёмка: вердикт, отчёт, цикл фиксов](T-018-acceptance-verdict-and-fix-loop.md) | ✅ | T-016, T-005 | todo |
+| [T-018: Приёмка: вердикт, отчёт, цикл фиксов](T-018-acceptance-verdict-and-fix-loop.md) | ✅ | T-016, T-005 | done |
 | [T-019: Выпуск: Publish PR и merge policy](T-019-release-publish-pr.md) | ✅ | T-018, T-010 | todo |
 
 ## M4 — Factory API и UI

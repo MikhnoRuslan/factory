@@ -1,12 +1,11 @@
 using Factory.Data;
 using Factory.Data.Queue;
 using Factory.Domain;
-using Factory.Workspace;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace Factory.AgentRunner;
+namespace Factory.Workspace;
 
 /// <summary>
 /// A worktree ready for a claimed step, with the task lock held. Dispose it when the step is over (completed, failed
@@ -171,7 +170,7 @@ public sealed partial class WorkspaceJanitor(WorkspaceManager workspaces, TaskRe
     private partial void LogSweepFailed(Exception exception);
 }
 
-public static class AgentRunnerServiceCollectionExtensions
+public static class WorkspaceServiceCollectionExtensions
 {
     /// <summary>
     /// Task worktrees under <paramref name="options"/>.Root and their cleanup; needs Factory DB registered. Git uses the

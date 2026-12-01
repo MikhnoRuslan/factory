@@ -42,11 +42,13 @@ public enum GatePurpose
 
 /// <summary>What the gates need besides the worktree and its environment.</summary>
 /// <param name="FailedIntegration">Integration tests that failed on the previous run; a fix iteration runs only them (and the profile's fix_filter).</param>
+/// <param name="Only">Run only these gates (the full integration run before release); null runs all.</param>
 public sealed record GateRun(
     GatePurpose Purpose,
     string BaseCommit,
     Baseline? Baseline = null,
-    IReadOnlyCollection<string>? FailedIntegration = null);
+    IReadOnlyCollection<string>? FailedIntegration = null,
+    IReadOnlyCollection<GateKind>? Only = null);
 
 /// <param name="Failed">Every failing test (or <see cref="AcceptanceGates.ExitCodeFailure"/> when the command left no results).</param>
 /// <param name="NewFailures">Failures the baseline does not have: these block.</param>
@@ -103,7 +105,7 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
     {
         var defaults = Defaults(workspace.Path);
         var results = new List<GateResult>();
-        foreach (var kind in TestGates)
+        foreach (var kind in TestGates.Where(k => run.Only is null || run.Only.Contains(k)))
         {
             results.Add(await RunTestGateAsync(workspace, prepared, kind, Settings(settings, kind), defaults.GetValueOrDefault(kind), run, cancellationToken));
         }
@@ -113,8 +115,16 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
             return results;
         }
 
-        results.Add(await CoverageAsync(workspace, prepared, settings.Coverage, run, cancellationToken));
-        results.Add(await MutationAsync(workspace, prepared, settings.Mutation, defaults.GetValueOrDefault(GateKind.Mutation), run, cancellationToken));
+        if (run.Only is null || run.Only.Contains(GateKind.Coverage))
+        {
+            results.Add(await CoverageAsync(workspace, prepared, settings.Coverage, run, cancellationToken));
+        }
+
+        if (run.Only is null || run.Only.Contains(GateKind.Mutation))
+        {
+            results.Add(await MutationAsync(workspace, prepared, settings.Mutation, defaults.GetValueOrDefault(GateKind.Mutation), run, cancellationToken));
+        }
+
         return results;
     }
 

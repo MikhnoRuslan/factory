@@ -1,0 +1,292 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Factory.Data;
+using Factory.Data.Queue;
+using Factory.Domain;
+using Factory.Domain.Pipeline;
+using Factory.Domain.Profiles;
+using Factory.Verification.Gates;
+using Factory.Workspace;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Factory.Verification.Acceptance;
+
+public enum AcceptanceRunResult
+{
+    Passed,
+
+    /// <summary>A gate failed or the build broke: the task goes to a fix, or to a human after the last one.</summary>
+    Failed,
+
+    /// <summary>The acceptance could not run (no build command, test services down): the step is retried, then the task stops.</summary>
+    Error,
+
+    /// <summary>The worker lost the step (lease taken, task cancelled).</summary>
+    Lost,
+}
+
+public sealed record AcceptanceRunnerOptions
+{
+    /// <summary>Lease of a claimed step; heartbeats go three times per lease.</summary>
+    public TimeSpan Lease { get; init; } = TimeSpan.FromSeconds(45);
+}
+
+/// <summary>
+/// The acceptance step (ADR-0011, ADR-0008): prepares the task's worktree, takes the baseline of its base commit, runs
+/// the gates and decides. A pass moves the task on; a failure sends it to a fix with this report in the fix's context
+/// package, and after the profile's last fix to a human — the route (T-004) counts the fixes. The report is stored for
+/// every run, with its verdict.
+/// </summary>
+/// <remarks>
+/// The first acceptance runs every gate. A fix runs the integration tests that failed last time (plus the profile's
+/// fix_filter); when the fix passes, the integration tests run once more in full before the task moves on to release.
+/// </remarks>
+public sealed partial class AcceptanceRunner(
+    StepWorkspaces stepWorkspaces,
+    StepBroker broker,
+    TaskRepository tasks,
+    ProjectRepository projects,
+    ProfileRepository profiles,
+    AcceptanceReportRepository reports,
+    WorkspaceManager workspaces,
+    AcceptanceEnvironment environment,
+    TestServices services,
+    Baselines baselines,
+    AcceptanceGates gates,
+    AcceptanceRunnerOptions options,
+    ILogger<AcceptanceRunner> logger)
+{
+    public async Task<AcceptanceRunResult> RunAsync(ClaimedStep claim, string worker, CancellationToken cancellationToken)
+    {
+        // The lease is kept from the claim on: preparing the worktree can wait for a busy repository.
+        using var lost = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var lease = StepLease.KeepAsync(broker, claim, worker, options.Lease, lost);
+        try
+        {
+            await using var prepared = await stepWorkspaces.PrepareAsync(claim, worker, lost.Token);
+            if (prepared is null)
+            {
+                return AcceptanceRunResult.Lost;
+            }
+
+            var task = await tasks.GetAsync(claim.TaskId, lost.Token) ?? throw new InvalidOperationException($"Task {claim.TaskId} is gone.");
+            var project = await projects.GetAsync(task.ProjectId, lost.Token) ?? throw new InvalidOperationException($"Project {task.ProjectId} is gone.");
+            var profile = await LoadProfileAsync(task.ProjectId, claim.ProfileVersion, lost.Token);
+            var workspace = prepared.Workspace;
+            var baseCommit = task.BaseCommit ?? workspace.BaseCommit;
+            var iteration = await reports.IterationOfAsync(task.Id, claim.StepRunId, lost.Token);
+            var head = await workspaces.HeadAsync(workspace, lost.Token);
+
+            var report = await AcceptAsync(task, project, profile, workspace, baseCommit, head, iteration, claim.StepRunId, lost.Token);
+            LogDecided(task.Id, iteration, report.Passed, report.Summary);
+
+            // The environment could not be prepared for reasons a code fix does not reach: retry the step instead.
+            if (report.Preparation.Status is PreparationStatus.NotConfigured or PreparationStatus.ServicesFailed)
+            {
+                return await broker.FailAsync(claim, worker, $"acceptance could not run: {report.Summary}", cancellationToken)
+                    ? AcceptanceRunResult.Error
+                    : AcceptanceRunResult.Lost;
+            }
+
+            var result = new JsonObject
+            {
+                ["passed"] = report.Passed,
+                ["iteration"] = iteration,
+                ["commit"] = head,
+                ["summary"] = report.Summary,
+            };
+            // The report is written with the step's result, only while this worker still owns the step.
+            var json = report.ToJson();
+            return await broker.CompleteAsync(
+                claim, worker, report.Passed ? StepVerdict.Pass : StepVerdict.Fail, result.ToJsonString(),
+                (connection, transaction, token) => AcceptanceReportRepository.SaveAsync(connection, transaction, task.Id, claim.StepRunId, iteration, head,
+                    report.Passed, (decimal?)report.Coverage, (decimal?)report.MutationScore, json, token),
+                cancellationToken)
+                ? report.Passed ? AcceptanceRunResult.Passed : AcceptanceRunResult.Failed
+                : AcceptanceRunResult.Lost;
+        }
+        catch (OperationCanceledException) when (lost.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return AcceptanceRunResult.Lost;
+        }
+        finally
+        {
+            await lost.CancelAsync();
+            await lease;
+        }
+    }
+
+    private async Task<AcceptanceReport> AcceptAsync(
+        FactoryTask task, Project project, FactoryProfile profile, TaskWorkspace workspace, string baseCommit, string head, int iteration, long stepRunId,
+        CancellationToken cancellationToken)
+    {
+        // The baseline first: it prepares its own worktree and services, which should not run next to the task's.
+        var baseline = await baselines.GetAsync(project, task.Id, profile, baseCommit, cancellationToken);
+
+        await using var prepared = await environment.PrepareAsync(workspace, profile.Environment, services.ProjectName(task.Id), cancellationToken);
+        if (prepared.Status != PreparationStatus.Ready)
+        {
+            return new AcceptanceReport(iteration, head, baseCommit, prepared, baseline, []);
+        }
+
+        // The route leaves the fix before acceptance; the task's fix count says this acceptance checks a fix.
+        var fix = task.FixCount > 0;
+        var failedIntegration = fix ? await PreviousIntegrationFailuresAsync(task.Id, stepRunId, cancellationToken) : null;
+        var tests = profile.Acceptance.Tests;
+        var results = (await gates.RunAsync(workspace, prepared, tests,
+            new GateRun(fix ? GatePurpose.Fix : GatePurpose.Acceptance, baseCommit, baseline, failedIntegration), cancellationToken)).ToList();
+
+        // A fix ran only some integration tests; before release they all run once (ADR-0011).
+        var integration = results.FindIndex(r => r.Kind == GateKind.Integration);
+        if (fix && integration >= 0 && results[integration].Status is GateStatus.Passed or GateStatus.Skipped
+            && tests.Integration.Enabled && results.All(r => r.Status != GateStatus.Failed))
+        {
+            var full = await gates.RunAsync(workspace, prepared, tests, new GateRun(GatePurpose.Release, baseCommit, baseline, Only: [GateKind.Integration]), cancellationToken);
+            if (full.Count == 1)
+            {
+                results[integration] = full[0];
+            }
+        }
+
+        return new AcceptanceReport(iteration, head, baseCommit, prepared, baseline, results);
+    }
+
+    /// <summary>The integration tests the previous acceptance run of the task reported failing.</summary>
+    private async Task<IReadOnlyCollection<string>> PreviousIntegrationFailuresAsync(long taskId, long stepRunId, CancellationToken cancellationToken)
+    {
+        var previous = (await reports.ListAsync(taskId, cancellationToken)).LastOrDefault(r => r.StepRunId < stepRunId);
+        if (previous is null)
+        {
+            return [];
+        }
+
+        using var document = JsonDocument.Parse(previous.ReportJson);
+        if (!document.RootElement.TryGetProperty("gates", out var gateList))
+        {
+            return [];
+        }
+
+        foreach (var gate in gateList.EnumerateArray())
+        {
+            if (gate.GetProperty("kind").GetString() == AcceptanceGates.Name(GateKind.Integration))
+            {
+                // The list is capped in the report: past the cap the fix runs the whole suite.
+                if (gate.TryGetProperty("failed_total", out _))
+                {
+                    return [AcceptanceGates.ExitCodeFailure];
+                }
+
+                return [.. gate.GetProperty("failed").EnumerateArray().Select(f => f.GetString()!)];
+            }
+        }
+
+        return [];
+    }
+
+    private async Task<FactoryProfile> LoadProfileAsync(long projectId, int version, CancellationToken cancellationToken)
+    {
+        var stored = await profiles.GetVersionAsync(projectId, version, cancellationToken)
+            ?? throw new InvalidOperationException($"Project {projectId} has no profile version {version}.");
+        return ProfileLoader.FromJson(stored.ProfileJson).Profile
+            ?? throw new InvalidOperationException($"Stored profile {version} of project {projectId} is invalid.");
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Acceptance of task {TaskId}, run {Iteration}: passed {Passed}. {Summary}")]
+    private partial void LogDecided(long taskId, int iteration, bool passed, string summary);
+}
+
+public sealed record AcceptanceWorkerOptions
+{
+    /// <summary>Off in tests that only need the API (<c>Factory:Acceptance:Enabled</c>).</summary>
+    public bool Enabled { get; init; } = true;
+
+    /// <summary>Acceptance runs at once on this machine; each builds and tests a whole project.</summary>
+    public int Concurrency { get; init; } = 1;
+
+    public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(2);
+}
+
+/// <summary>The Verification loop: claims acceptance steps and runs them.</summary>
+public sealed partial class AcceptanceWorker(AcceptanceRunner runner, StepBroker broker, AcceptanceWorkerOptions options, ILogger<AcceptanceWorker> logger) : BackgroundService
+{
+    private static readonly Executor[] Executors = [Executor.Tool];
+
+    private static readonly StepKind[] Kinds = [StepKind.Acceptance];
+
+    private readonly string _id = $"{Environment.MachineName}-acceptance-{Guid.NewGuid().ToString("N")[..6]}";
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (!options.Enabled)
+        {
+            return;
+        }
+
+        await Task.WhenAll(Enumerable.Range(1, options.Concurrency).Select(slot => RunSlotAsync($"{_id}-{slot}", stoppingToken)));
+    }
+
+    private async Task RunSlotAsync(string worker, CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            ClaimedStep? claim = null;
+            try
+            {
+                claim = await broker.ClaimAsync(worker, Executors, Kinds, stoppingToken);
+                if (claim is null)
+                {
+                    await Task.Delay(options.PollInterval, stoppingToken);
+                    continue;
+                }
+
+                var result = await runner.RunAsync(claim, worker, stoppingToken);
+                LogFinished(worker, claim.TaskId, result);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception e)
+            {
+                LogCrashed(e, worker);
+                if (claim is not null)
+                {
+                    try
+                    {
+                        await broker.FailAsync(claim, worker, $"{e.GetType().Name}: {e.Message}", CancellationToken.None);
+                    }
+                    catch (Exception failError)
+                    {
+                        // The lease expires and the step is retried anyway.
+                        LogCrashed(failError, worker);
+                    }
+                }
+
+                await Task.Delay(options.PollInterval, stoppingToken);
+            }
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Worker} finished acceptance of task {TaskId}: {Result}")]
+    private partial void LogFinished(string worker, long taskId, AcceptanceRunResult result);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Worker} failed to run an acceptance step")]
+    private partial void LogCrashed(Exception exception, string worker);
+}
+
+public static class AcceptanceServiceCollectionExtensions
+{
+    /// <summary>The acceptance step runner and its worker; needs Factory DB, the queue, the workspaces and verification registered.</summary>
+    public static IServiceCollection AddFactoryAcceptance(this IServiceCollection services, Func<IServiceProvider, AcceptanceRunnerOptions> runner, AcceptanceWorkerOptions? worker = null)
+    {
+        services.AddSingleton(runner);
+        services.AddSingleton(worker ?? new AcceptanceWorkerOptions());
+        services.AddSingleton<ProfileRepository>();
+        services.AddSingleton<AcceptanceReportRepository>();
+        services.AddSingleton<AcceptanceRunner>();
+        services.AddHostedService<AcceptanceWorker>();
+        return services;
+    }
+}

@@ -78,33 +78,34 @@ public sealed class AgentStepRunner(
 
     public async Task<StepRunResult> RunAsync(ClaimedStep claim, string worker, CancellationToken cancellationToken)
     {
-        await using var prepared = await workspaces.PrepareAsync(claim, worker, cancellationToken);
-        if (prepared is null)
-        {
-            return StepRunResult.Lost;
-        }
-
-        var task = await tasks.GetAsync(claim.TaskId, cancellationToken) ?? throw new InvalidOperationException($"Task {claim.TaskId} is gone.");
-        var project = await projects.GetAsync(task.ProjectId, cancellationToken) ?? throw new InvalidOperationException($"Project {task.ProjectId} is gone.");
-        var profile = await LoadProfileAsync(task.ProjectId, claim.ProfileVersion, cancellationToken);
-        var spec = StepCatalog.Describe(profile, claim.Step);
-        if (!_backends.TryGetValue(spec.Executor, out var backend) || spec.Model is null)
-        {
-            return await FailAsync(claim, worker, $"no agent backend for {spec.Executor} with model '{spec.Model}'", cancellationToken);
-        }
-
-        var context = new StepContext(claim, task, project, profile, prepared.Workspace);
-        var invocation = await contracts.BuildAsync(context, cancellationToken);
-        var access = WritesCode(claim.Step, profile) ? AgentAccess.Write : AgentAccess.ReadOnly;
-        var rules = Path.Combine(prepared.Workspace.Path, "AGENTS.md");
-        var request = new AgentRequest(
-            prepared.Workspace.Path, invocation.Prompt, spec.Model, spec.Effort is { } effort ? DbValues.Effort.ToDb(effort) : null,
-            invocation.SchemaJson, access, File.Exists(rules) ? rules : null, Timeout(claim.Step, profile), RawLogPath(claim, ""));
-
+        // The lease is kept from the claim on: preparing the worktree can wait for a busy repository.
         using var lost = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var heartbeat = HeartbeatAsync(claim, worker, lost);
+        var heartbeat = StepLease.KeepAsync(broker, claim, worker, options.Lease, lost);
         try
         {
+            await using var prepared = await workspaces.PrepareAsync(claim, worker, lost.Token);
+            if (prepared is null)
+            {
+                return StepRunResult.Lost;
+            }
+
+            var task = await tasks.GetAsync(claim.TaskId, cancellationToken) ?? throw new InvalidOperationException($"Task {claim.TaskId} is gone.");
+            var project = await projects.GetAsync(task.ProjectId, cancellationToken) ?? throw new InvalidOperationException($"Project {task.ProjectId} is gone.");
+            var profile = await LoadProfileAsync(task.ProjectId, claim.ProfileVersion, cancellationToken);
+            var spec = StepCatalog.Describe(profile, claim.Step);
+            if (!_backends.TryGetValue(spec.Executor, out var backend) || spec.Model is null)
+            {
+                return await FailAsync(claim, worker, $"no agent backend for {spec.Executor} with model '{spec.Model}'", cancellationToken);
+            }
+
+            var context = new StepContext(claim, task, project, profile, prepared.Workspace);
+            var invocation = await contracts.BuildAsync(context, cancellationToken);
+            var access = WritesCode(claim.Step, profile) ? AgentAccess.Write : AgentAccess.ReadOnly;
+            var rules = Path.Combine(prepared.Workspace.Path, "AGENTS.md");
+            var request = new AgentRequest(
+                prepared.Workspace.Path, invocation.Prompt, spec.Model, spec.Effort is { } effort ? DbValues.Effort.ToDb(effort) : null,
+                invocation.SchemaJson, access, File.Exists(rules) ? rules : null, Timeout(claim.Step, profile), RawLogPath(claim, ""));
+
             var (result, output) = await RunAgentAsync(backend, claim, request, invocation, lost.Token);
             if (lost.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
@@ -131,6 +132,10 @@ public sealed class AgentStepRunner(
             return await broker.CompleteAsync(claim, worker, verdict, stored.ToJsonString(), cancellationToken)
                 ? StepRunResult.Completed
                 : StepRunResult.Lost;
+        }
+        catch (OperationCanceledException) when (lost.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return StepRunResult.Lost;
         }
         finally
         {
@@ -245,44 +250,6 @@ public sealed class AgentStepRunner(
 
             batch.Clear();
             await Task.Delay(200);
-        }
-    }
-
-    /// <summary>
-    /// Keeps the lease while the agent works. When the lease is lost (taken over, task cancelled), or cannot be
-    /// confirmed before it would run out (the database is unreachable), the run is cancelled: another worker may take
-    /// the step, and two agents must never work in one worktree.
-    /// </summary>
-    private async Task HeartbeatAsync(ClaimedStep claim, string worker, CancellationTokenSource lost)
-    {
-        var confirmed = DateTimeOffset.UtcNow;
-        try
-        {
-            while (true)
-            {
-                await Task.Delay(options.Lease / 3, lost.Token);
-                try
-                {
-                    if (!await broker.HeartbeatAsync(claim, worker, lost.Token))
-                    {
-                        await lost.CancelAsync();
-                        return;
-                    }
-
-                    confirmed = DateTimeOffset.UtcNow;
-                }
-                catch (Exception e) when (e is Npgsql.NpgsqlException or TimeoutException or InvalidOperationException)
-                {
-                    if (DateTimeOffset.UtcNow - confirmed > options.Lease * 2 / 3)
-                    {
-                        await lost.CancelAsync();
-                        return;
-                    }
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
         }
     }
 
