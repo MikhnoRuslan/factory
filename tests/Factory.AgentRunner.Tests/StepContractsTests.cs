@@ -176,17 +176,19 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     public async Task Release_notes_get_the_change_the_tasks_key_and_the_built_in_skill_with_project_skills_on_top()
     {
         var task = await TaskAsync(
-            files: new Dictionary<string, string> { [".factory/skills/pr-format/SKILL.md"] = "Titles start with the branch." },
-            yaml: "skills:\n  - { path: skills/pr-format, steps: [release_notes] }\n");
+            files: new Dictionary<string, string>
+            {
+                [".factory/skills/pr-format/SKILL.md"] = "---\nname: pr-format\ndescription: Titles start with the branch.\n---\n",
+                [".factory/skills/pr-format/examples.md"] = "feature/ABC-1: Add export",
+                [".factory/skills/notes/style.md"] = "Short notes.",
+                [".factory/skills/commit-and-pr/SKILL.md"] = "Keys in square brackets.",
+            },
+            yaml: "skills:\n  - { path: skills/pr-format, steps: [release_notes] }\n  - { path: skills/notes, steps: [release_notes] }\n  - { path: skills/commit-and-pr, steps: [release_notes] }\n");
         await RunToCriticAsync(task);
         await CompleteNextAsync(task, StepVerdict.Accept, """{"verdict":"accept","summary":"s","remarks":[],"learnings":[],"memory_cited":[]}""");
         await CompleteNextAsync(task, StepVerdict.Pass, """{"passed":true}""");
 
-        var (claim, invocation, files) = await BuildNextAsync(task, async workspace =>
-        {
-            var skill = await File.ReadAllTextAsync(Path.Combine(workspace.Path, ".factory-run", "skills", "commit-and-pr", "SKILL.md"), Ct);
-            Assert.StartsWith("---\nname: commit-and-pr", skill.ReplaceLineEndings("\n"), StringComparison.Ordinal);
-        });
+        var (claim, invocation, files) = await BuildNextAsync(task);
 
         Assert.Equal(ReleaseNotes, claim.Step);
         Assert.Equal(["task.md", "plan.json", "diff.patch", "release.json"], files);
@@ -194,9 +196,15 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         using var key = JsonDocument.Parse(await ContextAsync(task, "release.json"));
         Assert.Equal(("jira", "prefix"), (key.RootElement.GetProperty("source").GetString(), key.RootElement.GetProperty("key_style").GetString()));
         Assert.StartsWith("REF-", key.RootElement.GetProperty("key").GetString(), StringComparison.Ordinal);
-        Assert.Contains("`.factory-run/skills/commit-and-pr/SKILL.md`", invocation.Prompt, StringComparison.Ordinal);
-        Assert.Contains("`.factory/skills/pr-format`", invocation.Prompt, StringComparison.Ordinal);
-        Assert.Contains("the project's win", invocation.Prompt, StringComparison.Ordinal);
+        // The factory's skill and the project's skill in the skill format load natively; other project skills stay files.
+        // A project skill named like the factory's is kept under its own name next to it.
+        Assert.Equal(["commit-and-pr", "pr-format", "project-commit-and-pr"], invocation.Skills!.Select(s => s.Name));
+        Assert.StartsWith("---\nname: commit-and-pr", invocation.Skills![0].Files["SKILL.md"].ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Equal(["SKILL.md", "examples.md"], invocation.Skills![1].Files.Keys.Order(StringComparer.Ordinal));
+        Assert.Contains("- `commit-and-pr` (factory)\n- `pr-format` (project)", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Contains("- `.factory/skills/notes`", invocation.Prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("`.factory/skills/pr-format`", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Contains("The project's skills win", invocation.Prompt, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -214,12 +222,31 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     }
 
     [Fact]
-    public void Built_in_skills_are_embedded_and_only_release_notes_has_one_so_far()
+    public void Every_agent_step_has_its_built_in_skills_and_a_fix_adds_the_acceptance_one()
     {
-        Assert.Contains("commit-and-pr", BuiltinSkills.Names);
+        Assert.Equal(["task-questions"], BuiltinSkills.For(Refinement).Select(s => s.Name));
+        Assert.Equal(["implementation-plan"], BuiltinSkills.For(Planning).Select(s => s.Name));
+        Assert.Equal(["existing-codebase"], BuiltinSkills.For(Implement).Select(s => s.Name));
+        Assert.Equal(["existing-codebase", "acceptance-fix"], BuiltinSkills.For(Implement, fix: true).Select(s => s.Name));
+        Assert.Equal(["tests-like-existing"], BuiltinSkills.For(WriteTests).Select(s => s.Name));
+        Assert.Equal(["code-review"], BuiltinSkills.For(Critic).Select(s => s.Name));
+        Assert.Equal(["code-review", "compare-rounds"], BuiltinSkills.For(Judge).Select(s => s.Name));
         Assert.Equal(["commit-and-pr"], BuiltinSkills.For(ReleaseNotes).Select(s => s.Name));
-        Assert.Empty(BuiltinSkills.For(Implement));
         Assert.Empty(BuiltinSkills.For(Custom("x")));
+        Assert.DoesNotContain(BuiltinSkills.For(Critic, fix: true), s => s.Name == BuiltinSkills.AcceptanceFix);
+    }
+
+    [Fact]
+    public void Each_built_in_skill_is_in_the_native_format_and_used_by_a_step()
+    {
+        var used = AgentSteps.SelectMany(s => BuiltinSkills.For(s, fix: true)).DistinctBy(s => s.Name).ToList();
+        Assert.Equal(BuiltinSkills.Names.Order(StringComparer.Ordinal), used.Select(s => s.Name).Order(StringComparer.Ordinal));
+        foreach (var skill in used)
+        {
+            var text = skill.Files["SKILL.md"].ReplaceLineEndings("\n");
+            Assert.StartsWith($"---\nname: {skill.Name}\ndescription: ", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(".factory-run/skills", text, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -282,7 +309,20 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         var (_, invocation, _) = await BuildNextAsync(task);
 
         Assert.Contains("## Project instructions for this step\n\nAlways ask about the target environment.", invocation.Prompt, StringComparison.Ordinal);
-        Assert.Contains("- `.factory/skills/retries`", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Contains("- `retries` (project)", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Equal(["task-questions", "retries"], invocation.Skills!.Select(s => s.Name));
+    }
+
+    [Fact]
+    public async Task Step_gets_its_built_in_skills_without_project_ones()
+    {
+        var task = await TaskAsync();
+
+        var (_, invocation, _) = await BuildNextAsync(task);
+
+        Assert.Equal(["task-questions"], invocation.Skills!.Select(s => s.Name));
+        Assert.Contains("- `task-questions` (factory)", invocation.Prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("## Project skills", invocation.Prompt, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -317,6 +357,52 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         });
 
         Assert.Equal(Implement, claim.Step);
+    }
+
+    [Fact]
+    public async Task Write_tests_gets_the_projects_tests_next_to_the_changed_code_as_examples()
+    {
+        var task = await TaskAsync(files: new Dictionary<string, string>
+        {
+            ["src/Orders/Retry.cs"] = "class Retry {}",
+            ["tests/Orders.Tests/RetryTests.cs"] = "public class RetryTests {}",
+            ["tests/Orders.Tests/ExportTests.cs"] = "public class ExportTests {}",
+            ["web/app.spec.ts"] = "it('works', () => {});",
+        });
+        await CompleteNextAsync(task, StepVerdict.NoQuestions, Refined);
+        await CompleteNextAsync(task, StepVerdict.Done, Plan);
+        await CompleteNextAsync(task, StepVerdict.Done, Implemented, ("src/Orders/Retry.cs", "class Retry { int Count; }"));
+
+        var (claim, invocation, files) = await BuildNextAsync(task);
+
+        Assert.Equal(WriteTests, claim.Step);
+        Assert.Equal(
+            ["test-examples/tests/Orders.Tests/RetryTests.cs", "test-examples/tests/Orders.Tests/ExportTests.cs", "test-examples/web/app.spec.ts"],
+            files.Where(f => f.StartsWith("test-examples/", StringComparison.Ordinal)));
+        Assert.Equal("public class RetryTests {}", await ContextAsync(task, "test-examples/tests/Orders.Tests/RetryTests.cs"));
+        Assert.Equal(["tests-like-existing"], invocation.Skills!.Select(s => s.Name));
+    }
+
+    [Fact]
+    public void Test_examples_prefer_a_test_named_after_the_change_then_the_same_language_then_the_nearest_folder()
+    {
+        string[] tracked =
+        [
+            "README.md", "src/Billing/Invoice.cs", "src/Billing/InvoiceTests.cs", "tests/Billing.Tests/TaxTests.cs",
+            "tests/Shipping.Tests/LabelTests.cs", "web/src/invoice.test.ts", "py/test_invoice.py", "go/invoice_test.go",
+            "tests/fixtures/data.json", "tests/Billing.Tests/NewTests.cs",
+        ];
+
+        var picked = TestExamples.Pick(tracked, ["src/Billing/Invoice.cs", "tests/Billing.Tests/NewTests.cs"]);
+
+        Assert.Equal(["src/Billing/InvoiceTests.cs", "go/invoice_test.go", "py/test_invoice.py"], picked);
+        Assert.Equal(["src/Billing/InvoiceTests.cs", "tests/Billing.Tests/NewTests.cs"], TestExamples.Pick(tracked, ["src/Billing/Tax2.cs"], 2));
+        Assert.Empty(TestExamples.Pick(tracked, ["README.md"]));
+        Assert.False(TestExamples.IsTest("tests/fixtures/data.json"));
+        Assert.True(TestExamples.IsTest("py/test_invoice.py"));
+        Assert.False(TestExamples.IsTest("src/Credit.cs"));
+        Assert.True(TestExamples.IsTest("src/OrdersIT.java"));
+        Assert.EndsWith("// ... 50 more lines\n", TestExamples.Excerpt(string.Join('\n', Enumerable.Range(1, 250))), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -427,7 +513,7 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         var (claim, custom, _) = await BuildNextAsync(task);
 
         Assert.DoesNotContain("../src", invocation.Prompt, StringComparison.Ordinal);
-        Assert.Contains("- `.factory/skills/ok`", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Contains("- `ok` (project)", invocation.Prompt, StringComparison.Ordinal);
         Assert.Equal(Custom("leak"), claim.Step);
         Assert.DoesNotContain("TOP SECRET", custom.Prompt, StringComparison.Ordinal);
     }

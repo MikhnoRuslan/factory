@@ -165,6 +165,21 @@ public sealed class WorkspaceManagerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Run_folder_and_the_factorys_codex_skills_are_never_committed()
+    {
+        var workspace = await Manager.EnsureAsync(_git.Request(30), Ct);
+        Directory.CreateDirectory(Path.Combine(workspace.Path, ".factory-run"));
+        await File.WriteAllTextAsync(Path.Combine(workspace.Path, ".factory-run", "task.json"), "{}", Ct);
+        Directory.CreateDirectory(Path.Combine(workspace.Path, ".agents", "skills", "factory-commit-and-pr"));
+        await File.WriteAllTextAsync(Path.Combine(workspace.Path, ".agents", "skills", "factory-commit-and-pr", "SKILL.md"), "x", Ct);
+        Directory.CreateDirectory(Path.Combine(workspace.Path, ".agents", "skills", "own"));
+        await File.WriteAllTextAsync(Path.Combine(workspace.Path, ".agents", "skills", "own", "SKILL.md"), "x", Ct);
+
+        // The project's own skills stay visible to git; only the factory's are excluded.
+        Assert.Equal("?? .agents/skills/own/SKILL.md", await _git.RunAsync(workspace.Path, "status", "--porcelain", "--untracked-files=all"));
+    }
+
+    [Fact]
     public async Task Reset_brings_a_retry_back_to_a_clean_start()
     {
         var workspace = await Manager.EnsureAsync(_git.Request(5), Ct);

@@ -69,15 +69,25 @@ public sealed class ClaudeCodeBackend(AgentOptions options) : IAgentBackend
             "--permission-mode", request.Access == AgentAccess.Write ? "acceptEdits" : "default",
             // --tools limits what exists; --allowedTools only pre-approves. A project's own settings cannot add Edit
             // or Bash to a step that must only read.
-            "--tools", request.Access == AgentAccess.Write ? WriteTools : ReadTools,
-            "--allowedTools", request.Access == AgentAccess.Write ? WriteTools : ReadTools,
+            "--tools", Tools(request),
+            "--allowedTools", Tools(request),
             "--no-session-persistence",
             "--setting-sources", "project",
             "--strict-mcp-config",
             "--mcp-config", """{"mcpServers":{}}""",
-            "--disable-slash-commands",
             "--json-schema", request.SchemaJson,
         };
+
+        // A step with skills gets them as a plugin of this session only, and the Skill tool to use them (T-033).
+        // Without skills nothing loads: slash commands and skills stay off.
+        if (request.Skills is { Count: > 0 })
+        {
+            arguments.AddRange(["--plugin-dir", Path.Combine(request.WorkDir, Workspace.WorkspaceManager.RunFolder, "plugin")]);
+        }
+        else
+        {
+            arguments.Add("--disable-slash-commands");
+        }
         if (request.Effort is not null)
         {
             arguments.AddRange(["--effort", request.Effort]);
@@ -91,6 +101,9 @@ public sealed class ClaudeCodeBackend(AgentOptions options) : IAgentBackend
         return arguments;
     }
 
+    private static string Tools(AgentRequest request) =>
+        (request.Access == AgentAccess.Write ? WriteTools : ReadTools) + (request.Skills is { Count: > 0 } ? ",Skill" : "");
+
     public static IReadOnlyDictionary<string, string?> Environment(AgentOptions options) => AgentEnvironment.Clean(new Dictionary<string, string?>
     {
         ["CLAUDE_CONFIG_DIR"] = options.ClaudeConfigDir,
@@ -101,6 +114,11 @@ public sealed class ClaudeCodeBackend(AgentOptions options) : IAgentBackend
 
     public async Task<AgentResult> RunAsync(AgentRequest request, Action<AgentEvent> onEvent, CancellationToken cancellationToken)
     {
+        if (request.Skills is { Count: > 0 } skills)
+        {
+            StepSkills.WriteClaudePlugin(request.WorkDir, skills);
+        }
+
         var parser = new ClaudeStreamParser(onEvent);
         ProcessOutcome outcome;
         await using (var raw = RawLog.Open(request.RawLogPath))
@@ -151,7 +169,11 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
 {
     public Executor Executor => Executor.Codex;
 
-    public static IReadOnlyList<string> Arguments(AgentRequest request, AgentOptions options, string schemaPath, string answerPath)
+    public static IReadOnlyList<string> Arguments(AgentRequest request, AgentOptions options, string schemaPath, string answerPath) =>
+        Arguments(request, options, schemaPath, answerPath, StepSkills.PersonalCodexSkills());
+
+    /// <param name="personalSkills">The user's own skills, turned off one by one: Codex always reads <c>~/.agents/skills</c>.</param>
+    public static IReadOnlyList<string> Arguments(AgentRequest request, AgentOptions options, string schemaPath, string answerPath, IReadOnlyList<string> personalSkills)
     {
         var arguments = new List<string>
         {
@@ -166,7 +188,15 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
             "--ignore-rules",
             "--skip-git-repo-check",
             "-C", request.WorkDir,
+
+            // Only the step's own skills (T-033): none of Codex's bundled skills, plugins or the user's skills.
+            "-c", "skills.bundled.enabled=false",
+            "--disable", "plugins",
         };
+        if (DisabledSkills(personalSkills) is { } disabled)
+        {
+            arguments.AddRange(["-c", disabled]);
+        }
         if (request.Effort is not null)
         {
             arguments.AddRange(["-c", $"model_reasoning_effort={request.Effort}"]);
@@ -197,8 +227,15 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
 
         var parser = new CodexStreamParser(onEvent);
         ProcessOutcome outcome;
-        await using (var raw = RawLog.Open(request.RawLogPath))
+        var skillFolders = new List<string>();
+        try
         {
+            if (request.Skills is { Count: > 0 } skills)
+            {
+                StepSkills.WriteCodexSkills(request.WorkDir, skills, skillFolders);
+            }
+
+            await using var raw = RawLog.Open(request.RawLogPath);
             outcome = await ProcessRunner.RunAsync(
                 new ProcessSpec(options.CodexCommand, Arguments(request, options, schemaPath, answerPath), request.WorkDir, request.Prompt, request.Timeout, Environment(options)),
                 line =>
@@ -207,6 +244,10 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
                     parser.OnLine(line);
                 },
                 cancellationToken);
+        }
+        finally
+        {
+            StepSkills.RemoveCodexSkills(request.WorkDir, skillFolders);
         }
 
         var answer = ReadAnswer(answerPath);
@@ -231,6 +272,21 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
             ModelNames.ToCli(request.Model, options.Models),
             EquivalentCostUsd: null,
             result == RunOutcome.Succeeded ? null : parser.ErrorMessage ?? RawLog.Excerpt(outcome.Stderr) ?? result.ToString());
+    }
+
+    /// <summary>
+    /// <c>skills.config=[{path='...',enabled=false},...]</c> for the user's skills. TOML literal strings (single quotes):
+    /// on Windows Codex starts through a <c>.cmd</c> shim that refuses double quotes. A path a literal string cannot
+    /// hold is left out.
+    /// </summary>
+    public static string? DisabledSkills(IReadOnlyList<string> skills)
+    {
+        var entries = skills
+            .Select(path => path.Replace('\\', '/'))
+            .Where(path => path.IndexOfAny(['\'', '"', '&', '|', '<', '>', '^', '%', '!', '\r', '\n']) < 0)
+            .Select(path => $"{{path='{path}',enabled=false}}")
+            .ToList();
+        return entries.Count == 0 ? null : $"skills.config=[{string.Join(',', entries)}]";
     }
 
     private static JsonElement? ReadAnswer(string path)

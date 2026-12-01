@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MockFactoryApi } from './mockApi'
+import { MockFactoryApi, toYaml } from './mockApi'
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
 
@@ -83,6 +83,27 @@ describe('MockFactoryApi: profile validation', () => {
   it('a seeded profile is valid', async () => {
     const a = api()
     expect(a.validateProfile(await a.getProfile('orders-api'))).toEqual([])
+  })
+
+  it('steps show their skills, which saving cannot change', async () => {
+    const a = api()
+    const p = await a.getProfile('orders-api')
+    const implement = p.steps.find((s) => s.kind === 'implement')!
+    expect(implement.skills).toEqual([
+      { name: 'existing-codebase', source: 'factory' },
+      { name: 'acceptance-fix', source: 'factory' },
+      { name: 'coding-standard', source: 'project' },
+    ])
+    expect(p.steps.find((s) => s.kind === 'acceptance')!.skills).toBeUndefined()
+    implement.skills = []
+    expect(await a.saveProfile(p)).toEqual([])
+    expect((await a.getProfile('orders-api')).steps.find((s) => s.kind === 'implement')!.skills).toHaveLength(3)
+  })
+
+  it('exports the project skill bindings with the profile', async () => {
+    const yaml = toYaml(await api().getProfile('orders-api'))
+    expect(yaml).toContain('skills:\n  - { path: "skills/coding-standard", steps: [implement, write_tests, critic] }')
+    expect(yaml).not.toContain('task-questions')
   })
 
   it('fundamental steps cannot be disabled', async () => {

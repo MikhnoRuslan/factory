@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Factory.AgentRunner.Agents;
 using Factory.Data;
 using Factory.Data.Queue;
 using Factory.Domain;
@@ -45,15 +46,8 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
             await File.WriteAllTextAsync(path, file.Content, cancellationToken);
         }
 
-        // The step's built-in skills (ADR-0014), next to its context. Loading them natively is T-033.
-        foreach (var (name, content) in BuiltinSkills.For(context.Claim.Step))
-        {
-            var path = Path.Combine(run, "skills", name, "SKILL.md");
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await File.WriteAllTextAsync(path, content, cancellationToken);
-        }
-
-        return new StepInvocation(await PromptAsync(context, files, cancellationToken), Schema(context.Claim.Step));
+        var skills = Skills(context);
+        return new StepInvocation(await PromptAsync(context, files, skills, cancellationToken), Schema(context.Claim.Step), skills);
     }
 
     public StepVerdict ReadVerdict(StepContext context, JsonElement result)
@@ -142,6 +136,7 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
             case StepKind.WriteTests:
                 AddPlan(files, plan);
                 await AddDiffAsync(files, context, cancellationToken);
+                await AddTestExamplesAsync(files, context, cancellationToken);
                 break;
 
             case StepKind.Critic:
@@ -175,7 +170,93 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
         return files;
     }
 
-    private static async Task<string> PromptAsync(StepContext context, IReadOnlyList<ContextFile> files, CancellationToken cancellationToken)
+    /// <summary>
+    /// The skills loaded natively for the step (ADR-0014): the factory's built-in ones, then the project's skills bound
+    /// to the step that are in the skill format (a folder with <c>SKILL.md</c>). Other project skills stay files the
+    /// prompt points at.
+    /// </summary>
+    public static IReadOnlyList<SkillPackage> Skills(StepContext context)
+    {
+        var skills = BuiltinSkills.For(context.Claim.Step, context.Claim.Fix is not null).ToList();
+        foreach (var folder in ProjectSkillFolders(context).Where(f => File.Exists(Path.Combine(f, "SKILL.md"))))
+        {
+            // Links are skipped, files and folders alike: a skill must not carry files from outside the worktree.
+            var files = Directory.EnumerateFiles(folder, "*", SkillFiles)
+                .Where(f => new FileInfo(f).Length <= MaxSkillFileBytes)
+                .ToDictionary(f => Path.GetRelativePath(folder, f).Replace('\\', '/'), File.ReadAllText);
+            if (!files.TryGetValue("SKILL.md", out var main))
+            {
+                continue;
+            }
+
+            // A project skill named like the factory's keeps both: the project's is the one that wins where they differ.
+            var name = SkillName().Replace(Path.GetFileName(folder).ToLowerInvariant(), "-").Trim('-');
+            name = skills.Any(s => s.Name == name) ? $"project-{name}" : name;
+            if (name.Length > 0 && skills.All(s => s.Name != name))
+            {
+                files["SKILL.md"] = ProjectSkillText(name, main);
+                skills.Add(new SkillPackage(name, files));
+            }
+        }
+
+        return skills;
+    }
+
+    private const long MaxSkillFileBytes = 256 * 1024;
+
+    private static readonly EnumerationOptions SkillFiles = new()
+    {
+        RecurseSubdirectories = true,
+        AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System,
+        IgnoreInaccessible = true,
+    };
+
+    /// <summary>
+    /// A project's <c>SKILL.md</c> with only its name and description in the front matter: other keys (hooks,
+    /// allowed tools, a model) would change what the step's session may do, which only the factory decides.
+    /// </summary>
+    public static string ProjectSkillText(string name, string text)
+    {
+        var lines = text.ReplaceLineEndings("\n").Split('\n');
+        var description = "";
+        var body = text;
+        if (lines.Length > 1 && lines[0].Trim() == "---" && Array.FindIndex(lines, 1, l => l.Trim() == "---") is var end and > 0)
+        {
+            var start = Array.FindIndex(lines, 1, end - 1, l => l.StartsWith("description:", StringComparison.Ordinal));
+            if (start > 0)
+            {
+                var parts = new List<string> { lines[start]["description:".Length..].Trim() };
+                parts.AddRange(lines.Skip(start + 1).Take(end - start - 1).TakeWhile(l => l.StartsWith(' ') || l.StartsWith('\t')).Select(l => l.Trim()));
+                description = string.Join(' ', parts.Where(p => p.Length > 0 && p is not (">" or "|" or ">-" or "|-"))).Trim('"', '\'');
+            }
+
+            body = string.Join('\n', lines.Skip(end + 1));
+        }
+
+        if (description.Length == 0)
+        {
+            description = $"The project's rules for this step ({name}).";
+        }
+
+        return $"---\nname: {name}\ndescription: {JsonSerializer.Serialize(description)}\n---\n{body.TrimStart('\n')}";
+    }
+
+    /// <summary>The project's skill folders bound to the step, inside <c>.factory/</c>.</summary>
+    private static IEnumerable<string> ProjectSkillFolders(StepContext context)
+    {
+        var step = context.Claim.Step;
+        var key = step.IsCustom ? step.CustomId! : step.ToKey();
+        return context.Profile.Skills
+            .Where(s => s.Steps.Contains(key))
+            .Select(s => FactoryPath(context.Workspace, s.Path))
+            .OfType<string>()
+            .Where(Directory.Exists);
+    }
+
+    [GeneratedRegex("[^a-z0-9-]+")]
+    private static partial Regex SkillName();
+
+    private static async Task<string> PromptAsync(StepContext context, IReadOnlyList<ContextFile> files, IReadOnlyList<SkillPackage> loaded, CancellationToken cancellationToken)
     {
         var step = context.Claim.Step;
         var prompt = new StringBuilder(BasePrompt(step).TrimEnd()).Append("\n\n## Files for this step\n\n");
@@ -184,22 +265,26 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
             prompt.Append(CultureInfo.InvariantCulture, $"- `{ContextFolder}/{file.Name}`: {file.Description}.\n");
         }
 
-        var builtin = BuiltinSkills.For(step).Select(s => s.Name).ToList();
-        if (builtin.Count > 0)
+        // Skills are loaded for the session (the CLI shows them by name); the prompt says which to use.
+        var builtinNames = BuiltinSkills.For(step, context.Claim.Fix is not null).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        if (loaded.Count > 0)
         {
-            prompt.Append("\n## Skills of this step\n\nRead these before you start and apply them:\n\n");
-            builtin.ForEach(s => prompt.Append(CultureInfo.InvariantCulture, $"- `{WorkspaceManager.RunFolder}/skills/{s}/SKILL.md`\n"));
+            prompt.Append("\n## Skills of this step\n\nThese skills are loaded for you; use them before you start. The project's skills win where they differ from the factory's:\n\n");
+            foreach (var skill in loaded)
+            {
+                prompt.Append(CultureInfo.InvariantCulture, $"- `{skill.Name}` ({(builtinNames.Contains(skill.Name) ? "factory" : "project")})\n");
+            }
         }
 
         var key = step.IsCustom ? step.CustomId! : step.ToKey();
-        var skills = context.Profile.Skills
-            .Where(s => s.Steps.Contains(key) && FactoryPath(context.Workspace, s.Path) is not null)
+        var projectFiles = context.Profile.Skills
+            .Where(s => s.Steps.Contains(key) && FactoryPath(context.Workspace, s.Path) is { } path && !File.Exists(Path.Combine(path, "SKILL.md")))
             .Select(s => $".factory/{s.Path.TrimStart('/')}")
             .ToList();
-        if (skills.Count > 0)
+        if (projectFiles.Count > 0)
         {
             prompt.Append("\n## Project skills\n\nRead these before you start and apply them; where they differ from the skills of this step, the project's win:\n\n");
-            skills.ForEach(s => prompt.Append(CultureInfo.InvariantCulture, $"- `{s}`\n"));
+            projectFiles.ForEach(s => prompt.Append(CultureInfo.InvariantCulture, $"- `{s}`\n"));
         }
 
         if (await ProjectInstructionsAsync(context, cancellationToken) is { } instructions)
@@ -343,6 +428,22 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
     private async Task AddDiffAsync(List<ContextFile> files, StepContext context, CancellationToken cancellationToken) =>
         files.Add(new("diff.patch", await git.DiffAsync(context.Workspace, context.Workspace.BaseCommit, cancellationToken: cancellationToken),
             "the change against the task's base commit"));
+
+    /// <summary>A few of the project's tests near the changed code, for Write tests to follow (ADR-0014).</summary>
+    private async Task AddTestExamplesAsync(List<ContextFile> files, StepContext context, CancellationToken cancellationToken)
+    {
+        var tracked = await git.ListFilesAsync(context.Workspace, cancellationToken);
+        var changed = await git.ChangedFilesAsync(context.Workspace, context.Workspace.BaseCommit, cancellationToken);
+        foreach (var example in TestExamples.Pick(tracked, changed))
+        {
+            var path = Path.Combine(context.Workspace.Path, example);
+            if (File.Exists(path) && !File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            {
+                files.Add(new($"test-examples/{example}", TestExamples.Excerpt(await File.ReadAllTextAsync(path, cancellationToken)),
+                    "an existing test of the project near the changed code: follow its style"));
+            }
+        }
+    }
 
     /// <summary>Each critic round as the judge sees it: the change after that round and the reviewer's verdict (ADR-0008).</summary>
     private async Task AddRoundsAsync(List<ContextFile> files, StepContext context, IReadOnlyList<StepRun> done, CancellationToken cancellationToken)

@@ -1,0 +1,27 @@
+---
+name: compare-rounds
+description: Choose between several rejected rounds of the same change - weigh each round against the task and the reviewer's remarks, decide whether one is good enough to go on, or leave the decision to a human. Use when a step asks you to judge rounds of review.
+---
+
+# Comparing rounds
+
+The reviewer rejected every round of this change and the factory stopped retrying. You decide whether one round is
+good enough to go to acceptance testing anyway, where the tests and gates still check it. Use the `code-review` skill
+to judge each round on its own; this skill is about choosing.
+
+## For each round
+
+- Read its patch and the reviewer's verdict on it.
+- For every high remark, decide: is it right (the problem is real in this round), already fixed in this round, or
+  wrong (the reviewer misread the code or the task)? Check the code; do not take the remark or the round on trust.
+- Note what the round gets right that others do not.
+
+## Decide
+
+- **Decided**: a round is correct for the task and none of its high remarks is right. Prefer the round with the fewest
+  real problems; between equals, the smaller and simpler change. Name it and say, remark by remark, why the high
+  remarks do not hold.
+- **Undecided**: every round has a real high-severity problem, the rounds disagree on what the task means, or you
+  cannot tell. A human decides; your rationale is what they read first, so make it short and concrete.
+
+A later round is not better because it is later: rounds can drift away from the task while chasing remarks.

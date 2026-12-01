@@ -139,9 +139,21 @@ function BuiltinRow({ step, index, update }: { step: Profile['steps'][number]; i
   const name = stepName(step)
   return (
     <TipRow className="step-row" text={stepDescription(step)}>
-      <div className="row">
-        <ExecutorChip executor={step.executor}>{name}</ExecutorChip>
-        {step.fundamental && <span className="lock">{t('settings.steps.fundamental')}</span>}
+      <div className="step-cell">
+        <div className="row">
+          <ExecutorChip executor={step.executor}>{name}</ExecutorChip>
+          {step.fundamental && <span className="lock">{t('settings.steps.fundamental')}</span>}
+        </div>
+        {step.skills && step.skills.length > 0 && (
+          <div className={`step-skills${step.enabled ? '' : ' off'}`} aria-label={t('settings.steps.skills', { step: name })}>
+            <span className="faint">{t('settings.steps.skillsLabel')}</span>
+            {step.skills.map((s) => (
+              <span key={`${s.source}:${s.name}`} className={`skill ${s.source}`}>
+                {s.name}{s.source === 'project' && <span className="skill-source">{t('settings.steps.projectSkill')}</span>}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
       {step.model ? (
         <select className="select sm" aria-label={t('settings.steps.model', { step: name })} value={step.model} onChange={(e) => update((p) => { p.steps[index]!.model = e.target.value })}>

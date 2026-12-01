@@ -203,6 +203,15 @@ export interface Limits {
   codex: { tokensToday: number }
 }
 
+/**
+ * A skill the step's agent loads for its session (ADR-0014): the factory's own ship with it and cannot be removed;
+ * the project's come from `skills` in `.factory/` and win where they differ. A disabled step loads none.
+ */
+export interface StepSkill {
+  name: string
+  source: 'factory' | 'project'
+}
+
 export interface StepSetting {
   kind: StepKind
   name: string
@@ -211,6 +220,8 @@ export interface StepSetting {
   executor: Executor
   model?: string
   effort?: 'low' | 'medium' | 'high' | 'xhigh'
+  /** Read-only: built-in skills by step, project skills from the repository profile. */
+  skills?: StepSkill[]
 }
 
 /** Pipeline stage a step belongs to (the zones of the "How the factory works" diagram). */
