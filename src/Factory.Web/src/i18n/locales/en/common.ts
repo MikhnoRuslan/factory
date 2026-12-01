@@ -61,7 +61,7 @@ export const common = {
   stepName: { refinement: 'Refinement', planning: 'Planning', plan_approval: 'Plan approval', implement: 'Implement', write_tests: 'Write tests', critic: 'Critic', judge: 'Judge', acceptance: 'Acceptance', release_notes: 'Release notes', publish: 'Publish PR', humanDecision: 'Human decision' },
   stepInfo: {
     refinement: 'Reads the task and the code, asks clarifying questions and writes a spec.',
-    planning: 'Claude drafts the implementation plan; Codex proposes an alternative.',
+    planning: 'Claude and Codex write a plan each, at the same time; a synthesis merges them into one.',
     plan_approval: 'A human approves the plan. Only for tasks created by hand.',
     implement: 'Implements the plan in the task branch; every critic round is a separate commit.',
     write_tests: 'Writes tests for the changed code.',

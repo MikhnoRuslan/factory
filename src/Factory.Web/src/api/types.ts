@@ -87,12 +87,32 @@ export interface Question {
   answer?: string
 }
 
-export interface Plan {
+export interface PlanBody {
   summary: string
   steps: string[]
   files: string[]
   risks: string[]
-  alternative?: { summary: string; differences: string[] }
+}
+
+/** Where a part of a merged plan came from (T-034): the first plan, the second, both, or the synthesis itself. */
+export type PlanSource = 'first' | 'second' | 'both' | 'new'
+
+/**
+ * One of the two plans Planning merged (ADR-0005, T-034): `first` by the step's model, `second` by
+ * `steps.planning.second_plan`. A plan whose author kept failing has `error` and no `plan`.
+ */
+export interface PlanDraft {
+  author: 'first' | 'second'
+  model: string
+  plan?: PlanBody
+  error?: string
+}
+
+/** The plan to approve. A merged plan carries the reasons and the two plans it was merged from. */
+export interface Plan extends PlanBody {
+  rationale?: string
+  sources?: { part: string; from: PlanSource; why: string }[]
+  drafts?: PlanDraft[]
 }
 
 export interface Remark {
@@ -222,6 +242,10 @@ export interface StepSetting {
   effort?: 'low' | 'medium' | 'high' | 'xhigh'
   /** Read-only: built-in skills by step, project skills from the repository profile. */
   skills?: StepSkill[]
+  /** Planning only (ADR-0005, T-034): `model` writes plan 1, this writes plan 2 at the same time. */
+  secondPlan?: { enabled: boolean; model: string; effort?: StepSetting['effort'] }
+  /** Planning only: merges the two plans into the one that goes on. */
+  synthesis?: { model: string; effort?: StepSetting['effort'] }
 }
 
 /** Pipeline stage a step belongs to (the zones of the "How the factory works" diagram). */

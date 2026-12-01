@@ -9,7 +9,7 @@ import { stepDescription, stepName } from '../../domain/task'
 import { Hint, TipRow } from '../../components/Tooltip'
 import i18n, { validationText } from '../../i18n'
 
-const MODELS = ['opus-5.5', 'sonnet-5.5', 'haiku-5.5', 'gpt-6.2-sol', 'gpt-6.2-astra', 'opus-5.5 + gpt-6.2-astra']
+const MODELS = ['fable-5.2', 'opus-5.5', 'sonnet-5.5', 'haiku-5.5', 'gpt-6.2-sol', 'gpt-6.2-astra']
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const
 const COLLAPSED_KEY = 'df.settings.collapsedStages'
 /** Steps whose stage select should regain focus after the step moved to another stage and remounted. */
@@ -122,6 +122,7 @@ function StageGroup({ stage, profile, errorFor, reviewerErrors, update, collapse
             <div key={row.step.kind}>
               <BuiltinRow step={row.step} index={row.index} update={update} />
               {/* The acceptance and publish steps carry their own settings, as in the diagram. */}
+              {row.step.kind === 'planning' && <PlanningParts step={row.step} index={row.index} update={update} />}
               {row.step.kind === 'acceptance' && <AcceptanceGates profile={profile} errorFor={errorFor} update={update} />}
               {row.step.kind === 'publish' && <ReleaseSettings profile={profile} reviewerErrors={reviewerErrors} update={update} />}
             </div>
@@ -131,6 +132,44 @@ function StageGroup({ stage, profile, errorFor, reviewerErrors, update, collapse
               onChange={(fn) => update((p) => fn(p.customSteps[row.index]!))} onRemove={() => onRemove(row.index)} />)}
       </div>
     </section>
+  )
+}
+
+/** Planning's second plan and synthesis (ADR-0005, T-034): plan 1 is the step's own model above. */
+function PlanningParts({ step, index, update }: { step: Profile['steps'][number]; index: number; update: Update }) {
+  const { t } = useTranslation()
+  const second = step.secondPlan
+  const synthesis = step.synthesis
+  if (!second || !synthesis) return null
+  const secondName = t('settings.planning.secondPlan')
+  const synthesisName = t('settings.planning.synthesis')
+  return (
+    <>
+      <TipRow className="step-row sub-step" text={t('settings.planning.secondPlanHint')}>
+        <span className="sub-step-name">{secondName}</span>
+        <select className="select sm" aria-label={t('settings.steps.model', { step: secondName })} value={second.model} disabled={!second.enabled}
+          onChange={(e) => update((p) => { p.steps[index]!.secondPlan!.model = e.target.value })}>
+          {MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+        <select className="select sm" aria-label={t('settings.steps.effort', { step: secondName })} value={second.effort} disabled={!second.enabled}
+          onChange={(e) => update((p) => { p.steps[index]!.secondPlan!.effort = e.target.value as (typeof EFFORTS)[number] })}>
+          {EFFORTS.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+        <Switch label={t('settings.steps.enable', { step: secondName })} checked={second.enabled} onChange={(v) => update((p) => { p.steps[index]!.secondPlan!.enabled = v })} />
+      </TipRow>
+      <TipRow className="step-row sub-step" text={t('settings.planning.synthesisHint')}>
+        <span className={`sub-step-name${second.enabled ? '' : ' faint'}`}>{synthesisName}</span>
+        <select className="select sm" aria-label={t('settings.steps.model', { step: synthesisName })} value={synthesis.model} disabled={!second.enabled}
+          onChange={(e) => update((p) => { p.steps[index]!.synthesis!.model = e.target.value })}>
+          {MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+        <select className="select sm" aria-label={t('settings.steps.effort', { step: synthesisName })} value={synthesis.effort} disabled={!second.enabled}
+          onChange={(e) => update((p) => { p.steps[index]!.synthesis!.effort = e.target.value as (typeof EFFORTS)[number] })}>
+          {EFFORTS.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+        <span />
+      </TipRow>
+    </>
   )
 }
 

@@ -181,6 +181,8 @@ button { font: inherit; }
 .step-row { display: grid; grid-template-columns: 1fr 150px 110px 44px; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .step-row:last-child { border-bottom: none; }
 .lock { font-size: 11px; color: var(--text-3); }
+.step-row.sub-step { padding-left: 32px; background: var(--surface-2); }
+.sub-step-name { font-size: 12px; color: var(--text-2); }
 .step-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .step-skills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 11px; }
 .step-skills.off { opacity: .5; }

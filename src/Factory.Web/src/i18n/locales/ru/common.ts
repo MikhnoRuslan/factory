@@ -63,7 +63,7 @@ export const common: Messages<typeof en> = {
   stepName: { refinement: 'Refinement', planning: 'Planning', plan_approval: 'Plan approval', implement: 'Implement', write_tests: 'Write tests', critic: 'Critic', judge: 'Judge', acceptance: 'Приёмка', release_notes: 'Текст коммита и PR', publish: 'Publish PR', humanDecision: 'Решение человека' },
   stepInfo: {
     refinement: 'Читает задачу и код, задаёт уточняющие вопросы и пишет спецификацию.',
-    planning: 'Claude составляет план реализации, Codex предлагает альтернативу.',
+    planning: 'Claude и Codex параллельно пишут по плану, синтез собирает из них один.',
     plan_approval: 'Человек утверждает план. Только для задач, созданных вручную.',
     implement: 'Реализует план в ветке задачи; каждый раунд критика — отдельный коммит.',
     write_tests: 'Пишет тесты на изменённый код.',

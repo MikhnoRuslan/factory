@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useApi } from '../api/context'
-import type { Task } from '../api/types'
+import type { PlanBody, PlanDraft, Task } from '../api/types'
 import { waitingLabel } from '../domain/task'
 import { errorText } from '../i18n'
 import { useToast } from './toast-context'
@@ -55,23 +55,11 @@ export function QuestionsForm({ task }: { task: Task }) {
   )
 }
 
-/** Plan review with approve / request changes. */
-export function PlanReview({ task }: { task: Task }) {
+/** Summary, steps, files and risks of a plan: the merged one or one of the two it came from. */
+function PlanBodyView({ plan }: { plan: PlanBody }) {
   const { t } = useTranslation()
-  const api = useApi()
-  const toast = useToast()
-  const plan = task.waiting?.plan
-  const [comment, setComment] = useState('')
-  const [busy, setBusy] = useState(false)
-  if (!plan) return null
-
-  const run = async (fn: () => Promise<void>, message: string) => {
-    setBusy(true)
-    try { await fn(); toast(message) } catch (err) { toast(errorText(err)) } finally { setBusy(false) }
-  }
-
   return (
-    <div className="stack">
+    <>
       <div>{plan.summary}</div>
       <div>
         <div className="label">{t('human.steps')}</div>
@@ -87,14 +75,62 @@ export function PlanReview({ task }: { task: Task }) {
           <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>{plan.risks.map((r) => <li key={r}>{r}</li>)}</ul>
         </div>
       )}
-      {plan.alternative && (
-        <div className="banner info">
-          <div>
-            <div className="banner-title">{t('human.codexAlternative')}</div>
-            <div>{plan.alternative.summary}</div>
-            <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>{plan.alternative.differences.map((d) => <li key={d}>{d}</li>)}</ul>
-          </div>
+    </>
+  )
+}
+
+/** Plan review with approve / request changes; a merged plan shows the two plans it came from in tabs (T-034). */
+export function PlanReview({ task }: { task: Task }) {
+  const { t } = useTranslation()
+  const api = useApi()
+  const toast = useToast()
+  const plan = task.waiting?.plan
+  const [comment, setComment] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [view, setView] = useState<'merged' | PlanDraft['author']>('merged')
+  if (!plan) return null
+
+  const run = async (fn: () => Promise<void>, message: string) => {
+    setBusy(true)
+    try { await fn(); toast(message) } catch (err) { toast(errorText(err)) } finally { setBusy(false) }
+  }
+
+  const drafts = plan.drafts ?? []
+  const shown = view === 'merged' ? undefined : drafts.find((d) => d.author === view)
+
+  return (
+    <div className="stack">
+      {drafts.length > 0 && (
+        <div className="tabs" role="tablist" aria-label={t('human.plansLabel')} style={{ marginBottom: 0 }}>
+          <button role="tab" aria-selected={view === 'merged'} className={`tab${view === 'merged' ? ' active' : ''}`} onClick={() => setView('merged')}>
+            {t('human.mergedPlan')}
+          </button>
+          {drafts.map((d) => (
+            <button key={d.author} role="tab" aria-selected={view === d.author} className={`tab${view === d.author ? ' active' : ''}`} onClick={() => setView(d.author)}>
+              {t(`human.draft.${d.author}`)} <span className="faint mono">{d.model}</span>
+            </button>
+          ))}
         </div>
+      )}
+      {view === 'merged' ? (
+        <>
+          <PlanBodyView plan={plan} />
+          {plan.rationale && (
+            <div className="banner info">
+              <div>
+                <div className="banner-title">{t('human.rationale')}</div>
+                <div>{plan.rationale}</div>
+                {plan.sources && plan.sources.length > 0 && (
+                  <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
+                    {plan.sources.map((s) => <li key={s.part}><b>{s.part}</b> — {t(`human.source.${s.from}`)}: {s.why}</li>)}
+                  </ul>
+                )}
+              </div>
+            </div>
+          )}
+        </>
+      ) : shown?.plan ? <PlanBodyView plan={shown.plan} /> : (
+        <div className="banner stop"><div>{t('human.draftFailed', { error: shown?.error ?? '—' })}</div></div>
       )}
       <div className="field">
         <label htmlFor={`${task.id}-plan-comment`}>{t('human.changesComment')}</label>
@@ -114,7 +150,7 @@ export function WaitingPanel({ task }: { task: Task }) {
   const w = task.waiting
   if (!w) return null
   if (w.kind === 'answers') return <QuestionsForm task={task} />
-  if (w.kind === 'plan_approval') return <PlanReview task={task} />
+  if (w.kind === 'plan_approval') return <PlanReview key={task.id} task={task} />
   if (w.kind === 'stop') {
     return (
       <div className="stack">

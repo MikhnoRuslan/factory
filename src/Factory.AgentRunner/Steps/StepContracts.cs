@@ -38,16 +38,45 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
             Directory.Delete(run, recursive: true);
         }
 
-        var folder = Path.Combine(run, "context");
+        await WriteContextAsync(context, files, cancellationToken);
+        var builtin = BuiltinSkills.For(context.Claim.Step, context.Claim.Fix is not null);
+        var skills = Skills(context, builtin);
+        return new StepInvocation(
+            await PromptAsync(context, BasePrompt(context.Claim.Step), files, skills, builtin, cancellationToken), Schema(context.Claim.Step), skills);
+    }
+
+    /// <summary>
+    /// The synthesis of a Planning step with two plans (T-034): the step's context package plus the plans, which go
+    /// to <c>plans/first.json</c> and <c>plans/second.json</c> next to the context the plans were written from.
+    /// </summary>
+    public async Task<StepInvocation> BuildSynthesisAsync(StepContext context, IReadOnlyList<PlanDraft> drafts, CancellationToken cancellationToken)
+    {
+        var files = (await PackageAsync(context, cancellationToken)).ToList();
+        foreach (var draft in drafts.OrderBy(d => d.Author))
+        {
+            var name = draft.Author == PlanAuthor.First ? "first" : "second";
+            files.Add(new($"plans/{name}.json", Pretty(draft.PlanJson), $"the {name} plan, by {draft.Model}"));
+        }
+
+        await WriteContextAsync(context, files, cancellationToken);
+        var builtin = BuiltinSkills.Synthesis;
+        var skills = Skills(context, builtin);
+        return new StepInvocation(
+            await PromptAsync(context, Resource("Prompts.plan_synthesis.md"), files, skills, builtin, cancellationToken), SynthesisSchema, skills);
+    }
+
+    /// <summary>The answer of the plan synthesis: the planning schema plus <c>rationale</c> and <c>sources</c>.</summary>
+    public static string SynthesisSchema => Resource("Schemas.plan_synthesis.schema.json");
+
+    private static async Task WriteContextAsync(StepContext context, IReadOnlyList<ContextFile> files, CancellationToken cancellationToken)
+    {
+        var folder = Path.Combine(context.Workspace.Path, WorkspaceManager.RunFolder, "context");
         foreach (var file in files)
         {
             var path = Path.Combine(folder, file.Name.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await File.WriteAllTextAsync(path, file.Content, cancellationToken);
         }
-
-        var skills = Skills(context);
-        return new StepInvocation(await PromptAsync(context, files, skills, cancellationToken), Schema(context.Claim.Step), skills);
     }
 
     public StepVerdict ReadVerdict(StepContext context, JsonElement result)
@@ -175,9 +204,12 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
     /// to the step that are in the skill format (a folder with <c>SKILL.md</c>). Other project skills stay files the
     /// prompt points at.
     /// </summary>
-    public static IReadOnlyList<SkillPackage> Skills(StepContext context)
+    public static IReadOnlyList<SkillPackage> Skills(StepContext context) =>
+        Skills(context, BuiltinSkills.For(context.Claim.Step, context.Claim.Fix is not null));
+
+    private static List<SkillPackage> Skills(StepContext context, IReadOnlyList<SkillPackage> builtin)
     {
-        var skills = BuiltinSkills.For(context.Claim.Step, context.Claim.Fix is not null).ToList();
+        var skills = builtin.ToList();
         foreach (var folder in ProjectSkillFolders(context).Where(f => File.Exists(Path.Combine(f, "SKILL.md"))))
         {
             // Links are skipped, files and folders alike: a skill must not carry files from outside the worktree.
@@ -256,17 +288,19 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
     [GeneratedRegex("[^a-z0-9-]+")]
     private static partial Regex SkillName();
 
-    private static async Task<string> PromptAsync(StepContext context, IReadOnlyList<ContextFile> files, IReadOnlyList<SkillPackage> loaded, CancellationToken cancellationToken)
+    private static async Task<string> PromptAsync(
+        StepContext context, string basePrompt, IReadOnlyList<ContextFile> files, List<SkillPackage> loaded, IReadOnlyList<SkillPackage> builtin,
+        CancellationToken cancellationToken)
     {
         var step = context.Claim.Step;
-        var prompt = new StringBuilder(BasePrompt(step).TrimEnd()).Append("\n\n## Files for this step\n\n");
+        var prompt = new StringBuilder(basePrompt.TrimEnd()).Append("\n\n## Files for this step\n\n");
         foreach (var file in files)
         {
             prompt.Append(CultureInfo.InvariantCulture, $"- `{ContextFolder}/{file.Name}`: {file.Description}.\n");
         }
 
         // Skills are loaded for the session (the CLI shows them by name); the prompt says which to use.
-        var builtinNames = BuiltinSkills.For(step, context.Claim.Fix is not null).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        var builtinNames = builtin.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
         if (loaded.Count > 0)
         {
             prompt.Append("\n## Skills of this step\n\nThese skills are loaded for you; use them before you start. The project's skills win where they differ from the factory's:\n\n");
@@ -421,7 +455,10 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
     {
         if (plan is not null)
         {
-            files.Add(new("plan.json", Pretty(plan.ResultJson!), "the approved plan"));
+            // The drafts a synthesized plan came from are for the human who approves it, not for the steps after.
+            var json = JsonNode.Parse(plan.ResultJson!)!.AsObject();
+            json.Remove("drafts");
+            files.Add(new("plan.json", json.ToJsonString(Indented), "the approved plan"));
         }
     }
 

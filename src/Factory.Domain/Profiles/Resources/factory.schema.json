@@ -93,12 +93,21 @@
             "model": { "$ref": "#/$defs/model" },
             "effort": { "$ref": "#/$defs/effort" },
             "timeout": { "$ref": "#/$defs/duration" },
-            "alt_plan": {
-              "description": "Second plan by another model for the planner to weigh (ADR-0005).",
+            "second_plan": {
+              "description": "A second plan, written independently and at the same time as the first by another model (ADR-0005).",
               "type": "object",
               "additionalProperties": false,
               "properties": {
                 "enabled": { "type": "boolean" },
+                "model": { "$ref": "#/$defs/model" },
+                "effort": { "$ref": "#/$defs/effort" }
+              }
+            },
+            "synthesis": {
+              "description": "Merges the two plans into the one that goes on, with the reasons for each choice.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
                 "model": { "$ref": "#/$defs/model" },
                 "effort": { "$ref": "#/$defs/effort" }
               }

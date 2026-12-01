@@ -193,7 +193,88 @@ public sealed class AgentStepRunnerTests(PostgresFixture postgres) : IAsyncLifet
 
         Assert.Equal(StepRunResult.Completed, await RunNextAsync());
 
-        Assert.Equal(("gpt-6.2-sol", AgentAccess.ReadOnly), (_codex.Requests.Single().Model, _codex.Requests.Single().Access));
+        Assert.Equal(("gpt-6.2-sol", AgentAccess.ReadOnly), (_codex.Requests[^1].Model, _codex.Requests[^1].Access));
+    }
+
+    [Fact]
+    public async Task Planning_writes_two_plans_at_once_and_merges_them()
+    {
+        var id = await TaskAsync();
+        await RunUntilAsync(id, StepKind.Planning);
+        var planOne = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _claude.Script.Enqueue(new Turn("""{"verdict":"done","plan":1}""", Gate: planOne));
+        _claude.Script.Enqueue(new Turn("""{"verdict":"done","merged":true}"""));
+        _codex.Script.Enqueue(new Turn("""{"verdict":"done","plan":2}"""));
+
+        // Plan 2 is kept while plan 1 is still running: the plans run side by side.
+        var run = RunNextAsync();
+        for (var i = 0; i < 300 && await ScalarAsync($"SELECT count(*) FROM plan_drafts WHERE task_id = {id} AND author = 'second'") == 0; i++)
+        {
+            await Task.Delay(100, Ct);
+        }
+
+        Assert.False(run.IsCompleted);
+        planOne.SetResult();
+        Assert.Equal(StepRunResult.Completed, await run.WaitAsync(TimeSpan.FromSeconds(60), Ct));
+        Assert.Equal(1, await ScalarAsync($"SELECT count(*) FROM plan_drafts WHERE task_id = {id} AND author = 'second'"));
+
+        var planning = (await _actions.ListStepRunsAsync(id, Ct)).Single(r => r.Step == StepRef.Planning);
+        using var result = JsonDocument.Parse(planning.ResultJson!);
+        Assert.True(result.RootElement.GetProperty("merged").GetBoolean());
+        var drafts = result.RootElement.GetProperty("drafts").EnumerateArray().ToList();
+        Assert.Equal(["fable-5.2", "gpt-6.2-astra"], drafts.Select(d => d.GetProperty("model").GetString()));
+        Assert.Equal([1, 2], drafts.Select(d => d.GetProperty("plan").GetProperty("plan").GetInt32()));
+        Assert.EndsWith("-plan1.jsonl.gz", _claude.Requests[^2].RawLogPath, StringComparison.Ordinal);
+        Assert.EndsWith("-plan2.jsonl.gz", _codex.Requests[0].RawLogPath, StringComparison.Ordinal);
+        Assert.EndsWith("-synthesis.jsonl.gz", _claude.Requests[^1].RawLogPath, StringComparison.Ordinal);
+        Assert.Contains("""{"verdict":"done","plan":2}""", _claude.Requests[^1].Prompt, StringComparison.Ordinal);
+        Assert.Equal(("fable-5.2", "fable-5.2"), (_claude.Requests[^2].Model, _claude.Requests[^1].Model));
+        Assert.Contains(await _runs.ListLogsAsync(id, cancellationToken: Ct), l => l.Text == "[plan 2] Read: spec.md");
+        Assert.Equal(2, await ScalarAsync($"SELECT count(*) FROM plan_drafts WHERE step_run_id = {planning.Id}"));
+    }
+
+    [Fact]
+    public async Task Failed_plan_is_retried_alone_and_the_other_one_is_kept()
+    {
+        var id = await TaskAsync();
+        await RunUntilAsync(id, StepKind.Planning);
+        _claude.Script.Enqueue(new Turn("""{"verdict":"done","plan":1}"""));
+        _codex.Script.Enqueue(new Turn(null, Outcome: RunOutcome.AgentError));
+
+        Assert.Equal(StepRunResult.Failed, await RunNextAsync());
+        Assert.Contains("plan 2 (gpt-6.2-astra) AgentError", (await _actions.ListStepRunsAsync(id, Ct))[^1].Error, StringComparison.Ordinal);
+
+        var claudeBefore = _claude.Requests.Count;
+        _codex.Script.Enqueue(new Turn("""{"verdict":"done","plan":2}"""));
+        _claude.Script.Enqueue(new Turn("""{"verdict":"done","merged":true}"""));
+        Assert.Equal(StepRunResult.Completed, await RunNextAsync());
+
+        // Only the synthesis ran on Claude the second time: plan 1 came from the first attempt.
+        Assert.Equal(claudeBefore + 1, _claude.Requests.Count);
+        Assert.StartsWith("Merge ", _claude.Requests[^1].Prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Last_attempt_merges_the_plan_there_is()
+    {
+        var id = await TaskAsync();
+        await RunUntilAsync(id, StepKind.Planning);
+        _claude.Script.Enqueue(new Turn("""{"verdict":"done","plan":1}"""));
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            _codex.Script.Enqueue(new Turn(null, Outcome: RunOutcome.TimedOut));
+        }
+
+        Assert.Equal(StepRunResult.Failed, await RunNextAsync());
+        Assert.Equal(StepRunResult.Failed, await RunNextAsync());
+        _claude.Script.Enqueue(new Turn("""{"verdict":"done","merged":true}"""));
+        Assert.Equal(StepRunResult.Completed, await RunNextAsync());
+
+        var planning = (await _actions.ListStepRunsAsync(id, Ct)).Single(r => r.Step == StepRef.Planning);
+        using var result = JsonDocument.Parse(planning.ResultJson!);
+        var second = result.RootElement.GetProperty("drafts")[1];
+        Assert.Equal(JsonValueKind.Null, second.GetProperty("plan").ValueKind);
+        Assert.Contains("TimedOut", second.GetProperty("error").GetString(), StringComparison.Ordinal);
     }
 
     private async Task<long> TaskAsync()
@@ -216,6 +297,13 @@ public sealed class AgentStepRunnerTests(PostgresFixture postgres) : IAsyncLifet
         while ((await _actions.ListStepRunsAsync(taskId, Ct))[^1].Step.Kind != kind)
         {
             var next = (await _actions.ListStepRunsAsync(taskId, Ct))[^1].Step;
+            if (next.Kind == StepKind.Planning)
+            {
+                // Two plans and a synthesis (T-034).
+                _claude.Script.Enqueue(new Turn("""{"verdict":"done"}"""));
+                _codex.Script.Enqueue(new Turn("""{"verdict":"done"}"""));
+            }
+
             var backend = next.Kind is StepKind.Critic or StepKind.Judge ? _codex : _claude;
             backend.Script.Enqueue(new Turn(next.Kind switch
             {
@@ -258,7 +346,7 @@ public sealed class AgentStepRunnerTests(PostgresFixture postgres) : IAsyncLifet
 
     private sealed record Turn(
         string? Answer, RunOutcome Outcome = RunOutcome.Succeeded, RateLimitInfo? RateLimit = null,
-        (string Path, string Content)? WriteFile = null, TimeSpan? Delay = null, string? Extra = null);
+        (string Path, string Content)? WriteFile = null, TimeSpan? Delay = null, string? Extra = null, TaskCompletionSource? Gate = null);
 
     /// <summary>A scripted agent: answers from the script, writes a file, reports log lines, tokens and limits.</summary>
     private sealed class FakeBackend(Executor executor) : IAgentBackend
@@ -282,6 +370,11 @@ public sealed class AgentStepRunnerTests(PostgresFixture postgres) : IAsyncLifet
             }
 
             Started.TrySetResult();
+            if (turn.Gate is { } gate)
+            {
+                await gate.Task.WaitAsync(cancellationToken);
+            }
+
             if (turn.Delay is { } delay)
             {
                 try
@@ -313,6 +406,9 @@ public sealed class AgentStepRunnerTests(PostgresFixture postgres) : IAsyncLifet
     {
         public Task<StepInvocation> BuildAsync(StepContext context, CancellationToken cancellationToken) =>
             Task.FromResult(new StepInvocation($"Do {context.Claim.Step.ToKey()} for: {context.Task.Title}", Schema));
+
+        public Task<StepInvocation> BuildSynthesisAsync(StepContext context, IReadOnlyList<PlanDraft> drafts, CancellationToken cancellationToken) =>
+            Task.FromResult(new StepInvocation($"Merge {string.Join(" + ", drafts.Select(d => d.PlanJson))}", Schema));
 
         public StepVerdict ReadVerdict(StepContext context, JsonElement result) =>
             Enum.Parse<StepVerdict>(result.GetProperty("verdict").GetString()!.Replace("_", "", StringComparison.Ordinal), ignoreCase: true);

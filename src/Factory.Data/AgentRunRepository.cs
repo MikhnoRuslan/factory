@@ -24,6 +24,16 @@ public sealed record TokenUsageRecord(
 /// <summary>A subscription limit reading: <paramref name="UsedPercent"/> of the window, 0–100 and beyond.</summary>
 public sealed record RateLimitReading(string Provider, string Window, decimal UsedPercent, string Status, DateTimeOffset? ResetsAt);
 
+/// <summary>Who wrote a plan of a Planning step: the step's own model or <c>steps.planning.second_plan</c>.</summary>
+public enum PlanAuthor
+{
+    First,
+    Second,
+}
+
+/// <summary>One of the two plans of a Planning step (T-034), kept so a retry reruns only the plan that failed.</summary>
+public sealed record PlanDraft(PlanAuthor Author, string Executor, string Model, int Attempt, string PlanJson);
+
 /// <summary>What an agent execution leaves in Factory DB: log lines, tokens, limit readings, CLI details.</summary>
 public sealed class AgentRunRepository(NpgsqlDataSource dataSource)
 {
@@ -167,6 +177,54 @@ public sealed class AgentRunRepository(NpgsqlDataSource dataSource)
         command.Parameters.AddWithValue("task_id", taskId);
         command.Parameters.AddWithValue("after", afterStepRun);
         return (string?)await command.ExecuteScalarAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Keeps a finished plan of a Planning step (T-034), only while <paramref name="worker"/> still holds the step at
+    /// that attempt: a worker that lost its lease must not leave a plan for the next attempt to reuse. A plan already
+    /// kept for that author stays. Returns whether the plan was kept now.
+    /// </summary>
+    public async Task<bool> AddPlanDraftAsync(
+        long taskId, long stepRunId, string worker, PlanDraft draft, string? sessionId = null, string? rawLogPath = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            """
+            INSERT INTO plan_drafts (task_id, step_run_id, author, executor, model, attempt, agent_session_id, raw_log_path, plan)
+            SELECT @task_id, @step_run_id, @author, @executor, @model, @attempt, @session_id, @raw_log_path, @plan::jsonb
+            FROM step_runs
+            WHERE id = @step_run_id AND task_id = @task_id AND status = 'running' AND lease_owner = @worker AND attempt = @attempt
+            ON CONFLICT (step_run_id, author) DO NOTHING
+            """);
+        command.Parameters.AddWithValue("task_id", taskId);
+        command.Parameters.AddWithValue("step_run_id", stepRunId);
+        command.Parameters.AddWithValue("worker", worker);
+        command.Parameters.Add(new NpgsqlParameter("session_id", NpgsqlDbType.Text) { Value = (object?)sessionId ?? DBNull.Value });
+        command.Parameters.Add(new NpgsqlParameter("raw_log_path", NpgsqlDbType.Text) { Value = (object?)rawLogPath ?? DBNull.Value });
+        command.Parameters.AddWithValue("author", draft.Author == PlanAuthor.First ? "first" : "second");
+        command.Parameters.AddWithValue("executor", draft.Executor);
+        command.Parameters.AddWithValue("model", draft.Model);
+        command.Parameters.AddWithValue("attempt", draft.Attempt);
+        command.Parameters.AddWithValue("plan", draft.PlanJson);
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
+    /// <summary>The plans kept for a Planning step run, first author first.</summary>
+    public async Task<IReadOnlyList<PlanDraft>> ListPlanDraftsAsync(long stepRunId, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            "SELECT author, executor, model, attempt, plan::text FROM plan_drafts WHERE step_run_id = @step_run_id ORDER BY author");
+        command.Parameters.AddWithValue("step_run_id", stepRunId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var drafts = new List<PlanDraft>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            drafts.Add(new PlanDraft(
+                reader.GetString(0) == "first" ? PlanAuthor.First : PlanAuthor.Second,
+                reader.GetString(1), reader.GetString(2), reader.GetInt32(3), reader.GetString(4)));
+        }
+
+        return drafts;
     }
 
     private static string Kind(AgentLogKind kind) => kind switch

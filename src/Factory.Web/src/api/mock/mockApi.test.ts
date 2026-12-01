@@ -28,6 +28,7 @@ describe('MockFactoryApi: manual task flow', () => {
     await flush()
     t = (await a.getTask(created.id))!
     expect(t.waiting?.kind).toBe('plan_approval')
+    expect(t.waiting?.plan?.drafts?.map((d) => d.model)).toEqual(['fable-5.2', 'gpt-6.2-astra'])
 
     await a.approvePlan(t.id)
     t = (await a.getTask(created.id))!

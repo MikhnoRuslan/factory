@@ -1,5 +1,5 @@
 # Factory defaults: a project profile without .factory/ gets exactly this; a factory.yaml overrides field by field.
-version: 1
+version: 2
 
 tasks:
   sources: [manual]
@@ -8,9 +8,11 @@ tasks:
 steps:
   refinement: { model: opus-5.5, effort: high }
   planning:
-    model: opus-5.5
-    effort: xhigh
-    alt_plan: { enabled: true, model: gpt-6.2-astra, effort: high }
+    model: fable-5.2
+    effort: high
+    timeout: 60m
+    second_plan: { enabled: true, model: gpt-6.2-astra, effort: high }
+    synthesis: { model: fable-5.2, effort: high }
   plan_approval: { manual_tasks_only: true }
   implement: { model: opus-5.5, effort: high, timeout: 45m }
   write_tests: { enabled: true, model: sonnet-5.5, effort: high }
