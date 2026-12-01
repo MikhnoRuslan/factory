@@ -70,7 +70,7 @@
           "properties": {
             "file": { "description": "Compose file, relative to the repository root.", "$ref": "#/$defs/text" },
             "env": {
-              "description": "Environment variables for the tests; {service:port} becomes the published host port.",
+              "description": "Environment variables for the tests; {service:port} (or {service:port/udp}) becomes the host port on 127.0.0.1 the service port was published on.",
               "type": "object",
               "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
               "additionalProperties": { "type": "string" }

@@ -2,6 +2,7 @@ using Factory.AgentRunner;
 using Factory.Api.Startup;
 using Factory.Orchestrator;
 using Factory.Scm;
+using Factory.Verification;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -26,6 +27,15 @@ builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(FactoryStartup.Resolv
 
 builder.Services.AddFactoryOrchestrator();
 builder.Services.AddFactoryScm();
+builder.Services.AddFactoryVerification(provider =>
+{
+    var factory = provider.GetRequiredService<IOptions<FactoryOptions>>().Value;
+    return new VerificationOptions
+    {
+        Instance = VerificationOptions.InstanceOf(factory.DataDirectory),
+        ContainerCommand = factory.ContainerEngine.Command,
+    };
+});
 builder.Services.AddFactoryWorkspaces(provider =>
 {
     var factory = provider.GetRequiredService<IOptions<FactoryOptions>>().Value;
