@@ -214,6 +214,52 @@ public sealed class MemoryRepositoryTests(PostgresFixture postgres) : DatabaseTe
     }
 
     [Fact]
+    public async Task A_step_run_is_given_a_fact_once_and_a_rerun_gets_the_version_it_was_given()
+    {
+        var fact = await ManualAsync("Tests run with `dotnet test`.");
+        var step = await StepRunAsync(_task);
+        Assert.Null(await _memory.SnapshotAsync(step, Ct));
+
+        await _memory.GiveAsync(_task, step, [fact], Ct);
+        await _memory.GiveAsync(_task, step, [fact], Ct);
+        await _memory.UpdateAsync(fact.Id, new FactInput(FactType.Convention, "Build", "Tests run with `./build.ps1 test`.", []), "local", Ct);
+
+        var given = Assert.Single((await _memory.SnapshotAsync(step, Ct))!);
+        Assert.Equal(("Tests run with `dotnet test`.", 1), (given.Text, given.Version));
+        var stored = (await _memory.GetAsync(fact.Id, Ct))!;
+        Assert.Equal((1, 2), (stored.Given, stored.Version));
+        Assert.NotNull(stored.LastGivenAt);
+        Assert.Equal([fact.Id], (await _memory.TaskMemoryAsync(_task, Ct)).Given.Select(f => f.Id));
+    }
+
+    [Fact]
+    public async Task A_lint_pass_flags_active_facts_and_logs_what_it_checked()
+    {
+        var gone = await ManualAsync("Billing lives in `src/Billing`.");
+        var retired = await ManualAsync("Old fact.");
+        await _memory.ReviewAsync(retired.Id, MemoryReviewAction.Retire, "local", Ct);
+
+        var edited = await ManualAsync("Docs live in `docs/`.");
+        await _memory.UpdateAsync(edited.Id, new FactInput(FactType.Convention, "Build", "Docs live in `doc/`.", []), "local", Ct);
+
+        var flagged = await _memory.LintedAsync(_project, 3,
+        [
+            new LintFlag(gone.Id, new StaleReason("path_deleted", Path: "src/Billing"), gone.Version),
+            new LintFlag(retired.Id, new StaleReason("unused", Days: 200)),
+            new LintFlag(edited.Id, new StaleReason("path_deleted", Path: "docs"), edited.Version),
+        ], Ct);
+
+        Assert.Equal(1, flagged);
+        Assert.Equal(FactStatus.Active, (await _memory.GetAsync(edited.Id, Ct))!.Status);
+        var fact = (await _memory.GetAsync(gone.Id, Ct))!;
+        Assert.Equal((FactStatus.Stale, "path_deleted", "src/Billing"), (fact.Status, fact.StaleReason!.Code, fact.StaleReason.Path));
+        var events = await _memory.ListEventsAsync(_project, cancellationToken: Ct);
+        Assert.Equal((MemoryEventKind.Lint, MemoryActor.Lint, 3, 1), (events[0].Kind, events[0].Actor, events[0].Checked!.Value, events[0].Flagged!.Value));
+        Assert.Equal((MemoryEventKind.Flagged, gone.Id), (events[1].Kind, events[1].FactId!.Value));
+        Assert.NotNull(await _memory.LastLintAsync(_project, Ct));
+    }
+
+    [Fact]
     public async Task A_step_counts_once_per_fact_it_cited_and_only_facts_of_its_project()
     {
         var fact = await ManualAsync("Tests run with `dotnet test`.");

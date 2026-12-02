@@ -192,6 +192,9 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
             // Only the step's own skills (T-033): none of Codex's bundled skills, plugins or the user's skills.
             "-c", "skills.bundled.enabled=false",
             "--disable", "plugins",
+
+            // Project memory is the factory's (ADR-0018): Codex's own memories stay off.
+            "--disable", "memories",
         };
         if (DisabledSkills(personalSkills) is { } disabled)
         {

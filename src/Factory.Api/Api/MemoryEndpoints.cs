@@ -1,5 +1,7 @@
+using Factory.AgentRunner.Memory;
 using Factory.Data;
 using Factory.Domain.Memory;
+using Factory.Workspace;
 
 namespace Factory.Api.Api;
 
@@ -33,6 +35,8 @@ public sealed record MemoryFactDto(
 
 public sealed record MemoryCountsDto(int? Checked, int? Flagged);
 
+public sealed record MemoryLintDto(int Checked, int Flagged);
+
 public sealed record MemoryEventDto(
     long Id, string ProjectId, long At, string Kind, string Actor, string? FactId, string? TaskId, MemoryCountsDto? Counts, string? Resolution, string? Note);
 
@@ -45,7 +49,7 @@ public sealed record MemoryReviewInput(string Action);
 /// <summary>
 /// Project memory (T-031, ADR-0018) in the shapes of the UI's <c>MemoryFact</c>, <c>MemoryEvent</c> and
 /// <c>TaskMemory</c>: the facts and the log of a project, what a task was given and taught, and the human actions.
-/// Lint is T-032 and answers <c>not_available</c> until then.
+/// Lint (T-032) runs now and answers what it checked and flagged.
 /// </summary>
 public static class MemoryEndpoints
 {
@@ -57,8 +61,7 @@ public static class MemoryEndpoints
         api.MapPost("/projects/{id}/memory", AddAsync);
         api.MapGet("/projects/{id}/memory/events", EventsAsync);
         api.MapGet("/projects/{id}/memory/export", ExportAsync);
-        api.MapPost("/projects/{id}/memory/lint", (string id) => Results.Problem(
-            ApiErrors.Problem(StatusCodes.Status501NotImplemented, "not_available", new Dictionary<string, object> { ["id"] = id })));
+        api.MapPost("/projects/{id}/memory/lint", LintAsync);
         api.MapGet("/tasks/{id}/memory", TaskAsync);
         api.MapPut("/memory/{id}", UpdateAsync);
         api.MapPost("/memory/{id}/review", ReviewAsync);
@@ -68,6 +71,21 @@ public static class MemoryEndpoints
     {
         var project = await ProjectAsync(id, projects, cancellationToken);
         return [.. (await memory.ListAsync(project.Id, cancellationToken)).Select(ToDto)];
+    }
+
+    /// <summary>The memory lint now, as the profile's schedule would run it: <c>{checked, flagged}</c>.</summary>
+    private static async Task<MemoryLintDto> LintAsync(string id, ProjectRepository projects, MemoryLinter linter, CancellationToken cancellationToken)
+    {
+        var project = await ProjectAsync(id, projects, cancellationToken);
+        try
+        {
+            var result = await linter.LintAsync(project.Id, cancellationToken) ?? throw ApiException.NotFound("project_unknown", id);
+            return new MemoryLintDto(result.Checked, result.Flagged);
+        }
+        catch (GitException)
+        {
+            throw ApiException.Invalid("repo_unreachable");
+        }
     }
 
     private static async Task<IReadOnlyList<MemoryEventDto>> EventsAsync(string id, ProjectRepository projects, MemoryRepository memory, CancellationToken cancellationToken)

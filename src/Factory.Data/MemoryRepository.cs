@@ -143,22 +143,7 @@ public sealed class MemoryRepository(NpgsqlDataSource dataSource)
             """,
             connection);
         given.Parameters.AddWithValue("task", taskId);
-        var givenFacts = new List<MemoryFact>();
-        await using (var reader = await given.ExecuteReaderAsync(cancellationToken))
-        {
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                givenFacts.Add(ReadFact(reader) with
-                {
-                    Type = DbValues.FactType.FromDb(reader.GetString(25)),
-                    Area = reader.GetString(26),
-                    Text = reader.GetString(27),
-                    Scope = reader.GetFieldValue<string[]>(28),
-                    Evidence = ReadEvidence(reader.GetString(29)),
-                    Version = reader.GetInt32(30),
-                });
-            }
-        }
+        var givenFacts = await ReadVersionedAsync(given, cancellationToken);
 
         await using var cited = new NpgsqlCommand(
             "SELECT DISTINCT fact_id FROM memory_receipts WHERE task_id = @task AND cited ORDER BY fact_id", connection);
@@ -467,6 +452,113 @@ public sealed class MemoryRepository(NpgsqlDataSource dataSource)
         command.Parameters.AddWithValue("task", taskId);
         command.Parameters.AddWithValue("ids", factIds.ToArray());
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    // ---------- giving facts to steps ----------
+
+    /// <summary>
+    /// The facts a step run was given before, in the versions it was given, or null when it was given none yet: a rerun
+    /// of the step gets the same snapshot, whatever happened to memory since.
+    /// </summary>
+    public async Task<IReadOnlyList<MemoryFact>?> SnapshotAsync(long stepRunId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            $"""
+            SELECT {Columns}, v.type, v.area, v.text, v.scope, v.evidence::text, v.version
+            FROM memory_receipts r
+            JOIN memory_facts f ON f.id = r.fact_id
+            JOIN memory_fact_versions v ON v.fact_id = r.fact_id AND v.version = r.version
+            WHERE r.step_run_id = @step AND r.given
+            ORDER BY f.id
+            """,
+            connection);
+        command.Parameters.AddWithValue("step", stepRunId);
+        var facts = await ReadVersionedAsync(command, cancellationToken);
+        return facts.Count == 0 ? null : facts;
+    }
+
+    /// <summary>
+    /// Records what a step run is given: a receipt per fact with the version it saw. A fact counts as given once per
+    /// step run, however often the step is retried.
+    /// </summary>
+    public async Task GiveAsync(long taskId, long stepRunId, IReadOnlyList<MemoryFact> facts, CancellationToken cancellationToken = default)
+    {
+        if (facts.Count == 0)
+        {
+            return;
+        }
+
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            WITH given AS (
+                INSERT INTO memory_receipts AS r (step_run_id, task_id, fact_id, version, given)
+                SELECT @step, @task, g.fact_id, g.version, true
+                FROM unnest(@ids, @versions) AS g (fact_id, version)
+                JOIN memory_facts f ON f.id = g.fact_id
+                JOIN tasks t ON t.id = @task AND t.project_id = f.project_id
+                ON CONFLICT (step_run_id, fact_id) DO UPDATE SET given = true WHERE NOT r.given
+                RETURNING r.fact_id
+            )
+            UPDATE memory_facts SET given = given + 1, last_given_at = now() WHERE id IN (SELECT fact_id FROM given)
+            """,
+            connection,
+            transaction);
+        command.Parameters.AddWithValue("step", stepRunId);
+        command.Parameters.AddWithValue("task", taskId);
+        command.Parameters.AddWithValue("ids", facts.Select(f => f.Id).ToArray());
+        command.Parameters.AddWithValue("versions", facts.Select(f => f.Version).ToArray());
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    // ---------- lint ----------
+
+    /// <summary>When the project's memory was last linted, or null when never.</summary>
+    public async Task<DateTimeOffset?> LastLintAsync(long projectId, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand("SELECT max(at) FROM memory_events WHERE project_id = @project AND kind = 'lint'");
+        command.Parameters.AddWithValue("project", projectId);
+        return await command.ExecuteScalarAsync(cancellationToken) is DateTime at ? new DateTimeOffset(at, TimeSpan.Zero) : null;
+    }
+
+    /// <summary>
+    /// Applies a lint pass: the flagged facts that are still active, in the version lint judged (a human may have
+    /// edited one meanwhile), become <c>stale</c> with their reason, and the pass
+    /// is logged with what it checked and flagged. Returns how many facts it flagged.
+    /// </summary>
+    public async Task<int> LintedAsync(long projectId, int checkedFacts, IReadOnlyList<LintFlag> flags, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await LockAsync(connection, transaction, projectId, cancellationToken);
+        var flagged = 0;
+        foreach (var flag in flags)
+        {
+            await using var update = new NpgsqlCommand(
+                """
+                UPDATE memory_facts SET status = 'stale', stale_reason = @reason, updated_at = now()
+                WHERE id = @id AND project_id = @project AND status = 'active' AND (@version = 0 OR version = @version)
+                """,
+                connection,
+                transaction);
+            update.Parameters.AddWithValue("id", flag.FactId);
+            update.Parameters.AddWithValue("project", projectId);
+            update.Parameters.AddWithValue("version", flag.Version);
+            update.Parameters.Add(Jsonb("reason", WriteStale(flag.Reason with { Note = flag.Reason.Note is { } note ? FactRules.Cut(note.Trim(), FactRules.MaxText) : null })));
+            if (await update.ExecuteNonQueryAsync(cancellationToken) > 0)
+            {
+                flagged++;
+                await EventAsync(connection, transaction, projectId, MemoryEventKind.Flagged, MemoryActor.Lint, flag.FactId, cancellationToken: cancellationToken);
+            }
+        }
+
+        await EventAsync(connection, transaction, projectId, MemoryEventKind.Lint, MemoryActor.Lint,
+            counts: new JsonObject { ["checked"] = checkedFacts, ["flagged"] = flagged }.ToJsonString(), cancellationToken: cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return flagged;
     }
 
     // ---------- humans ----------
@@ -893,12 +985,13 @@ public sealed class MemoryRepository(NpgsqlDataSource dataSource)
         string? actorName = null,
         MemoryReviewAction? resolution = null,
         string? note = null,
+        string? counts = null,
         CancellationToken cancellationToken = default)
     {
         await using var command = new NpgsqlCommand(
             """
-            INSERT INTO memory_events (project_id, kind, actor, actor_name, fact_id, task_id, resolution, note)
-            VALUES (@project, @kind, @actor, @actor_name, @fact, @task, @resolution, @note)
+            INSERT INTO memory_events (project_id, kind, actor, actor_name, fact_id, task_id, resolution, note, counts)
+            VALUES (@project, @kind, @actor, @actor_name, @fact, @task, @resolution, @note, @counts)
             """,
             connection,
             transaction);
@@ -910,7 +1003,29 @@ public sealed class MemoryRepository(NpgsqlDataSource dataSource)
         command.Parameters.Add(new NpgsqlParameter("task", NpgsqlDbType.Bigint) { Value = (object?)taskId ?? DBNull.Value });
         command.Parameters.Add(Text("resolution", resolution is { } r ? DbValues.MemoryReviewAction.ToDb(r) : null));
         command.Parameters.Add(Text("note", note));
+        command.Parameters.Add(new NpgsqlParameter("counts", NpgsqlDbType.Jsonb) { Value = (object?)counts ?? DBNull.Value });
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>Facts read with <see cref="Columns"/> followed by a version's type, area, text, scope, evidence and number.</summary>
+    private static async Task<IReadOnlyList<MemoryFact>> ReadVersionedAsync(NpgsqlCommand command, CancellationToken cancellationToken)
+    {
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var facts = new List<MemoryFact>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            facts.Add(ReadFact(reader) with
+            {
+                Type = DbValues.FactType.FromDb(reader.GetString(25)),
+                Area = reader.GetString(26),
+                Text = reader.GetString(27),
+                Scope = reader.GetFieldValue<string[]>(28),
+                Evidence = ReadEvidence(reader.GetString(29)),
+                Version = reader.GetInt32(30),
+            });
+        }
+
+        return facts;
     }
 
     private static async Task<IReadOnlyList<MemoryFact>> ReadFactsAsync(NpgsqlCommand command, CancellationToken cancellationToken)

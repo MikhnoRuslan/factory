@@ -9,7 +9,9 @@ using Factory.Domain;
 using Factory.Domain.Limits;
 using Factory.Domain.Memory;
 using Factory.Domain.Pipeline;
+using Factory.Domain.Profiles;
 using Factory.Testing;
+using Factory.Workspace;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
@@ -52,7 +54,7 @@ public sealed class MemoryTests(PostgresFixture postgres) : IAsyncLifetime
     public async ValueTask DisposeAsync()
     {
         await _db.DisposeAsync();
-        Directory.Delete(_root, recursive: true);
+        TestRepository.Delete(_root);
     }
 
     [Theory]
@@ -199,6 +201,46 @@ public sealed class MemoryTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Equal(0, await worker.RunOnceAsync(Ct));
     }
 
+    [Fact]
+    public async Task Lint_flags_a_fact_whose_files_are_gone_and_the_pairs_the_model_finds_then_waits_for_its_schedule()
+    {
+        var origin = await TestRepository.CreateOriginAsync(Path.Combine(_root, "lint"),
+            new Dictionary<string, string> { ["README.md"] = "Build with make.\n", ["src/Api/List.cs"] = "class List {}\n" });
+        var projects = new ProjectRepository(_db);
+        var project = (await projects.AddAsync(new NewProject("lint-api", "#5e6ad2", Scm.GitHub, origin, "main"), ProfileSource.Default,
+            ProfileLoader.Defaults().Document!.ToJsonString(), cancellationToken: Ct)).Id;
+        var memory = new MemoryRepository(_db);
+        var gone = await memory.AddAsync(project, new FactInput(FactType.Convention, "Billing", "Billing lives in `src/Billing`.", ["src/Billing/**"]), "local", Ct);
+        var make = await memory.AddAsync(project, new FactInput(FactType.Command, "Build", "Build with `make`.", []), "local", Ct);
+        var dotnet = await memory.AddAsync(project, new FactInput(FactType.Command, "Build", "Build with `dotnet build`.", []), "local", Ct);
+        var api = await memory.AddAsync(project, new FactInput(FactType.Convention, "Api", "Lists return arrays.", ["src/Api/**"]), "local", Ct);
+        var model = new FakeLintModel([new LintPair(LintPairKind.Contradiction, make.Id, dotnet.Id, "two build commands")]);
+        var linter = Linter(memory, projects, model);
+
+        Assert.Equal(new LintResult(4, 3), await linter.LintAsync(project, Ct));
+
+        var facts = (await memory.ListAsync(project, Ct)).ToDictionary(f => f.Id);
+        Assert.Equal(("path_deleted", "src/Billing/**"), (facts[gone.Id].StaleReason!.Code, facts[gone.Id].StaleReason!.Path));
+        Assert.Equal(("conflicts_with", dotnet.Id), (facts[make.Id].StaleReason!.Code, facts[make.Id].StaleReason!.FactId!.Value));
+        Assert.Equal(FactStatus.Active, facts[api.Id].Status);
+        Assert.Equal([make.Id, dotnet.Id, api.Id], model.Seen.Select(f => f.Id));
+        Assert.Null(await linter.LintAsync(9999, Ct));
+
+        var worker = new MemoryLintWorker(linter, memory, projects, new ProfileRepository(_db), new MemoryOptions(), TimeProvider.System,
+            NullLogger<MemoryLintWorker>.Instance);
+        Assert.Equal(0, await worker.RunOnceAsync(Ct));
+        Assert.Equal((TimeSpan.FromDays(1), TimeSpan.FromDays(7), (TimeSpan?)null),
+            (MemoryLintWorker.Period(MemoryLint.Daily)!.Value, MemoryLintWorker.Period(MemoryLint.Weekly)!.Value, MemoryLintWorker.Period(MemoryLint.Manual)));
+    }
+
+    private MemoryLinter Linter(MemoryRepository memory, ProjectRepository projects, IMemoryLintModel model)
+    {
+        var runs = new AgentRunRepository(_db);
+        var limits = new SubscriptionLimits(_db, runs, new SubscriptionBudgetOptions(), TimeProvider.System);
+        return new MemoryLinter(memory, projects, new WorkspaceManager(new WorkspaceOptions { Root = Path.Combine(_root, "factory") }), model, limits,
+            TimeProvider.System, NullLogger<MemoryLinter>.Instance);
+    }
+
     private MemoryWorker Worker(MemoryRepository memory, TaskRepository tasks, IMemoryCurator curator)
     {
         var runs = new AgentRunRepository(_db);
@@ -212,6 +254,17 @@ public sealed class MemoryTests(PostgresFixture postgres) : IAsyncLifetime
         await using var file = File.Create(path);
         await using var gzip = new GZipStream(file, CompressionLevel.Fastest);
         await gzip.WriteAsync(Encoding.UTF8.GetBytes(string.Join('\n', lines) + "\n"), Ct);
+    }
+
+    private sealed class FakeLintModel(IReadOnlyList<LintPair> pairs) : IMemoryLintModel
+    {
+        public List<MemoryFact> Seen { get; } = [];
+
+        public Task<IReadOnlyList<LintPair>> FindAsync(long projectId, IReadOnlyList<MemoryFact> active, CancellationToken cancellationToken)
+        {
+            Seen.AddRange(active);
+            return Task.FromResult(pairs);
+        }
     }
 
     private sealed class FakeCurator : IMemoryCurator

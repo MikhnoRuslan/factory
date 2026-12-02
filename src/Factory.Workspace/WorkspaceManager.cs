@@ -397,6 +397,25 @@ public sealed partial class WorkspaceManager
             ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", RequireCommit(from), "HEAD", "--", ".", $":(exclude){RunFolder}"],
             cancellationToken)).Distinct(StringComparer.Ordinal)];
 
+    /// <summary>The files of a commit of the project's repository (fetched by <see cref="ResolveBaseAsync"/>).</summary>
+    public async Task<IReadOnlyList<string>> ListFilesAtAsync(long projectId, string commit, CancellationToken cancellationToken = default) =>
+        Paths(await _git.RunAsync(RepositoryPath(projectId),
+            ["-c", "core.quotePath=false", "ls-tree", "-r", "-z", "--name-only", RequireCommit(commit)], cancellationToken));
+
+    /// <summary>The last commit of <paramref name="commit"/>'s history made before <paramref name="at"/>, or null when none was.</summary>
+    public async Task<string?> CommitBeforeAsync(long projectId, string commit, DateTimeOffset at, CancellationToken cancellationToken = default)
+    {
+        var result = await _git.TryRunAsync(RepositoryPath(projectId),
+            ["rev-list", "-1", $"--before={at.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)}", RequireCommit(commit)], cancellationToken);
+        var found = result.Output.Trim();
+        return result.ExitCode == 0 && found.Length > 0 ? found : null;
+    }
+
+    /// <summary>The paths changed between two commits of the project's repository, deleted ones included.</summary>
+    public async Task<IReadOnlyList<string>> ChangedBetweenAsync(long projectId, string from, string to, CancellationToken cancellationToken = default) =>
+        Paths(await _git.RunAsync(RepositoryPath(projectId),
+            ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", RequireCommit(from), RequireCommit(to)], cancellationToken));
+
     /// <summary>A file's content at a commit, or null when the commit has no such file (a directory is not a file).</summary>
     public async Task<string?> ReadAtAsync(TaskWorkspace workspace, string commit, string path, CancellationToken cancellationToken = default)
     {

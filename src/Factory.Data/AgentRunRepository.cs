@@ -114,6 +114,25 @@ public sealed class AgentRunRepository(NpgsqlDataSource dataSource)
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    /// <summary>Tokens a project spent outside any task: the memory lint (T-032).</summary>
+    public async Task AddProjectTokenUsageAsync(long projectId, TokenUsageRecord usage, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            """
+            INSERT INTO token_usage (project_id, provider, model, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, cost_usd)
+            VALUES (@project_id, @provider, @model, @input, @cache_read, @cache_write, @output, @cost)
+            """);
+        command.Parameters.AddWithValue("project_id", projectId);
+        command.Parameters.AddWithValue("provider", usage.Provider);
+        command.Parameters.AddWithValue("model", usage.Model);
+        command.Parameters.AddWithValue("input", usage.Input);
+        command.Parameters.AddWithValue("cache_read", usage.CacheRead);
+        command.Parameters.AddWithValue("cache_write", usage.CacheWrite);
+        command.Parameters.AddWithValue("output", usage.Output);
+        command.Parameters.Add(new NpgsqlParameter("cost", NpgsqlDbType.Numeric) { Value = (object?)usage.CostUsd ?? DBNull.Value });
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     public async Task AddRateLimitAsync(RateLimitReading reading, CancellationToken cancellationToken = default)
     {
         await using var command = dataSource.CreateCommand(

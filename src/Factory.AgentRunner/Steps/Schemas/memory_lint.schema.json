@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "pairs"
+  ],
+  "properties": {
+    "pairs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "fact_id",
+          "other_id",
+          "note"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "contradiction",
+              "duplicate"
+            ]
+          },
+          "fact_id": {
+            "description": "The id of one fact of the pair, as given (M-12).",
+            "type": "string"
+          },
+          "other_id": {
+            "description": "The id of the other fact.",
+            "type": "string"
+          },
+          "note": {
+            "description": "One sentence: what differs, or why they say the same.",
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
