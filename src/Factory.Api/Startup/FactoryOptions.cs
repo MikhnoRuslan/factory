@@ -34,6 +34,17 @@ public sealed class FactoryOptions
 
     public StartupOptions Startup { get; set; } = new();
 
+    /// <summary>
+    /// Folder of the built UI (<c>npm run build:api</c>, <c>src/Factory.Web/dist-api</c>) that the API serves on its own
+    /// port; empty, or a folder without <c>index.html</c>, serves no UI (the Vite dev server does, T-022).
+    /// </summary>
+    public string? WebRoot { get; set; }
+
+    /// <summary>The UI folder used when <see cref="WebRoot"/> is not set: <c>./factory.ps1 up</c> points it at the repo's build.</summary>
+    public string? DefaultWebRoot { get; set; }
+
+    public string? ResolveWebRoot() => string.IsNullOrWhiteSpace(WebRoot) ? DefaultWebRoot : WebRoot;
+
     /// <summary>Claude Code profile folder; empty means <c>DataDirectory/claude</c>.</summary>
     public string ResolveClaudeConfigDir() =>
         string.IsNullOrWhiteSpace(Claude.ConfigDir) ? Path.Combine(DataDirectory, "claude") : Claude.ConfigDir;

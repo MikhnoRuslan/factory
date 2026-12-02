@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     up      Start Factory DB (compose.yml), wait until it is healthy, then run the Factory API in the foreground.
-            -InfraOnly starts the database only.
+            -InfraOnly starts the database only. The API also serves the UI built with `npm run build:api`.
     down    Stop Factory DB. Data stays in the factory-db volume; -Purge deletes it too.
     status  Show the factory's containers.
     check   Check git, the container engine, the agent CLIs and the database connection, change nothing.
@@ -63,6 +63,11 @@ if (-not $env:Factory__Scm__GitHub__Token -and (Get-Command gh -ErrorAction Sile
     }
 }
 
+# The API serves the UI built with `npm run build:api` on its own port (T-022); without a build use `npm run dev:api`.
+# Only a default: Factory:WebRoot from the configuration still wins.
+$env:Factory__DefaultWebRoot = Join-Path $root 'src/Factory.Web/dist-api'
+$webRoot = if ($env:Factory__WebRoot) { $env:Factory__WebRoot } else { $env:Factory__DefaultWebRoot }
+
 function Assert-Engine {
     if (-not (Get-Command $engine -ErrorAction SilentlyContinue)) {
         throw "'$engine' is not on PATH. Install Podman, or set FACTORY_CONTAINER_ENGINE=docker."
@@ -105,6 +110,12 @@ switch ($Command) {
             return
         }
         Write-Host 'Starting the Factory API (Ctrl+C stops it; ./factory.ps1 down stops the database).'
+        if (Test-Path -LiteralPath "$webRoot/index.html" -PathType Leaf) {
+            Write-Host "The UI is served at http://127.0.0.1:5180 from $webRoot."
+        }
+        else {
+            Write-Host 'No built UI: run `npm run build:api` in src/Factory.Web, or `npm run dev:api` for the dev server.'
+        }
         dotnet run --project $apiProject --launch-profile http
         exit $LASTEXITCODE
     }

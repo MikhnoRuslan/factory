@@ -169,7 +169,7 @@ export class HttpFactoryApi implements FactoryApi {
     await this.request('POST', `/memory/${encodeURIComponent(id)}/review`, { action })
   }
 
-  /** Memory lint comes with T-032; until then the API answers `not_available`. */
+  /** Checks the project memory now (T-032): flagged facts become stale and wait for review. */
   lintMemory(projectId: ProjectId) {
     return this.request<{ checked: number; flagged: number }>('POST', `/projects/${encodeURIComponent(projectId)}/memory/lint`)
   }

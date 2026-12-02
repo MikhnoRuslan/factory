@@ -60,9 +60,9 @@
 |---|---|---|---|
 | [T-020: Решение по UI: Blazor или React](T-020-ui-technology-decision.md) | ✅ | — | done |
 | [T-021: Factory API: REST и live-события](T-021-factory-api.md) | ✅ | T-005, T-006 | done |
-| [T-022: UI: Дашборд, Проект, Задача](T-022-ui-dashboard-project-task.md) | ✅ | T-020, T-021 | in-progress |
+| [T-022: UI: Дашборд, Проект, Задача](T-022-ui-dashboard-project-task.md) | ✅ | T-020, T-021 | done |
 | [T-023: UI: Inbox, Решение человека, Новая задача](T-023-ui-human-loop.md) | ✅ | T-022 | done |
-| [T-024: UI: Настройки проекта](T-024-ui-project-settings.md) |  | T-022, T-006 | in-progress |
+| [T-024: UI: Настройки проекта](T-024-ui-project-settings.md) |  | T-022, T-006 | done |
 | [T-025: Доступ: локально без авторизации, на сервере AD](T-025-auth.md) |  | T-021 | todo |
 
 ## M5 — Evals и эксплуатация
