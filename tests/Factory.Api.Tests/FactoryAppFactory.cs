@@ -16,6 +16,7 @@ public sealed class FactoryAppFactory(string? connectionString = null, bool migr
         builder.UseSetting("Factory:AgentRunner:Enabled", "false");
         builder.UseSetting("Factory:Acceptance:Enabled", "false");
         builder.UseSetting("Factory:Publish:Enabled", "false");
+        builder.UseSetting("Factory:Intake:GitHub:Enabled", "false");
         builder.UseSetting("Factory:DataDirectory", dataDirectory ?? Path.Combine(Path.GetTempPath(), "factory-tests"));
         if (connectionString is not null)
         {

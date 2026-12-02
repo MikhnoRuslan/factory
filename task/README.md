@@ -40,7 +40,7 @@
 |---|---|---|---|
 | [T-010: SCM Gateway: GitHub](T-010-scm-github.md) | ✅ | T-009 | done |
 | [T-011: SCM Gateway: Bitbucket](T-011-scm-bitbucket.md) |  | T-010 | todo |
-| [T-012: Приём задач: ручной ввод и GitHub Issues](T-012-intake-manual-and-github.md) | ✅ | T-005, T-010 | todo |
+| [T-012: Приём задач: ручной ввод и GitHub Issues](T-012-intake-manual-and-github.md) | ✅ | T-005, T-010 | done |
 | [T-013: Приём задач: Jira](T-013-intake-jira.md) |  | T-012 | todo |
 | [T-014: Уведомления: письмо через Microsoft Graph](T-014-notifications-graph.md) |  | T-005 | todo |
 

@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Factory.Domain;
+using Factory.Scm.Intake;
 using Microsoft.Extensions.Options;
 
 namespace Factory.Scm.GitHub;
@@ -30,8 +31,8 @@ public sealed class GitHubOptions
 
     /// <summary>
     /// A fine-grained token with Contents, Pull requests (read and write) and Metadata (read) on the projects'
-    /// repositories, for the API and for git over HTTPS. Without it git uses the machine's credentials and the API is
-    /// unavailable.
+    /// repositories, for the API and for git over HTTPS; Issues (read and write) too when a project takes tasks from
+    /// GitHub Issues. Without it git uses the machine's credentials and the API is unavailable.
     /// </summary>
     public string? Token { get; set; }
 
@@ -44,9 +45,14 @@ public sealed class GitHubOptions
 /// checks have not passed yet. Git gets the token as an HTTP header in environment variables, so it is never written
 /// to the repository config, a URL or the worktree.
 /// </summary>
-public sealed partial class GitHubScmProvider(IOptions<GitHubOptions> options, IHttpClientFactory httpClients) : IScmProvider
+public sealed partial class GitHubScmProvider(IOptions<GitHubOptions> options, IHttpClientFactory httpClients) : IScmProvider, IIssueTracker
 {
     public const string HttpClientName = "github";
+
+    /// <summary>GitHub's largest page; a listing stops after <see cref="MaxPages"/> of them.</summary>
+    private const int PageSize = 100;
+
+    private const int MaxPages = 10;
 
     private readonly GitHubOptions _options = options.Value;
 
@@ -288,6 +294,68 @@ public sealed partial class GitHubScmProvider(IOptions<GitHubOptions> options, I
             throw new ScmException($"GitHub could not turn off auto-merge of #{number}: {ErrorText(response.Body)}", response.Status);
         }
     }
+
+    public async Task<IReadOnlyList<Issue>> ListOpenIssuesAsync(ScmRepository repository, string label, CancellationToken cancellationToken = default)
+    {
+        var query = $"state=open&labels={Uri.EscapeDataString(label)}&sort=created&direction=asc";
+        var items = await ListAsync($"{Repo(repository)}/issues", query, cancellationToken);
+
+        // The issues API lists pull requests too; they carry a pull_request object.
+        return [.. items.OfType<JsonObject>().Where(i => i["pull_request"] is null).Select(ReadIssue)];
+    }
+
+    public async Task<IReadOnlyList<IssueComment>> ListCommentsAsync(
+        ScmRepository repository, int number, DateTimeOffset? since, CancellationToken cancellationToken = default)
+    {
+        var query = since is { } from ? "since=" + Uri.EscapeDataString(from.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)) : "";
+        var items = await ListAsync($"{Repo(repository)}/issues/{number.ToString(CultureInfo.InvariantCulture)}/comments", query, cancellationToken);
+        return [.. items.OfType<JsonObject>().Select(ReadComment)];
+    }
+
+    public async Task<IssueComment> AddCommentAsync(ScmRepository repository, int number, string body, CancellationToken cancellationToken = default) =>
+        ReadComment(await SendAsync(HttpMethod.Post, $"{Repo(repository)}/issues/{number.ToString(CultureInfo.InvariantCulture)}/comments",
+            new JsonObject { ["body"] = body }, cancellationToken) as JsonObject ?? throw new ScmException("GitHub returned an empty comment."));
+
+    /// <summary>All pages of a listing, up to <see cref="MaxPages"/>: a page shorter than <see cref="PageSize"/> is the last.</summary>
+    private async Task<List<JsonNode?>> ListAsync(string path, string query, CancellationToken cancellationToken)
+    {
+        var items = new List<JsonNode?>();
+        for (var page = 1; page <= MaxPages; page++)
+        {
+            var separator = query.Length == 0 ? "" : "&";
+            var list = await SendAsync(HttpMethod.Get,
+                $"{path}?{query}{separator}per_page={PageSize.ToString(CultureInfo.InvariantCulture)}&page={page.ToString(CultureInfo.InvariantCulture)}",
+                null, cancellationToken);
+            if (list is not JsonArray entries)
+            {
+                throw new ScmException($"GitHub returned no list for {path}.");
+            }
+
+            items.AddRange(entries);
+            if (entries.Count < PageSize)
+            {
+                break;
+            }
+        }
+
+        return items;
+    }
+
+    private static Issue ReadIssue(JsonObject issue) => new(
+        issue["number"]!.GetValue<int>(),
+        issue["title"]?.GetValue<string>() ?? "",
+        issue["body"]?.GetValue<string>() ?? "",
+        issue["user"]?["login"]?.GetValue<string>() ?? "",
+        issue["html_url"]?.GetValue<string>() ?? "");
+
+    private static IssueComment ReadComment(JsonObject comment) => new(
+        comment["id"]!.GetValue<long>(),
+        comment["user"]?["login"]?.GetValue<string>() ?? "",
+        comment["author_association"]?.GetValue<string>() ?? "NONE",
+        comment["user"]?["type"]?.GetValue<string>() == "Bot",
+        comment["body"]?.GetValue<string>() ?? "",
+        comment["created_at"]?.GetValue<DateTimeOffset>() ?? DateTimeOffset.MinValue,
+        comment["html_url"]?.GetValue<string>() ?? "");
 
     private static PullRequest ReadPullRequest(JsonNode? pull)
     {

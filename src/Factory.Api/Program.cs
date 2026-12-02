@@ -3,6 +3,7 @@ using Factory.Api.Api;
 using Factory.Api.Startup;
 using Factory.Orchestrator;
 using Factory.Scm;
+using Factory.Scm.Intake;
 using Factory.Scm.Publishing;
 using Factory.Verification;
 using Factory.Verification.Acceptance;
@@ -76,6 +77,13 @@ builder.Services.AddFactoryPublishing(
 builder.Services.AddFactoryAcceptance(
     provider => new AcceptanceRunnerOptions { Lease = provider.GetRequiredService<IOptions<OrchestratorOptions>>().Value.Lease },
     new AcceptanceWorkerOptions { Enabled = builder.Configuration.GetValue("Factory:Acceptance:Enabled", true) });
+
+// Polls only projects whose profile lists github in tasks.sources; webhooks cannot reach a local factory (ADR-0012).
+builder.Services.AddFactoryGitHubIntake(new GitHubIntakeOptions
+{
+    Enabled = builder.Configuration.GetValue("Factory:Intake:GitHub:Enabled", true),
+    Interval = builder.Configuration.GetValue("Factory:Intake:GitHub:Interval", TimeSpan.FromMinutes(1)),
+});
 
 builder.Services.AddHealthChecks().AddCheck<FactoryDbHealthCheck>("factory-db", tags: ["ready"]);
 builder.Services.AddFactoryApi(liveEvents: builder.Configuration.GetValue("Factory:Api:LiveEvents", true));

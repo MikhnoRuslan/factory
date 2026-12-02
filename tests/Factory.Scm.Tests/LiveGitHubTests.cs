@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using Factory.Domain;
 using Factory.Domain.Profiles;
 using Factory.Scm.GitHub;
+using Factory.Scm.Intake;
 using Factory.Workspace;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -110,6 +111,32 @@ public sealed class LiveGitHubTests : IAsyncLifetime
         }
     }
 
+    /// <summary>The intake's side of GitHub Issues (T-012); needs Issues write access too. The issue is closed afterwards.</summary>
+    [Fact]
+    public async Task Labelled_issue_is_listed_and_gets_a_question_comment()
+    {
+        SkipUnlessConfigured();
+        const string label = "factory-live-test";
+        using var http = Api();
+        using var created = await http.PostAsJsonAsync($"repos/{_repository}/issues",
+            new { title = $"Dark Factory live test {NewTaskId()}", body = "Opened by `LiveGitHubTests`; closed by the test.", labels = new[] { label } }, Ct);
+        created.EnsureSuccessStatusCode();
+        var issue = (await created.Content.ReadFromJsonAsync<IssueInfo>(Ct))!;
+        try
+        {
+            var listed = await _github.ListOpenIssuesAsync(_repository, label, Ct);
+            var comment = await _github.AddCommentAsync(_repository, issue.number, IssueQuestions.Comment(1, [new("q1", "CSV or JSON?")]), Ct);
+            var comments = await _github.ListCommentsAsync(_repository, issue.number, comment.CreatedAt.AddMinutes(-1), Ct);
+
+            Assert.Contains(listed, i => i.Number == issue.number);
+            Assert.Contains(comments, c => c.Id == comment.Id && c.Body.Contains(IssueQuestions.Marker(1), StringComparison.Ordinal));
+        }
+        finally
+        {
+            using var close = await http.PatchAsJsonAsync($"repos/{_repository}/issues/{issue.number}", new { state = "closed" }, Ct);
+        }
+    }
+
     private static void SkipUnlessConfigured() =>
         Assert.SkipWhen(RepoUrl is null || Token is null, "Set FACTORY_LIVE_GITHUB_REPO and Factory__Scm__GitHub__Token to run against GitHub.");
 
@@ -139,6 +166,8 @@ public sealed class LiveGitHubTests : IAsyncLifetime
 
 #pragma warning disable IDE1006, CA1812 // GitHub's JSON names; created by the deserializer.
     private sealed record RepositoryInfo(string default_branch);
+
+    private sealed record IssueInfo(int number);
 #pragma warning restore IDE1006, CA1812
 
     private sealed class SimpleHttpClients : IHttpClientFactory
