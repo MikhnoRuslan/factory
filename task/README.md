@@ -17,7 +17,7 @@
 | [T-001: Скелет решения фабрики](T-001-solution-skeleton.md) | ✅ | — | done |
 | [T-002: Factory DB: схема и миграции](T-002-factory-db.md) | ✅ | T-001 | done |
 | [T-003: Локальный запуск и конфигурация](T-003-local-environment.md) | ✅ | T-001, T-002 | done |
-| [T-029: Проверить условия подписок](T-029-subscription-terms.md) | ✅ | — | todo |
+| [T-029: Проверить условия подписок](T-029-subscription-terms.md) | ✅ | — | done |
 
 ## M1 — Ядро: оркестрация и агенты
 

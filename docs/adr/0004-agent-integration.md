@@ -1,6 +1,6 @@
 # ADR-0004: Интеграция с агентами — Claude Code и Codex через CLI по подписке
 
-- **Статус:** Принято, с открытым риском (условия подписок)
+- **Статус:** Принято, с открытым риском (условия подписок проверены 2026-11-28, см. «Риски»)
 - **Дата:** 2026-11-28
 - **Связанные:** [ADR-0005](0005-model-roles.md), [ADR-0007](0007-step-context-and-results.md), [ADR-0010](0010-agent-rules-file.md)
 
@@ -37,6 +37,12 @@ Agent Runner строится за интерфейсом `IAgentBackend`, чт�
 ## Риски
 
 - **Условия подписок.** Нужно до начала разработки проверить, разрешают ли условия подписок Claude и ChatGPT/Codex автоматическое безлюдное использование, в том числе на сервере. Если нет — переключаемся на API-ключи, архитектура не меняется, меняется модель затрат.
+
+  **Проверено 2026-11-28 (T-029), по первоисточникам.** Однозначного «да» нет; риск остаётся открытым, решение — работать на подписках и держать API-ключи запасным путём (тот же адаптер `IAgentBackend`).
+  - *Claude.* Consumer Terms (Free/Pro/Max) запрещают доступ «through automated or non-human means, whether through a bot, script, or otherwise», кроме доступа по API-ключу или явного разрешения Anthropic; в версии для ЕЭС и Швейцарии есть ещё «Non-commercial use only». При этом документация Claude Code прямо разрешает скрипты и CI: «For CI pipelines, scripts… generate a one-year OAuth token with `claude setup-token`» (Pro, Max, Team, Enterprise). Team и Enterprise подпадают под Commercial Terms. Лимиты подписок рассчитаны на «ordinary, individual usage of Claude Code and the Agent SDK»; Anthropic может принять меры без предупреждения. Для продуктов на Agent SDK требуется API-ключ.
+  - *Codex.* Условия OpenAI для Plus/Pro запрещают «automatically or programmatically extract data or Output». Документация Codex поддерживает `codex exec` из скриптов, но для автоматизации рекомендует API-ключи; вход через ChatGPT в CI описан как продвинутый вариант для доверенных приватных раннеров и «only if you specifically need to run as your Codex account».
+  - *Вывод для фабрики.* Фабрика запускает немодифицированные CLI под учётной записью своего владельца, что ближе всего к разрешённому сценарию. Для командного и серверного использования надёжнее планы под Commercial Terms (Claude Team/Enterprise, ChatGPT Business/Enterprise) или API-ключи. Перед развёртыванием на сервере (T-030) решение пересматривается.
+  - *Источники:* [Anthropic Consumer Terms](https://www.anthropic.com/legal/consumer-terms), [Anthropic Commercial Terms](https://www.anthropic.com/legal/commercial-terms), [Claude Code: Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), [Claude Code: Authentication](https://code.claude.com/docs/en/authentication), [OpenAI Terms of Use](https://openai.com/policies/terms-of-use), [OpenAI Services Agreement](https://openai.com/policies/business-terms), [Codex: Auth](https://learn.chatgpt.com/docs/auth), [Codex: Non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode).
 - **Лимиты.** При нескольких проектах лимиты подписки станут узким местом. Orchestrator должен знать общий бюджет и ставить шаги в очередь ([ADR-0006](0006-implement-strategy.md), ограничители в Production).
 - **Формат стрима CLI** может меняться между версиями. Фиксируем версии CLI в окружении фабрики, тесты на записанных стримах.
 
