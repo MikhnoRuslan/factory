@@ -97,7 +97,8 @@ export function EvalsPage() {
                   style={r.id === selected?.id ? { background: 'var(--surface-2)' } : undefined}>
                   <td className="mono">
                     {r.status !== 'running'
-                      ? <button className="btn ghost mono" aria-pressed={r.id === selected?.id} onClick={(e) => { e.stopPropagation(); setSelectedId(r.id) }}>{r.id}</button>
+                      // Pulled left by the button's padding and border: the id lines up with a running run's plain id.
+                      ? <button className="btn ghost mono" style={{ marginLeft: -11 }} aria-pressed={r.id === selected?.id} onClick={(e) => { e.stopPropagation(); setSelectedId(r.id) }}>{r.id}</button>
                       : r.id}
                   </td>
                   <td className="muted">{formatAgoPhrase(r.startedAt, now)}</td>
