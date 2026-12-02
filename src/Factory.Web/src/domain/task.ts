@@ -42,6 +42,21 @@ export function tokensBy(task: Task, executor: Executor): number {
 // Labels are looked up at render time, so they follow the current interface language.
 export const statusLabel = (status: TaskStatus) => i18n.t(`status.${status}`)
 export const waitingLabel = (kind: WaitingKind) => i18n.t(`waiting.${kind}`)
+
+/**
+ * Why a task stopped, worded from its code; the engine's message stays a detail where it says more than the code (which
+ * fix or step failed, and with what error). A task without a code (the mock's older seed, a human cancel) shows its text.
+ */
+export function stopText(task: Task): { title: string; detail?: string } {
+  const message = task.stopReason ?? (task.waiting?.kind === 'stop' ? task.waiting.summary : undefined)
+  if (!task.stopCode) return { title: message ?? '' }
+  const title = i18n.t(`stopCode.${task.stopCode}`, { count: task.criticRound })
+  const detailed = task.stopCode === 'fixes_exhausted' || task.stopCode === 'custom_step_failed' || task.stopCode === 'step_failed'
+  return { title, detail: detailed ? message : undefined }
+}
+
+/** The short label of a STOP in lists: which gate stopped the task. */
+export const stopLabel = (task: Task) => (task.stopCode ? i18n.t(`stopShort.${task.stopCode}`) : waitingLabel('stop'))
 export const waitingAction = (kind: WaitingKind) => i18n.t(`waitingAction.${kind}`)
 export const executorLabel = (executor: Executor) => i18n.t(`executor.${executor}`)
 export const stepStateLabel = (state: StepState) => i18n.t(`stepState.${state}`)

@@ -246,6 +246,13 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
                 return "invalid_state";
         }
 
+        // The journal keeps what the human chose, so the task's history can show the decision.
+        detail["action"] = resolution is StopResolution.TakeRound ? "take_round" : "restart";
+        if (resolution is StopResolution.TakeRound chosen)
+        {
+            detail["round"] = chosen.Round;
+        }
+
         var profile = await profiles.GetAsync(connection, transaction, task.ProjectId, task.ProfileVersion!.Value, cancellationToken);
         Decision decision;
         try

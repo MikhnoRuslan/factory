@@ -18,5 +18,7 @@ export const human = {
   planApproved: 'Plan approved, implementation starts',
   sendChanges: 'Send changes',
   changesSent: 'Changes sent, the agent is reworking the plan',
-  reviewStop: 'Review: 3 rounds side by side',
+  reviewStop_one: 'Review: {{count}} round',
+  reviewStop_other: 'Review: {{count}} rounds side by side',
+  reviewStopNoRounds: 'Review the stop',
 }

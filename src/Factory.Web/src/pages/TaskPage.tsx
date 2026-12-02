@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { useApi, useQuery } from '../api/context'
 import { useTaskLogs } from '../hooks/useTaskLogs'
 import type { AcceptanceReport, GateKind, Task } from '../api/types'
-import { WaitingPanel } from '../components/HumanActions'
+import { StopReason, WaitingPanel } from '../components/HumanActions'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { LogView } from '../components/LogView'
 import { useToast } from '../components/toast-context'
@@ -66,7 +66,7 @@ export function TaskPage() {
           </div>
         </div>
       )}
-      {task.stopReason && <div className="banner stop" style={{ marginBottom: 16 }}><div>{task.stopReason}</div></div>}
+      {(task.stopReason || task.stopCode) && task.waiting?.kind !== 'stop' && <div className="banner stop" style={{ marginBottom: 16 }}><StopReason task={task} /></div>}
 
       <div className="task-layout">
         <div className="stack">

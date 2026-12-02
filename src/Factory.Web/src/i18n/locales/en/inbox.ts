@@ -14,6 +14,5 @@ export const inbox = {
   sourceJira: 'from Jira',
   sourceGithub: 'from GitHub',
   task: 'Task',
-  stopJudge: 'STOP · judge',
   manualSuffix: ' · manual',
 }

@@ -154,6 +154,9 @@ button { font: inherit; }
 .diff-line.add { background: var(--st-done-soft); }
 .diff-line.del { background: var(--st-failed-soft); }
 .diff-line.hunk { color: var(--accent); background: var(--accent-soft); }
+.diff-line.file { font-weight: 600; background: var(--surface-2); border-top: 1px solid var(--border); }
+.diff-line.file:first-child { border-top: 0; }
+.diff-line.meta { color: var(--text-3); }
 .diff-line .sign { color: var(--text-3); user-select: none; }
 
 /* ---------- Decision screen ---------- */

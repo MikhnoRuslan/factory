@@ -43,7 +43,7 @@ public sealed record WaitingInfoDto(
 public sealed record TaskDto(
     string Id, string Title, string Description, string ProjectId, string Source, string Status, long CreatedAt, long UpdatedAt,
     int CriticRound, int FixCount, IReadOnlyList<StepRunDto> Steps, WaitingInfoDto? Waiting, QueueReasonDto? QueueReason,
-    string? Outcome, string? StopReason, string? PrUrl, string? ExternalRef);
+    string? Outcome, string? StopReason, string? PrUrl, string? ExternalRef, string? StopCode = null);
 
 public sealed record LogLineDto(long Id, long At, string StepId, string Kind, string Text);
 

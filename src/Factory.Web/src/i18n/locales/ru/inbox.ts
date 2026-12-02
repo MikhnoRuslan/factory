@@ -16,6 +16,5 @@ export const inbox: Messages<typeof en> = {
   sourceJira: 'из Jira',
   sourceGithub: 'из GitHub',
   task: 'Задача',
-  stopJudge: 'STOP · судья',
   manualSuffix: ' · ручная',
 }
