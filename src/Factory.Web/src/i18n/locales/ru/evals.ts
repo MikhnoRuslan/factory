@@ -48,6 +48,9 @@ export const evals: Messages<typeof en> = {
   hiddenPassed: 'прошли',
   hiddenFailed: 'упали',
   runFailed: 'сбой',
+  runCancelled: 'остановлен',
+  stop: 'Остановить',
+  stopped: 'Прогон остановлен',
   check: { oldTests: 'тесты', gates: 'гейты', scope: 'границы' },
   category: {
     bugfix: 'bugfix',

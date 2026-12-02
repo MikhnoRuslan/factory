@@ -298,6 +298,7 @@ public static class DbValues
         [Data.EvalRunStatus.Running] = "running",
         [Data.EvalRunStatus.Done] = "done",
         [Data.EvalRunStatus.Failed] = "failed",
+        [Data.EvalRunStatus.Cancelled] = "cancelled",
     });
 
     public static readonly DbValueMap<EvalCaseStatus> EvalCaseStatus = new(new Dictionary<EvalCaseStatus, string>

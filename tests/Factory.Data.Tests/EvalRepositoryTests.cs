@@ -77,6 +77,35 @@ public sealed class EvalRepositoryTests(PostgresFixture postgres) : DatabaseTest
     }
 
     [Fact]
+    public async Task A_stopped_run_cancels_the_task_going_on_records_no_more_cases_and_lets_the_next_run_start()
+    {
+        var evals = new EvalRepository(DataSource);
+        var runId = (await evals.StartAsync("v1", "c", Cases, Ct))!.Value;
+        var (_, task) = await EvalTaskAsync(runId);
+        var cases = await evals.UnfinishedAsync(runId, Ct);
+        Assert.True(await evals.StartCaseAsync(cases[0].Id, task.Id, Ct));
+
+        Assert.True(await evals.CancelAsync(runId, "eval", Ct));
+
+        Assert.Equal(EvalRunStatus.Cancelled, await evals.StatusAsync(runId, Ct));
+        Assert.Null(await evals.StatusAsync(runId + 100, Ct));
+        Assert.False(await evals.CancelAsync(runId, "eval", Ct));
+        await using (var actions = DataSource.CreateCommand("SELECT task_id || ' ' || kind || ' ' || actor FROM human_actions WHERE consumed_at IS NULL"))
+        {
+            Assert.Equal($"{task.Id} cancel eval", await actions.ExecuteScalarAsync(Ct));
+        }
+
+        // The worker finishing the case or the run afterwards changes nothing, and no case starts.
+        Assert.False(await evals.FinishCaseAsync(cases[0].Id, new EvalMeasurement(EvalActual.Error, null, null, null, null, 0, 0), Ct));
+        Assert.False(await evals.StartCaseAsync(cases[1].Id, task.Id, Ct));
+        await evals.FinishRunAsync(runId, null, Ct);
+        var run = Assert.Single(await evals.ListAsync(10, Ct));
+        Assert.Equal(EvalRunStatus.Cancelled, run.Status);
+        Assert.Equal([EvalCaseStatus.Running, EvalCaseStatus.Pending], run.Cases.Select(c => c.Status));
+        Assert.NotNull(await evals.StartAsync("v1", "c", Cases, Ct));
+    }
+
+    [Fact]
     public async Task A_run_is_held_by_one_process_and_a_case_finds_its_project_again()
     {
         var evals = new EvalRepository(DataSource);

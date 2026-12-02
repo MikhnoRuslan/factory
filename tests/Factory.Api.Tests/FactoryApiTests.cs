@@ -351,6 +351,15 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal("eval_running", (await again.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("code").GetString());
         Assert.Equal(run.GetProperty("id").GetString(), await announced.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct));
         Assert.Single((await GetJsonAsync("/api/evals")).EnumerateArray());
+
+        var cancel = new Uri($"/api/evals/{run.GetProperty("id").GetString()}/cancel", UriKind.Relative);
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.PostAsync(cancel, null, Ct)).StatusCode);
+        var twice = await _client.PostAsync(cancel, null, Ct);
+        Assert.Equal(HttpStatusCode.Conflict, twice.StatusCode);
+        Assert.Equal("eval_not_running", (await twice.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("code").GetString());
+        Assert.Equal("cancelled", (await GetJsonAsync("/api/evals"))[0].GetProperty("status").GetString());
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync(new Uri("/api/evals/999/cancel", UriKind.Relative), null, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await _client.PostAsync(new Uri("/api/evals", UriKind.Relative), null, Ct)).StatusCode);
     }
 
     [Fact]

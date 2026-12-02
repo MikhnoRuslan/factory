@@ -27,6 +27,8 @@ export type ApiErrorCode =
   | 'hint_required'
   | 'round_unknown'
   | 'eval_running'
+  | 'eval_not_running'
+  | 'eval_unknown'
   | 'fact_unknown'
   | 'fact_invalid_state'
   | 'fact_invalid'

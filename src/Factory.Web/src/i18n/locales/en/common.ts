@@ -137,6 +137,8 @@ export const common = {
     hint_required: 'A hint is required',
     round_unknown: 'There is no round {{round}}',
     eval_running: 'An eval run is already in progress',
+    eval_not_running: 'The eval run has already ended',
+    eval_unknown: 'Unknown eval run {{id}}',
     eval_dataset_missing: 'The eval dataset is not available: {{reason}}',
     fact_unknown: 'Unknown fact {{id}}',
     fact_invalid_state: 'Fact {{id}} has changed — refresh the page',

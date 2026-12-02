@@ -140,12 +140,14 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
 
     /// <summary>
     /// Commands the repository's stack implies. .NET: <c>dotnet test</c> with TRX and cobertura (VSTest; a repository
-    /// on Microsoft.Testing.Platform sets its own), <c>dotnet format --verify-no-changes</c>, Stryker on the solution.
+    /// on Microsoft.Testing.Platform sets its own), <c>dotnet format --verify-no-changes</c>, Stryker on the solution
+    /// (with its Microsoft.Testing.Platform runner when the repository's tests run there: VSTest finds no test host).
     /// Node: the package's <c>test</c> and <c>lint</c> scripts. Integration and property tests have no default.
     /// </summary>
     public static IReadOnlyDictionary<GateKind, string> Defaults(string repository)
     {
         var commands = new Dictionary<GateKind, string>();
+        var testingPlatform = BuildCommands.UsesTestingPlatform(repository);
         string? target;
         try
         {
@@ -158,7 +160,7 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
 
         if (target is not null)
         {
-            if (!BuildCommands.UsesTestingPlatform(repository))
+            if (!testingPlatform)
             {
                 commands[GateKind.Unit] = $"dotnet test {target} --no-build {{filter}} --logger trx --results-directory {{results}} --collect \"Code Coverage;Format=cobertura\"";
             }
@@ -166,7 +168,8 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
             commands[GateKind.Lint] = $"dotnet format {target} --verify-no-changes --no-restore";
             if (target.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) || target.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
             {
-                commands[GateKind.Mutation] = $"dotnet stryker --solution {target} --since:{{base}} --reporter json --output {{results}}";
+                var runner = testingPlatform ? " --test-runner mtp" : "";
+                commands[GateKind.Mutation] = $"dotnet stryker --solution {target}{runner} --since:{{base}} --reporter json --output {{results}}";
             }
         }
 

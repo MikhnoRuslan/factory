@@ -189,6 +189,16 @@ describe('MockFactoryApi: evals', () => {
     await expect(a.startEvalRun()).rejects.toThrow()
     a.dispose()
   })
+
+  it('stops a running run once, and a new one may start', async () => {
+    const a = new MockFactoryApi({ live: false, agentDelayMs: 1000 })
+    const run = await a.startEvalRun()
+    await a.cancelEvalRun(run.id)
+    await expect(a.cancelEvalRun(run.id)).rejects.toMatchObject({ code: 'eval_not_running' })
+    expect((await a.listEvalRuns())[0]?.status).toBe('cancelled')
+    await a.startEvalRun()
+    a.dispose()
+  })
 })
 
 describe('MockFactoryApi: regressions from review', () => {
