@@ -66,25 +66,107 @@
       }
     },
     "learnings": {
-      "description": "Facts about the project worth remembering for later tasks, each with evidence (a file and line, a command output, a ticket). Empty when there is nothing new.",
+      "description": "What later tasks should know about this project, each with evidence; and memory facts you were given that the code contradicts. Empty when there is nothing new.",
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "kind",
+          "type",
           "area",
           "text",
-          "evidence"
+          "scope",
+          "evidence",
+          "fact_id",
+          "note"
         ],
         "properties": {
+          "kind": {
+            "description": "fact: something new about the project; contradiction: a memory fact you were given disagrees with the code.",
+            "type": "string",
+            "enum": [
+              "fact",
+              "contradiction"
+            ]
+          },
+          "type": {
+            "description": "For a fact: what kind of knowledge it is; null for a contradiction.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "convention",
+              "command",
+              "pitfall",
+              "flaky_test",
+              "decision",
+              "overview",
+              null
+            ]
+          },
           "area": {
+            "description": "Section the fact belongs to: a module, Build, Tests.",
             "type": "string"
           },
           "text": {
+            "description": "One statement about the project, not an instruction; at most 600 characters.",
             "type": "string"
           },
+          "scope": {
+            "description": "Glob paths the fact is about; empty for the whole project.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "evidence": {
-            "type": "string"
+            "description": "What the fact rests on; it is checked, and a fact without evidence that holds is dropped as a guess.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "ref",
+                "quote"
+              ],
+              "properties": {
+                "kind": {
+                  "description": "doc or code: a file (code as path:line); ticket: the task's ticket; log: the output of a command you ran in this step.",
+                  "type": "string",
+                  "enum": [
+                    "doc",
+                    "code",
+                    "ticket",
+                    "log"
+                  ]
+                },
+                "ref": {
+                  "description": "A path relative to the repository root (path:line for code), the ticket key, or the command.",
+                  "type": "string"
+                },
+                "quote": {
+                  "description": "Text copied exactly from the file, ticket or output that shows the fact.",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "fact_id": {
+            "description": "For a contradiction: the id of the memory fact (M-12); null for a fact.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "description": "For a contradiction: what the code says instead; null for a fact.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       }

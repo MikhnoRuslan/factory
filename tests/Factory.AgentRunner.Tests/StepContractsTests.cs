@@ -72,7 +72,7 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     [InlineData("refinement", """{"summary":"s","questions":[{"id":"q1","text":"Which API?"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Questions)]
     [InlineData("refinement", """{"summary":"s","questions":[],"learnings":[],"memory_cited":[]}""", StepVerdict.NoQuestions)]
     [InlineData("planning", """{"summary":"s","steps":["a"],"files":["b"],"risks":[],"split":null,"learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
-    [InlineData("implement", """{"summary":"s","files_changed":["a.cs"],"notes":"","learnings":[{"area":"build","text":"use make","evidence":"Makefile:1"}],"memory_cited":[]}""", StepVerdict.Done)]
+    [InlineData("implement", """{"summary":"s","files_changed":["a.cs"],"notes":"","learnings":[{"kind":"fact","type":"command","area":"Build","text":"Builds run with `make`.","scope":[],"evidence":[{"kind":"code","ref":"Makefile:1","quote":"build:"}],"fact_id":null,"note":null}],"memory_cited":[]}""", StepVerdict.Done)]
     [InlineData("write_tests", """{"summary":"s","tests":[{"name":"t","file":"t.cs","kind":"unit"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
     [InlineData("critic", """{"verdict":"reject","summary":"s","remarks":[{"severity":"high","text":"bug","file":"a.cs","line":3}],"learnings":[],"memory_cited":[]}""", StepVerdict.Reject)]
     [InlineData("critic", """{"verdict":"accept","summary":"s","remarks":[],"learnings":[],"memory_cited":[]}""", StepVerdict.Accept)]

@@ -23,6 +23,14 @@ public sealed partial class SchemaValuesTests(PostgresFixture postgres) : Databa
         { "human_actions", "kind", [.. DbValues.HumanActionKind.DbValues] },
         { "human_actions", "result", [.. DbValues.HumanActionResult.DbValues] },
         { "rate_limit_snapshots", "status", [.. DbValues.LimitStatus.DbValues] },
+        { "memory_facts", "type", [.. DbValues.FactType.DbValues] },
+        { "memory_facts", "status", [.. DbValues.FactStatus.DbValues] },
+        { "memory_facts", "source", [.. DbValues.FactSourceKind.DbValues] },
+        { "memory_facts", "conflict_change", [.. DbValues.ConflictChange.DbValues] },
+        { "memory_events", "kind", [.. DbValues.MemoryEventKind.DbValues] },
+        { "memory_events", "actor", [.. DbValues.MemoryActor.DbValues] },
+        { "memory_candidates", "status", [.. DbValues.CandidateStatus.DbValues] },
+        { "memory_candidates", "type", [.. DbValues.FactType.DbValues] },
     };
 
     [Theory]

@@ -1,0 +1,83 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "decisions"
+  ],
+  "properties": {
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "candidate",
+          "verdict",
+          "type",
+          "area",
+          "text",
+          "scope",
+          "fact_id",
+          "note"
+        ],
+        "properties": {
+          "candidate": {
+            "description": "The candidate's number.",
+            "type": "integer"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "new",
+              "duplicate_of",
+              "contradicts",
+              "drop"
+            ]
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "convention",
+              "command",
+              "pitfall",
+              "flaky_test",
+              "decision",
+              "overview",
+              null
+            ]
+          },
+          "area": {
+            "type": "string"
+          },
+          "text": {
+            "description": "The candidate as one statement of fact, at most 600 characters.",
+            "type": "string"
+          },
+          "scope": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fact_id": {
+            "description": "For duplicate_of and contradicts: the active fact's id (M-12).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "description": "For contradicts: what differs, in one sentence.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

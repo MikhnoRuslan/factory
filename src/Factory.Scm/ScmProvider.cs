@@ -41,6 +41,9 @@ public sealed record MergeResult(MergeOutcome Outcome, string? Detail = null);
 /// <summary>The commit a squash or merge creates: its first line and its body.</summary>
 public sealed record MergeCommit(string Title, string Message);
 
+/// <summary>A human's review comment on a pull request: a review's text, or a comment on a line of a file.</summary>
+public sealed record ReviewComment(string Author, string Body, string Url, string? Path = null, int? Line = null);
+
 /// <summary>An SCM call that failed; the message carries the provider's own explanation.</summary>
 public sealed class ScmException(string message, HttpStatusCode? status = null, Exception? inner = null) : Exception(message, inner)
 {
@@ -84,4 +87,11 @@ public interface IScmProvider
 
     /// <summary>Turns off the SCM's own auto-merge of a pull request (its head moved away from the accepted commit).</summary>
     Task DisableAutoMergeAsync(ScmRepository repository, int number, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The review comments people (not bots) left on a pull request, for project memory (ADR-0018); none where the
+    /// provider cannot list them.
+    /// </summary>
+    Task<IReadOnlyList<ReviewComment>> ListReviewCommentsAsync(ScmRepository repository, int number, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ReviewComment>>([]);
 }

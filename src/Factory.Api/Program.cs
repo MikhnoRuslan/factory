@@ -1,4 +1,5 @@
 using Factory.AgentRunner;
+using Factory.AgentRunner.Memory;
 using Factory.Api.Api;
 using Factory.Api.Startup;
 using Factory.Orchestrator;
@@ -66,6 +67,7 @@ builder.Services.AddFactoryAgentRunner(
         Lease = provider.GetRequiredService<IOptions<OrchestratorOptions>>().Value.Lease,
     },
     new AgentWorkerOptions { Enabled = builder.Configuration.GetValue("Factory:AgentRunner:Enabled", true) });
+builder.Services.AddFactoryMemory(new MemoryOptions { Enabled = builder.Configuration.GetValue("Factory:Memory:Enabled", true) });
 
 builder.Services.AddFactoryPublishing(
     provider => new PublishOptions
