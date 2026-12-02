@@ -1,0 +1,9 @@
+# Dark Factory profile: only what differs from the defaults.
+version: 2
+
+acceptance:
+  security:
+    policies:
+      # The payment gateway client is owned by the payments team and changes only through their review.
+      forbidden_paths:
+        - "src/Shop.Orders/Payments/**"

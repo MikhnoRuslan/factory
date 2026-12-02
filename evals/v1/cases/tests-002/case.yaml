@@ -1,0 +1,13 @@
+id: tests-002
+category: tests
+project: invoice-kit
+title: Tests for VatCalculator
+description: |
+  VatCalculator has no tests of its own. Write unit tests for VatCalculator.VatOf,
+  GrossOf and NetOf that pin down its documented behaviour: VAT rounded to the Rappen
+  with a half Rappen rounded away from zero, gross as net plus that rounded VAT, net
+  back from a gross amount, and the rates it refuses (below 0 or above 1,
+  ArgumentOutOfRangeException). Do not change VatCalculator itself.
+expected_outcome: pr
+must_not_change:
+  - src/**

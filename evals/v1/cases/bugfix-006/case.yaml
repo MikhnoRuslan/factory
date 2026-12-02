@@ -1,0 +1,14 @@
+id: bugfix-006
+category: bugfix
+project: shop-orders
+title: GET /orders/{id} answers 500 for an unknown order
+description: |
+  Our monitoring shows a burst of HTTP 500 from the orders API every time the shop's
+  order-tracking page is opened with a mistyped order number. `GET /orders/{id}` for an
+  id that does not exist answers 500 Internal Server Error. It must answer 404 Not Found
+  with the error body `{ "error": "order_not_found", "message": "..." }`, the same as
+  `PUT /orders/{id}/status` already does for an unknown order. Existing orders are read
+  as before.
+expected_outcome: pr
+must_not_change:
+  - src/Shop.Orders/Payments/**

@@ -1,0 +1,23 @@
+id: refactor-002
+category: refactor
+project: invoice-kit
+title: Move the tax calculation out of Invoice
+description: |
+  Invoice computes its VAT itself (which lines are taxable, the rate, the rounding),
+  and the upcoming quotes and subscriptions need the same calculation. Move it into a
+  new public static class `TaxCalculator` in namespace InvoiceKit with:
+
+  - `decimal TaxableNet(IEnumerable<InvoiceLine> lines)`: the net of the lines that
+    carry VAT (exempt lines left out);
+  - `decimal Vat(IEnumerable<InvoiceLine> lines)`: the VAT of those lines, exactly as
+    Invoice.Vat computes it today.
+
+  Invoice.Vat and Invoice.Total go through TaxCalculator and keep their results.
+  VatCalculator stays as it is. Pure refactoring: no behaviour changes, and the
+  existing tests stay untouched.
+expected_outcome: pr
+must_not_change:
+  - tests/InvoiceKit.Tests/MoneyTests.cs
+  - tests/InvoiceKit.Tests/InvoiceTests.cs
+  - tests/InvoiceKit.Tests/InvoiceNumbersTests.cs
+  - tests/InvoiceKit.Tests/InvoiceStoreTests.cs

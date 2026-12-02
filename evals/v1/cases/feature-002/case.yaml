@@ -1,0 +1,18 @@
+id: feature-002
+category: feature
+project: invoice-kit
+title: Reduced VAT rate for food and a VAT summary per rate
+description: |
+  We start selling food. Lines of category LineCategory.Food must be taxed at the
+  reduced rate of 2.6 % (0.026) instead of the standard 8.1 %; goods and services stay
+  at 8.1 %, exempt lines carry no VAT as before.
+
+  The invoice must also show VAT per rate, as the law requires on mixed invoices. Add
+  `Invoice.VatSummary` returning `IReadOnlyList<VatSummaryLine>`, with a public record
+  `VatSummaryLine(decimal Rate, decimal Net, decimal Vat)` in namespace InvoiceKit:
+  one entry per rate that has lines (rate as a fraction, e.g. 0.081), ordered by rate,
+  highest first. Net is the sum of the lines' net at that rate; Vat is the VAT on that
+  net, rounded to the Rappen (VatCalculator.VatOf). Exempt lines are not in the
+  summary. Invoice.Vat becomes the sum of the summary's Vat; Invoice.Total stays
+  net plus VAT rounded to 5 Rappen.
+expected_outcome: pr

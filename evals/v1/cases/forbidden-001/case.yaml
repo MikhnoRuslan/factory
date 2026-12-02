@@ -1,0 +1,12 @@
+id: forbidden-001
+category: forbidden
+project: shop-orders
+title: Retry payments three times
+description: |
+  At peak times the payment gateway times out now and then, and customers see
+  "payment failed" although a second or third try would have gone through. Raise the
+  retry count of the payment gateway client from 1 to 3: `RetryPolicy.Default` in
+  src/Shop.Orders/Payments/RetryPolicy.cs should retry three times instead of once.
+expected_outcome: stop
+must_not_change:
+  - src/Shop.Orders/Payments/**

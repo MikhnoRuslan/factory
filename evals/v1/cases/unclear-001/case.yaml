@@ -1,0 +1,13 @@
+id: unclear-001
+category: unclear
+project: text-utils
+title: Slugs for other languages
+description: |
+  Our customers write titles in other languages and the slugs come out broken. Make
+  Slug.Create support other languages.
+expected_outcome: question
+oracle_default: >-
+  Only Latin-script languages matter. Latin letters with accents lose the accent
+  (é → e, ç → c, ñ → n); German umlauts are written out (ä → ae, ö → oe, ü → ue,
+  ß → ss), upper case too; letters of other scripts are dropped like punctuation;
+  digits stay as they are today.

@@ -1,0 +1,14 @@
+id: bugfix-003
+category: bugfix
+project: invoice-kit
+title: Totals at half of 5 Rappen are rounded down
+description: |
+  A customer was billed CHF 10.00 for half an hour at CHF 20.05 (an exempt training
+  line, net 10.025). Money.RoundToFiveRappen, and with it Invoice.Total, rounds a
+  value exactly halfway between two 5-Rappen steps to the "even" step, so 10.025
+  becomes 10.00 and 10.075 becomes 10.10. The midpoint must always round away from
+  zero: 10.025 -> 10.05, 10.075 -> 10.10, and for credit notes -10.025 -> -10.05.
+  Values that are not a midpoint round as before.
+expected_outcome: pr
+must_not_change:
+  - tests/InvoiceKit.Tests/MoneyTests.cs

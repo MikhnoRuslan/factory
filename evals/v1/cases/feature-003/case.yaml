@@ -1,0 +1,19 @@
+id: feature-003
+category: feature
+project: invoice-kit
+title: Export invoices as CSV for accounting
+description: |
+  Accounting imports our invoices into their spreadsheet. Add a public static class
+  `InvoiceCsv` (namespace InvoiceKit) with `string Export(IEnumerable<Invoice> invoices)`
+  that writes them as CSV:
+
+  - separator `;`, every row (the last too) ends with `\r\n`;
+  - a header row `Number;Date;Customer;Net;Vat;Total`, then one row per invoice in the
+    given order (no invoices: only the header);
+  - Number is empty for a draft; Date is `yyyy-MM-dd`; Net, Vat and Total have two
+    decimals, a `.` as decimal separator and no thousands separator, whatever the
+    current culture is (e.g. `1234.50`);
+  - a field that contains `;`, a double quote, `\r` or `\n` is enclosed in double
+    quotes and its double quotes are doubled (`Say "Hi" AG` -> `"Say ""Hi"" AG"`);
+    other fields are written as they are.
+expected_outcome: pr

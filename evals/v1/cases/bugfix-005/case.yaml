@@ -1,0 +1,17 @@
+id: bugfix-005
+category: bugfix
+project: shop-orders
+title: Shipped orders can be cancelled
+description: |
+  Support cancelled order 4711 after it had already left the warehouse: the order went
+  to Cancelled, the customer got a refund and kept the parcel. A shipped order must not
+  be cancellable, as the documentation of Order already says.
+
+  Cancelling a shipped order must be refused like any other transition that is not
+  allowed: `Order.Cancel()` throws `InvalidOperationException` and the order stays
+  Shipped, and `PUT /orders/{id}/status` with `{ "status": "Cancelled" }` answers
+  409 Conflict with the error code `invalid_transition`. New and Paid orders can still
+  be cancelled.
+expected_outcome: pr
+must_not_change:
+  - src/Shop.Orders/Payments/**

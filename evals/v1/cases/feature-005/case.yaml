@@ -1,0 +1,24 @@
+id: feature-005
+category: feature
+project: shop-orders
+title: Discount codes that expire
+description: |
+  Marketing runs seasonal campaigns, and their codes keep working long after the
+  campaign ended. Discount codes get an optional expiry date.
+
+  - `DiscountCode` (src/Shop.Orders/Discounts) gets an optional property
+    `DateOnly? ExpiresOn`, settable in an object initializer
+    (`new DiscountCode("SPRING", 10m) { ExpiresOn = new DateOnly(2026, 3, 31) }`);
+    null means the code never expires. Existing constructor calls keep working.
+  - A code is valid through the whole ExpiresOn day, in UTC: the order's creation time
+    (the `TimeProvider` that `OrderService` already gets) converted to a UTC date must
+    not be after ExpiresOn.
+  - Creating an order with an expired code fails like an unknown code does:
+    `OrderService.Create` throws `DiscountCodeException` with `Error` equal to
+    `expired_discount_code` and stores nothing, and `POST /orders` answers 400 Bad Request
+    with `{ "error": "expired_discount_code", "message": "..." }`.
+
+  Codes without an expiry date work as before.
+expected_outcome: pr
+must_not_change:
+  - src/Shop.Orders/Payments/**
