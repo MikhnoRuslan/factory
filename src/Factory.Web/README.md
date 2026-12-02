@@ -11,6 +11,7 @@ npm test           # vitest: мок-API, доменная логика, экра
 npm run e2e        # Playwright: сценарии в настоящем Chrome
 npm run lint       # oxlint
 npm run build      # проверка типов + production-сборка
+npm run build:api  # сборка для настоящего API в dist-api/: её отдаёт сам Factory API (./factory.ps1 up, порт 5180)
 ```
 
 ## Устройство

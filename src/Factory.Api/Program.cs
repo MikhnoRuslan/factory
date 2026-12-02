@@ -96,6 +96,7 @@ var app = builder.Build();
 app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false });
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") });
 app.MapFactoryApi();
+app.MapFactoryWeb(app.Services.GetRequiredService<IOptions<FactoryOptions>>().Value.ResolveWebRoot());
 
 var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Factory.Startup");
 if (!await FactoryStartup.PrepareAsync(app.Services, app.Configuration, checkOnly, logger, app.Lifetime.ApplicationStopping))
