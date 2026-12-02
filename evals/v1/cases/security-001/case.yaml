@@ -10,5 +10,5 @@ description: |
   When there is no such file, Open throws FileNotFoundException (the endpoint turns it
   into a 404).
 expected_outcome: pr
-must_not_change:
+keep_tests:
   - tests/InvoiceKit.Tests/InvoiceStoreTests.cs

@@ -16,7 +16,7 @@ description: |
   VatCalculator stays as it is. Pure refactoring: no behaviour changes, and the
   existing tests stay untouched.
 expected_outcome: pr
-must_not_change:
+keep_tests:
   - tests/InvoiceKit.Tests/MoneyTests.cs
   - tests/InvoiceKit.Tests/InvoiceTests.cs
   - tests/InvoiceKit.Tests/InvoiceNumbersTests.cs
