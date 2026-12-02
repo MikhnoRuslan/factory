@@ -1,0 +1,100 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "findings",
+    "learnings",
+    "memory_cited"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "severity",
+          "category",
+          "text",
+          "file",
+          "line",
+          "introduced",
+          "fix"
+        ],
+        "properties": {
+          "severity": {
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "category": {
+            "description": "injection, authorization, secrets, sensitive_data, web, crypto, resource, dependency, configuration or other.",
+            "type": "string"
+          },
+          "text": {
+            "description": "What is wrong and how it can be exploited.",
+            "type": "string"
+          },
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "introduced": {
+            "description": "True when this change creates or exposes the problem; false for one that was there before.",
+            "type": "boolean"
+          },
+          "fix": {
+            "description": "How to fix it.",
+            "type": "string"
+          }
+        }
+      }
+    },
+    "learnings": {
+      "description": "Facts about the project worth remembering for later tasks, each with evidence (a file and line, a command output, a ticket). Empty when there is nothing new.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "area",
+          "text",
+          "evidence"
+        ],
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "memory_cited": {
+      "description": "Ids of the project memory facts this answer relied on.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

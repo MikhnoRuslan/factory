@@ -72,7 +72,7 @@ public sealed class RoutePropertyTests
             StepKind.Refinement => Pick(random, RefinementVerdicts),
             StepKind.Critic => Pick(random, CriticVerdicts),
             StepKind.Judge => Pick(random, JudgeVerdicts),
-            StepKind.Acceptance or StepKind.Custom => Pick(random, CheckVerdicts),
+            StepKind.Acceptance or StepKind.SecurityReview or StepKind.Custom => Pick(random, CheckVerdicts),
             _ => StepVerdict.Done,
         };
     };

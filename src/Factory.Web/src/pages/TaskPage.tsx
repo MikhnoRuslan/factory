@@ -180,6 +180,31 @@ function gateTone(report: AcceptanceReport, kind: GateKind): 'done' | 'failed' |
   return gate?.status === 'pass' ? 'done' : gate?.status === 'fail' ? 'failed' : 'neutral'
 }
 
+/** Findings of the security gates, blocking ones first; a finding from before the change is marked, it does not block. */
+function FindingList({ report }: { report: AcceptanceReport }) {
+  const { t } = useTranslation()
+  const findings = report.gates.flatMap((g) => (g.findings ?? []).map((f) => ({ gate: g.name, ...f })))
+  if (findings.length === 0) return null
+  const order = { critical: 0, high: 1, medium: 2, low: 3 } as const
+  findings.sort((a, b) => Number(b.blocking) - Number(a.blocking) || order[a.severity] - order[b.severity])
+  const tone = { critical: 'failed', high: 'failed', medium: 'human', low: 'neutral' } as const
+  return (
+    <div className="card-body">
+      <div className="label" style={{ marginBottom: 6 }}>{t('task.acceptance.findings')}</div>
+      {findings.map((f, i) => (
+        <div key={i} className="row" style={{ fontSize: 12, gap: 8, alignItems: 'baseline' }}>
+          <Chip tone={tone[f.severity]}>{f.severity}</Chip>
+          {f.blocking && <Chip tone="failed">{t('task.acceptance.blocking')}</Chip>}
+          {f.known && <span className="faint">{t('task.acceptance.known')}</span>}
+          <span className="muted" style={{ whiteSpace: 'nowrap' }}>{f.gate}</span>
+          <span className="mono faint">{f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : (f.package ?? '')}</span>
+          <span>{f.rule && <span className="mono">{f.rule}</span>} {f.message}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function AcceptanceCard({ report }: { report: AcceptanceReport }) {
   const { t } = useTranslation()
   const tone = { pass: 'done', fail: 'failed', skipped: 'neutral', baseline: 'neutral' } as const
@@ -206,6 +231,7 @@ function AcceptanceCard({ report }: { report: AcceptanceReport }) {
           ))}
         </tbody>
       </table>
+      <FindingList report={report} />
       {report.escapedMutants.length > 0 && (
         <div className="card-body">
           <div className="label" style={{ marginBottom: 6 }}>{t('task.acceptance.escapedMutants')}</div>

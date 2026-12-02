@@ -21,6 +21,7 @@ public static class BuiltinSkills
         [StepKind.WriteTests] = ["tests-like-existing"],
         [StepKind.Critic] = ["code-review"],
         [StepKind.Judge] = ["code-review", "compare-rounds"],
+        [StepKind.SecurityReview] = ["security-review"],
         [StepKind.ReleaseNotes] = ["commit-and-pr"],
     };
 

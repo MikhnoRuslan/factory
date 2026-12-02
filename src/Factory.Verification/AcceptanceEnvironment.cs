@@ -354,6 +354,7 @@ public static class VerificationServiceCollectionExtensions
         services.AddSingleton<TestServices>();
         services.AddSingleton<AcceptanceEnvironment>();
         services.AddSingleton<Gates.AcceptanceGates>();
+        services.AddSingleton<Gates.ISecurityScanners, Gates.SecurityScanners>();
         services.AddSingleton<Gates.Baselines>();
         services.AddHostedService<ServicesJanitor>();
         return services;

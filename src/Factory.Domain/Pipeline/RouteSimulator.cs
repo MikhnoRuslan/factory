@@ -47,7 +47,7 @@ public static class RouteSimulator
         StepKind.Refinement => StepVerdict.NoQuestions,
         StepKind.Critic => StepVerdict.Accept,
         StepKind.Judge => StepVerdict.Decided,
-        StepKind.Acceptance or StepKind.Custom => StepVerdict.Pass,
+        StepKind.Acceptance or StepKind.SecurityReview or StepKind.Custom => StepVerdict.Pass,
         _ => StepVerdict.Done,
     };
 }

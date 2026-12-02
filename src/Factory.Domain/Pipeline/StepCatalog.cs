@@ -35,6 +35,7 @@ public static class StepCatalog
             StepKind.Critic => Agent("Critic", steps.Critic),
             StepKind.Judge => Agent("Judge", steps.Judge),
             StepKind.Acceptance => new StepSpec("Acceptance", Executor.Tool, null, null),
+            StepKind.SecurityReview => SecurityReview(profile.Acceptance.Security.SecurityReview),
             StepKind.ReleaseNotes => Agent("Release notes", steps.ReleaseNotes),
             StepKind.Publish => new StepSpec("Publish PR", Executor.Tool, null, null),
             _ => Custom(profile, step.CustomId!),
@@ -44,6 +45,9 @@ public static class StepCatalog
     /// <summary>The CLI a model runs on: GPT models on Codex, everything else on Claude Code (ADR-0004).</summary>
     public static Executor ForModel(string? model) =>
         model is not null && model.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase) ? Executor.Codex : Executor.Claude;
+
+    private static StepSpec SecurityReview(SecurityReviewSettings settings) =>
+        new("Security review", ForModel(settings.Model), settings.Model, settings.Effort);
 
     private static StepSpec Agent(string name, StepSettings settings) =>
         new(name, ForModel(settings.Model), settings.Model, settings.Effort);

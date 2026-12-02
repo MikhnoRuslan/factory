@@ -2,7 +2,7 @@ import i18n from '../i18n'
 import type { Executor, StepKind, StepRun, StepState, Task, TaskStatus, WaitingKind } from '../api/types'
 
 /** The 8 segments of the mini pipeline shown in task lists. */
-type PipelineKind = Exclude<StepKind, 'judge' | 'release_notes' | 'custom'>
+type PipelineKind = Exclude<StepKind, 'judge' | 'security_review' | 'release_notes' | 'custom'>
 /** How a task is named on screen: its ticket or issue, else its number (`#42`); the mock's ids are already keys. */
 export function taskKey(task: Pick<Task, 'id' | 'externalRef'>): string {
   return task.externalRef ?? (/^\d+$/.test(task.id) ? `#${task.id}` : task.id)
@@ -13,14 +13,21 @@ export const PIPELINE: PipelineKind[] = ['refinement', 'planning', 'plan_approva
 export function pipelineSegments(task: Task): { kind: StepKind; label: string; state: StepState }[] {
   return PIPELINE.map((kind) => {
     const label = i18n.t(`pipeline.${kind}`)
-    // Judge is shown inside the critic segment (a failed judge means the critic loop ended in STOP), release notes
-    // inside the PR segment: the PR text is written right before the PR.
+    // Judge is shown inside the critic segment (a failed judge means the critic loop ended in STOP), the security
+    // review inside acceptance (it is acceptance's last check), release notes inside the PR segment: the PR text is
+    // written right before the PR.
     const runs = task.steps.filter(
-      (s) => s.kind === kind || (kind === 'critic' && s.kind === 'judge') || (kind === 'publish' && s.kind === 'release_notes'),
+      (s) =>
+        s.kind === kind ||
+        (kind === 'critic' && s.kind === 'judge') ||
+        (kind === 'acceptance' && s.kind === 'security_review') ||
+        (kind === 'publish' && s.kind === 'release_notes'),
     )
     const last = runs.at(-1)
     // Release notes done but Publish not yet run: the PR is still to come.
     if (last?.kind === 'release_notes' && last.state === 'done') return { kind, label, state: 'running' }
+    // A check that ran to the end but failed the change (acceptance, security review) is a failed segment.
+    if (last?.state === 'done' && last.verdict === 'fail') return { kind, label, state: 'failed' }
     if (last) return { kind, label, state: last.state }
     if (kind === 'plan_approval' && task.source !== 'manual' && task.steps.length > 0) return { kind, label, state: 'skipped' }
     return { kind, label, state: 'todo' }

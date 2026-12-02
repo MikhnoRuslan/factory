@@ -13,7 +13,7 @@ public sealed class RouteTests
     {
         var route = Simulate(Defaults, TaskSource.Jira);
 
-        Assert.Equal([Refinement, Planning, Implement, WriteTests, Critic, Acceptance, ReleaseNotes, Publish], route.Path);
+        Assert.Equal([Refinement, Planning, Implement, WriteTests, Critic, Acceptance, SecurityReview, ReleaseNotes, Publish], route.Path);
         Assert.Equal(new Decision.Done(true, new RouteState(TaskSource.Jira, 1, 0, false)), route.Final);
         Assert.Empty(route.Waits);
     }
@@ -122,8 +122,29 @@ public sealed class RouteTests
         var route = Simulate(Defaults, TaskSource.Jira, (step, run) => step == Acceptance && run == 0 ? StepVerdict.Fail : null);
 
         Assert.Equal(
-            [Refinement, Planning, Implement, WriteTests, Critic, Acceptance, Implement, WriteTests, Critic, Acceptance, ReleaseNotes, Publish],
+            [Refinement, Planning, Implement, WriteTests, Critic, Acceptance, Implement, WriteTests, Critic, Acceptance, SecurityReview, ReleaseNotes, Publish],
             route.Path);
+    }
+
+    [Fact]
+    public void Failed_security_review_sends_the_change_to_a_fix_and_through_acceptance_again()
+    {
+        var route = Simulate(Defaults, TaskSource.Jira, (step, run) => step == SecurityReview && run == 0 ? StepVerdict.Fail : null);
+
+        Assert.Equal(
+            [Refinement, Planning, Implement, WriteTests, Critic, Acceptance, SecurityReview, Implement, WriteTests, Critic, Acceptance, SecurityReview, ReleaseNotes, Publish],
+            route.Path);
+        Assert.Equal(1, Assert.IsType<Decision.Done>(route.Final).State.FixCount);
+    }
+
+    [Fact]
+    public void Security_review_failing_every_fix_stops_after_the_last_one()
+    {
+        var route = Simulate(Defaults, TaskSource.Jira, (step, _) => step == SecurityReview ? StepVerdict.Fail : null);
+
+        Assert.Equal(4, route.Path.Count(s => s == SecurityReview));
+        var stopped = Assert.IsType<Decision.Stopped>(route.Final);
+        Assert.Equal((StopCode.FixesExhausted, 3), (stopped.Reason.Code, stopped.NewState.FixCount));
     }
 
     [Fact]
@@ -157,7 +178,7 @@ public sealed class RouteTests
 
         var route = Simulate(pipeline, TaskSource.Jira);
 
-        Assert.Equal([Refinement, Planning, Implement, Acceptance], route.Path);
+        Assert.Equal([Refinement, Planning, Implement, Acceptance, SecurityReview], route.Path);
         Assert.False(Assert.IsType<Decision.Done>(route.Final).Published);
     }
 
@@ -168,7 +189,7 @@ public sealed class RouteTests
 
         var route = Simulate(pipeline, TaskSource.Jira, (step, run) => step == Acceptance && run == 0 ? StepVerdict.Fail : null);
 
-        Assert.Equal([Refinement, Planning, Implement, WriteTests, Acceptance, Implement, WriteTests, Acceptance, ReleaseNotes, Publish], route.Path);
+        Assert.Equal([Refinement, Planning, Implement, WriteTests, Acceptance, Implement, WriteTests, Acceptance, SecurityReview, ReleaseNotes, Publish], route.Path);
     }
 
     [Theory]

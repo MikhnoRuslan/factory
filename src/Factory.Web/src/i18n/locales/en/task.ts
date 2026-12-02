@@ -41,5 +41,8 @@ export const task = {
     groups: { build: 'build', tests: 'tests', security: 'security' },
     results: { pass: 'passed', fail: 'failed', skipped: 'skipped', baseline: 'same as main' },
     escapedMutants: 'Surviving mutants — passed to the fix as context',
+    findings: 'Security findings',
+    blocking: 'blocking',
+    known: 'before the change',
   },
 }

@@ -26,6 +26,19 @@ describe('pipelineSegments', () => {
     const t: Task = { ...base, steps: [...base.steps, { id: 'd', kind: 'judge', name: 'Judge', executor: 'codex', state: 'failed', tokens: 1 }] }
     expect(pipelineSegments(t)[5]?.state).toBe('failed')
   })
+
+  it('shows the security review inside acceptance, failed when it blocked the change', () => {
+    const review = (verdict: string): Task => ({
+      ...base,
+      steps: [
+        ...base.steps,
+        { id: 'e', kind: 'acceptance', name: 'Acceptance', executor: 'tool', state: 'done', verdict: 'pass', tokens: 0 },
+        { id: 'f', kind: 'security_review', name: 'Security review', executor: 'codex', state: 'done', verdict, tokens: 1 },
+      ],
+    })
+    expect(pipelineSegments(review('pass'))[6]).toMatchObject({ kind: 'acceptance', state: 'done' })
+    expect(pipelineSegments(review('fail'))[6]).toMatchObject({ kind: 'acceptance', state: 'failed' })
+  })
 })
 
 describe('waiting helpers', () => {

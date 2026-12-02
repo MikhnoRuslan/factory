@@ -8,7 +8,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Steps\Schemas\*.json" LogicalName="Factory.AgentRunner.Schemas.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Steps\Prompts\*.md" LogicalName="Factory.AgentRunner.Prompts.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="Steps\Skills\*\SKILL.md" LogicalName="Factory.AgentRunner.Skills/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Steps\Skills\**\*.md" LogicalName="Factory.AgentRunner.Skills/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

@@ -22,7 +22,7 @@ public sealed class TaskPipeline
     private static readonly StepKind[] Line =
     [
         StepKind.Refinement, StepKind.Planning, StepKind.PlanApproval, StepKind.Implement, StepKind.WriteTests,
-        StepKind.Critic, StepKind.Judge, StepKind.Acceptance, StepKind.ReleaseNotes, StepKind.Publish,
+        StepKind.Critic, StepKind.Judge, StepKind.Acceptance, StepKind.SecurityReview, StepKind.ReleaseNotes, StepKind.Publish,
     ];
 
     private readonly PipelineOptions _options;
@@ -158,6 +158,10 @@ public sealed class TaskPipeline
             StepKind.Acceptance => Expect(completed, verdict, StepVerdict.Pass, StepVerdict.Fail) == StepVerdict.Pass
                 ? Advance(completed, state)
                 : FailedFix(state, "acceptance failed"),
+
+            StepKind.SecurityReview => Expect(completed, verdict, StepVerdict.Pass, StepVerdict.Fail) == StepVerdict.Pass
+                ? Advance(completed, state)
+                : FailedFix(state, "security review found blocking issues"),
 
             StepKind.ReleaseNotes or StepKind.Publish => Advance(completed, Expect(completed, verdict, state, StepVerdict.Done)),
 

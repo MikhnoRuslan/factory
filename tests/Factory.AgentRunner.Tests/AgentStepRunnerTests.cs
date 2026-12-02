@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Factory.AgentRunner.Agents;
 using Factory.Data;
 using Factory.Data.Migrations;
@@ -17,7 +18,7 @@ namespace Factory.AgentRunner.Tests;
 /// <summary>A claimed step run by a scripted agent: commit, log, tokens, limits, schema rerun, failures, lost lease.</summary>
 public sealed class AgentStepRunnerTests(PostgresFixture postgres) : IAsyncLifetime
 {
-    private const string Schema = """{"type":"object","required":["verdict"],"properties":{"verdict":{"enum":["done","no_questions","questions","accept","reject"]}}}""";
+    private const string Schema = """{"type":"object","required":["verdict"],"properties":{"verdict":{"enum":["done","no_questions","questions","accept","reject","pass","fail"]}}}""";
 
     private readonly FakeBackend _claude = new(Executor.Claude);
     private readonly FakeBackend _codex = new(Executor.Codex);
@@ -225,6 +226,55 @@ public sealed class AgentStepRunnerTests(PostgresFixture postgres) : IAsyncLifet
         Assert.Equal(StepRunResult.Completed, await RunNextAsync());
 
         Assert.Equal(("gpt-6.2-sol", AgentAccess.ReadOnly), (_codex.Requests[^1].Model, _codex.Requests[^1].Access));
+    }
+
+    [Fact]
+    public async Task Security_review_runs_read_only_on_codex_and_without_publish_pr_pushes_the_branch_once_it_passes()
+    {
+        var document = ProfileLoader.Defaults().Document!.DeepClone().AsObject();
+        document["steps"]!["publish"] = new JsonObject { ["enabled"] = false };
+        var projects = new ProjectRepository(_db);
+        var origin = await CreateOriginAsync(Path.Combine(_root, "branch-ready"));
+        _projectId = (await projects.AddAsync(
+            new NewProject("docs-portal", "#5e6ad2", Scm.GitHub, origin, "main"), ProfileSource.Default, document.ToJsonString(), cancellationToken: Ct)).Id;
+        var id = await TaskAsync();
+        await RunUntilAsync(id, StepKind.Acceptance);
+        var acceptance = (await _broker.ClaimAsync("acceptance", [Executor.Tool], [StepKind.Acceptance], Ct))!;
+        Assert.True(await _broker.CompleteAsync(acceptance, "acceptance", StepVerdict.Pass, """{"passed":true}""", Ct));
+        var branch = (await _tasks.GetAsync(id, Ct))!.Branch!;
+
+        // A failed review sends the change to a fix and pushes nothing.
+        _codex.Script.Enqueue(new Turn("""{"verdict":"fail"}"""));
+        Assert.Equal(StepRunResult.Completed, await RunNextAsync());
+        Assert.Equal(("gpt-6.2-sol", AgentAccess.ReadOnly), (_codex.Requests[^1].Model, _codex.Requests[^1].Access));
+        Assert.Equal(StepKind.Implement, (await _actions.ListStepRunsAsync(id, Ct))[^1].Step.Kind);
+        Assert.NotEqual(0, (await new GitRunner().TryRunAsync(_root, ["--git-dir", origin, "rev-parse", "--verify", "--quiet", $"refs/heads/{branch}"], Ct)).ExitCode);
+
+        await RunUntilAsync(id, StepKind.Acceptance);
+        acceptance = (await _broker.ClaimAsync("acceptance", [Executor.Tool], [StepKind.Acceptance], Ct))!;
+        Assert.True(await _broker.CompleteAsync(acceptance, "acceptance", StepVerdict.Pass, """{"passed":true}""", Ct));
+        _codex.Script.Enqueue(new Turn("""{"verdict":"pass"}"""));
+        Assert.Equal(StepRunResult.Completed, await RunNextAsync());
+
+        var task = (await _tasks.GetAsync(id, Ct))!;
+        Assert.Equal((FactoryTaskStatus.Done, TaskOutcome.BranchReady), (task.Status, task.Outcome));
+        Assert.Equal(await GitAsync(_root, "--git-dir", Path.Combine(_root, "factory", "repos", $"{_projectId}.git"), "rev-parse", $"refs/heads/{branch}"),
+            await GitAsync(_root, "--git-dir", origin, "rev-parse", $"refs/heads/{branch}"));
+    }
+
+    [Theory]
+    [InlineData("implement", true)]
+    [InlineData("acceptance", true)]
+    [InlineData("security_review", false)]
+    [InlineData("release_notes", false)]
+    public void Custom_agent_steps_after_the_security_review_only_read(string after, bool writes)
+    {
+        var profile = ProfileLoader.Defaults().Profile! with
+        {
+            CustomSteps = [new CustomStepSettings { Name = "touch", After = after, Kind = CustomStepKind.Agent }],
+        };
+
+        Assert.Equal(writes, AgentStepRunner.WritesCode(StepRef.Custom("touch"), profile));
     }
 
     [Fact]

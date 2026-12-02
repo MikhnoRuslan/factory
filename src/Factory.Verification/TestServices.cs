@@ -56,6 +56,9 @@ public sealed partial record VerificationOptions
     /// <summary>Stryker on one project took about 3 minutes (PoC-4); a solution takes longer.</summary>
     public TimeSpan MutationTimeout { get; init; } = TimeSpan.FromMinutes(60);
 
+    /// <summary>Images and limits of the security scanners (T-017).</summary>
+    public Gates.ScannerOptions Scanners { get; init; } = new();
+
     /// <summary>How long a task waits for another one computing the baseline of the same base commit.</summary>
     public TimeSpan BaselineLockTimeout { get; init; } = TimeSpan.FromHours(2);
 

@@ -157,6 +157,21 @@ public sealed record AcceptanceReport(
             })]);
         }
 
+        if (gate.Findings is { Count: > 0 } findings)
+        {
+            json["findings"] = new JsonArray([.. findings.Take(MaxListed).Select(f => (JsonNode)new JsonObject
+            {
+                ["rule"] = Clean(f.Rule),
+                ["severity"] = Snake(f.Severity.ToString()),
+                ["message"] = Clean(f.Message),
+                ["path"] = f.Path,
+                ["line"] = f.Line,
+                ["package"] = f.Package,
+                ["blocking"] = f.Blocking,
+                ["known"] = f.Known,
+            })]);
+        }
+
         // The output is what a fix needs; a gate that passed does not need it.
         if (gate.Status == GateStatus.Failed && gate.Output.Length > 0)
         {

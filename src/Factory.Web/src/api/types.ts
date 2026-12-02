@@ -59,6 +59,7 @@ export type StepKind =
   | 'critic'
   | 'judge'
   | 'acceptance'
+  | 'security_review'
   | 'release_notes'
   | 'publish'
   | 'custom'
@@ -212,6 +213,22 @@ export interface Gate {
   status: GateStatus
   durationSec: number
   detail: string
+  /** Security gates: what the scanners or the review found. */
+  findings?: Finding[]
+}
+
+export type FindingSeverity = 'low' | 'medium' | 'high' | 'critical'
+
+/** A security finding. `known`: it was there before the change and does not block; `blocking`: it failed the gate. */
+export interface Finding {
+  rule: string
+  severity: FindingSeverity
+  message: string
+  file?: string | null
+  line?: number | null
+  package?: string | null
+  blocking: boolean
+  known: boolean
 }
 
 export interface EscapedMutant {

@@ -43,5 +43,8 @@ export const task: Messages<typeof en> = {
     groups: { build: 'сборка', tests: 'тесты', security: 'security' },
     results: { pass: 'прошёл', fail: 'не прошёл', skipped: 'выключен', baseline: 'как на main' },
     escapedMutants: 'Выжившие мутанты — уходят в контекст фикса',
+    findings: 'Находки безопасности',
+    blocking: 'блокирует',
+    known: 'было до изменения',
   },
 }

@@ -102,6 +102,18 @@ public sealed class DiffMeasuresTests
     }
 
     [Fact]
+    public void Added_lines_that_look_like_headers_stay_lines_of_their_file()
+    {
+        // An added "++ x" is "+++ x" in the patch, a removed "-- y" is "--- y"; neither starts a new file.
+        const string diff = "--- a/a.md\n+++ b/a.md\n@@ -1 +1,2 @@\n--- y\n+++ x\n+z\n@@ -9,0 +11 @@\n+w\n";
+
+        var changed = DiffCoverage.ParseUnifiedDiff(diff);
+
+        Assert.Equal(["a.md"], changed.Keys);
+        Assert.Equal([1, 2, 11], changed["a.md"]);
+    }
+
+    [Fact]
     public void Relative_cobertura_name_goes_to_the_source_folder_that_has_the_file()
     {
         var repo = Path.Combine(Path.GetTempPath(), "factory-cov-" + Guid.NewGuid().ToString("N")[..8]);

@@ -324,6 +324,9 @@ describe('MockFactoryApi: optional Publish PR', () => {
     const task = internal.find('M-49') // docs-portal task
     task.status = 'running'
     internal.continueAfter(task, { id: 'x', kind: 'acceptance', name: 'Acceptance', executor: 'tool', state: 'done', tokens: 0 })
+    // Acceptance is followed by the security review; the branch is ready only after it.
+    expect(task.steps.at(-1)).toMatchObject({ kind: 'security_review', executor: 'codex', state: 'running' })
+    internal.continueAfter(task, { id: 'y', kind: 'security_review', name: 'Security review', executor: 'codex', state: 'done', tokens: 0 })
     const t = (await a.getTask('M-49'))!
     expect(t).toMatchObject({ status: 'done', outcome: 'branch_ready' })
     expect(t.steps.some((s) => s.kind === 'publish' && s.state === 'running')).toBe(false)
