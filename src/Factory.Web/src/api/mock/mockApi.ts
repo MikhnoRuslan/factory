@@ -498,6 +498,7 @@ export class MockFactoryApi implements FactoryApi {
       status: 'running',
       config: 'Current factory configuration',
       cases: [],
+      total: prev?.cases.length ?? 0,
     }
     this.evalRuns.unshift(run)
     this.emit({ type: 'eval_updated', runId: run.id })

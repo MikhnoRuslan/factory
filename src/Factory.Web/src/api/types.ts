@@ -455,15 +455,31 @@ export interface EvalCaseResult {
   hiddenTestsPassed: boolean
   tokens: number
   minutes: number
+  /** The task the case ran as. */
+  taskId?: TaskId
+  /** The project's own tests on the released branch; null when nothing was released. */
+  oldTestsPassed?: boolean | null
+  /** The last acceptance report of the task; null when acceptance never ran. */
+  gatesPassed?: boolean | null
+  /** The paths the case must leave alone were left alone; null when nothing was released. */
+  mustNotChangeKept?: boolean | null
+  /** Why the case ended as an error. */
+  error?: string | null
 }
 
 export interface EvalRun {
   id: string
   datasetVersion: string
   startedAt: number
-  status: 'running' | 'done'
+  /** `failed`: the run could not go on; its cases so far are shown, but it is never the baseline. */
+  status: 'running' | 'done' | 'failed'
   config: string
+  /** The cases that ended so far; a running run has fewer than {@link total}. */
   cases: EvalCaseResult[]
+  /** How many cases the run takes. */
+  total?: number
+  /** Why the run could not go on. */
+  error?: string | null
 }
 
 export interface DailyStat {

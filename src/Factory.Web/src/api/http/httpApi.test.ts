@@ -81,11 +81,14 @@ describe('HttpFactoryApi', () => {
     expect(calls).toEqual([])
   })
 
-  it('answers evals it does not serve yet without failing the screens', async () => {
+  it('lists eval runs and starts one, refused while another runs', async () => {
+    const calls = fakeFetch({ status: 200, body: [] }, { status: 201, body: { id: '3' } }, { status: 409, body: { code: 'eval_running' } })
     const api = new HttpFactoryApi()
 
     expect(await api.listEvalRuns()).toEqual([])
-    await expect(api.startEvalRun()).rejects.toMatchObject({ code: 'not_available' })
+    expect(await api.startEvalRun()).toMatchObject({ id: '3' })
+    await expect(api.startEvalRun()).rejects.toMatchObject({ code: 'eval_running' })
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(['GET /api/evals', 'POST /api/evals', 'POST /api/evals'])
   })
 
   it('reaches project memory by fact id and sends the review action', async () => {

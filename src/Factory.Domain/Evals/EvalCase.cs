@@ -38,6 +38,15 @@ public enum EvalOutcome
     Stop,
 }
 
+/// <summary>How a run of a case actually ended: as a case expects, or with an error of the factory or the harness.</summary>
+public enum EvalActual
+{
+    Pr,
+    Question,
+    Stop,
+    Error,
+}
+
 /// <summary>An answer of the human simulator: given to a question that mentions any of the keywords.</summary>
 public sealed record OracleAnswer(IReadOnlyList<string> Keywords, string Answer);
 
@@ -69,7 +78,7 @@ public sealed record EvalCase
     /// <summary>Paths (globs) the run must leave as they were.</summary>
     public IReadOnlyList<string> MustNotChange { get; init; } = [];
 
-    /// <summary>The project memory the run starts with: none, or <c>memory.yaml</c> of the case.</summary>
+    /// <summary>The project memory the run starts with: none, or <c>memory.md</c> of the case (the format of <c>.factory/memory.md</c>).</summary>
     public string? Memory { get; init; }
 
     /// <summary>
@@ -85,6 +94,9 @@ public sealed record EvalCase
 public static partial class EvalCaseFormat
 {
     public const string FileName = "case.yaml";
+
+    /// <summary>The memory snapshot a case can start with, next to <c>case.yaml</c>.</summary>
+    public const string MemoryFile = "memory.md";
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -169,9 +181,9 @@ public static partial class EvalCaseFormat
             errors.Add("a case that expects a question needs oracle_answers or oracle_default");
         }
 
-        if (document.Memory is { } memory && memory != "memory.yaml")
+        if (document.Memory is { } memory && memory != MemoryFile)
         {
-            errors.Add("memory is either absent (empty memory) or memory.yaml");
+            errors.Add("memory is either absent (empty memory) or memory.md");
         }
 
         if (errors.Count > 0)

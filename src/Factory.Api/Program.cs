@@ -8,6 +8,7 @@ using Factory.Scm.Intake;
 using Factory.Scm.Publishing;
 using Factory.Verification;
 using Factory.Verification.Acceptance;
+using Factory.Verification.Evals;
 using Factory.Workspace;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
@@ -79,6 +80,21 @@ builder.Services.AddFactoryPublishing(
 builder.Services.AddFactoryAcceptance(
     provider => new AcceptanceRunnerOptions { Lease = provider.GetRequiredService<IOptions<OrchestratorOptions>>().Value.Lease },
     new AcceptanceWorkerOptions { Enabled = builder.Configuration.GetValue("Factory:Acceptance:Enabled", true) });
+
+// Eval runs (T-027): the dataset is the repository's evals/ folder, set by ./factory.ps1 or Factory:Evals:Root.
+builder.Services.AddFactoryEvals(
+    provider =>
+    {
+        var factory = provider.GetRequiredService<IOptions<FactoryOptions>>().Value;
+        return new EvalOptions
+        {
+            Root = builder.Configuration.GetValue<string?>("Factory:Evals:Root"),
+            Version = builder.Configuration.GetValue("Factory:Evals:Version", "v1")!,
+            WorkDirectory = Path.Combine(factory.DataDirectory, "evals"),
+            GitCommand = factory.Git.Command,
+        };
+    },
+    new EvalWorkerOptions { Enabled = builder.Configuration.GetValue("Factory:Evals:Enabled", true) });
 
 // Polls only projects whose profile lists github in tasks.sources; webhooks cannot reach a local factory (ADR-0012).
 builder.Services.AddFactoryGitHubIntake(new GitHubIntakeOptions

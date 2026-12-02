@@ -17,10 +17,26 @@ public sealed class FactoryAppFactory(string? connectionString = null, bool migr
         builder.UseSetting("Factory:Acceptance:Enabled", "false");
         builder.UseSetting("Factory:Publish:Enabled", "false");
         builder.UseSetting("Factory:Intake:GitHub:Enabled", "false");
+        builder.UseSetting("Factory:Evals:Enabled", "false");
+        builder.UseSetting("Factory:Evals:Root", EvalsRoot());
         builder.UseSetting("Factory:DataDirectory", dataDirectory ?? Path.Combine(Path.GetTempPath(), "factory-tests"));
         if (connectionString is not null)
         {
             builder.UseSetting("ConnectionStrings:FactoryDb", connectionString);
         }
+    }
+
+    /// <summary>The repository's eval dataset; runs start but no worker takes their cases.</summary>
+    private static string EvalsRoot()
+    {
+        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
+        {
+            if (File.Exists(Path.Combine(folder.FullName, "Factory.slnx")))
+            {
+                return Path.Combine(folder.FullName, "evals");
+            }
+        }
+
+        throw new InvalidOperationException("Factory.slnx not found above the test folder.");
     }
 }

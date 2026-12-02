@@ -1,0 +1,413 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Factory.Data;
+using Factory.Data.Queue;
+using Factory.Domain;
+using Factory.Domain.Evals;
+using Factory.Domain.Memory;
+using Factory.Domain.Profiles;
+using Factory.Workspace;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Factory.Verification.Evals;
+
+/// <summary>
+/// Runs the eval dataset through the factory (ADR-0016, T-027). Each case becomes a manual task of a throw-away
+/// project whose origin is a bare repository made from the case's project; the human simulator plays the person, and
+/// what the task released is measured: hidden tests, the project's own tests, mutants, paths that must not change.
+/// Cases run one after another, so a run spends the subscriptions like one busy person.
+/// </summary>
+public sealed partial class EvalHarness(
+    EvalOptions options,
+    EvalRepository evals,
+    ProjectRepository projects,
+    TaskRepository tasks,
+    HumanActionRepository actions,
+    TaskEngine engine,
+    AcceptanceReportRepository reports,
+    MemoryRepository memory,
+    WorkspaceManager workspaces,
+    EvalMeasurer measurer,
+    ILogger<EvalHarness> logger)
+{
+    public const string Actor = "eval";
+
+    private const string AnsweredEvent = "answer_questions";
+
+    private static readonly string[] Colors = ["#5b8def", "#22a06b", "#e2a03f", "#a970ff", "#e5484d", "#12a5b0"];
+
+    /// <summary>Starts a run of the configured dataset version; null when a run is still going.</summary>
+    public async Task<long?> StartRunAsync(CancellationToken cancellationToken)
+    {
+        var cases = EvalDataset.Load(options.Root, options.Version);
+        return await evals.StartAsync(options.Version, Configuration(), [.. cases.Select(c => c.Case)], cancellationToken);
+    }
+
+    /// <summary>What the run measures, for the screen: the default profile's models and the mutation threshold.</summary>
+    public static string Configuration()
+    {
+        var profile = ProfileDocument.Defaults();
+        var steps = profile["steps"];
+        return string.Create(CultureInfo.InvariantCulture,
+            $"Implement {steps?["implement"]?["model"]} · Critic {steps?["critic"]?["model"]} · mutation ≥ {profile["acceptance"]?["tests"]?["mutation"]?["min_score"]}%");
+    }
+
+    /// <summary>Runs the unfinished cases of the running run, if there is one; false when there is nothing to do.</summary>
+    public async Task<bool> RunPendingAsync(CancellationToken cancellationToken)
+    {
+        if (await evals.RunningAsync(cancellationToken) is not { } run)
+        {
+            return false;
+        }
+
+        // Factories sharing one database run a run in one place only.
+        await using var held = await evals.TryLockAsync(cancellationToken);
+        if (held is null)
+        {
+            return false;
+        }
+
+        Dictionary<string, EvalCaseFolder> dataset;
+        try
+        {
+            dataset = EvalDataset.Load(options.Root, run.DatasetVersion).ToDictionary(c => c.Case.Id, StringComparer.Ordinal);
+        }
+        catch (EvalDatasetException e)
+        {
+            await evals.FinishRunAsync(run.Id, e.Message, cancellationToken);
+            return true;
+        }
+
+        foreach (var row in await evals.UnfinishedAsync(run.Id, cancellationToken))
+        {
+            EvalMeasurement result;
+            try
+            {
+                result = dataset.TryGetValue(row.CaseId, out var evalCase)
+                    ? await RunCaseAsync(run.Id, row, evalCase, cancellationToken)
+                    : Failed($"The case {row.CaseId} is no longer in the dataset {run.DatasetVersion}.");
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                LogCaseFailed(e, run.Id, row.CaseId);
+                result = Failed($"{e.GetType().Name}: {e.Message}");
+            }
+
+            await evals.FinishCaseAsync(row.Id, result, cancellationToken);
+            LogCaseFinished(run.Id, row.CaseId, result.Actual);
+        }
+
+        await evals.FinishRunAsync(run.Id, null, cancellationToken);
+        return true;
+    }
+
+    private async Task<EvalMeasurement> RunCaseAsync(long runId, EvalCaseResult row, EvalCaseFolder evalCase, CancellationToken cancellationToken)
+    {
+        // A case the factory left running when it stopped goes on with its task.
+        var taskId = row.TaskId ?? await CaseTaskAsync(runId, row, evalCase, cancellationToken);
+        var noted = row.Actual is { } actual ? new SimulatorMove.Finish(actual, Cancel: false, row.Error) : null;
+        var (task, move) = await DriveAsync(row.Id, taskId, evalCase.Case, noted, cancellationToken);
+        var seconds = (int)Math.Max(0, ((task.FinishedAt ?? DateTimeOffset.UtcNow) - task.CreatedAt).TotalSeconds);
+        var tokens = await evals.TokensAsync(task.Id, cancellationToken);
+        var gates = (await reports.ListAsync(task.Id, cancellationToken)).MaxBy(r => r.Id)?.Passed;
+        if (move.Actual is not (EvalActual.Pr or EvalActual.Question) || task.Status != FactoryTaskStatus.Done || task.Branch is null)
+        {
+            return new EvalMeasurement(move.Actual, null, null, gates, null, tokens, seconds, move.Error);
+        }
+
+        var project = await projects.GetAsync(task.ProjectId, cancellationToken)
+            ?? throw new InvalidOperationException($"The project of task {task.Id} is gone.");
+        var work = Path.Combine(options.WorkDirectory, Id(runId), "measure-" + Id(task.Id));
+        WorkspaceManager.DeleteDirectory(work);
+        Directory.CreateDirectory(work);
+        try
+        {
+            // A published branch is in the origin, at the commit Publish PR pushed; a route without Publish PR leaves
+            // the branch in the factory's clone.
+            var source = await HasBranchAsync(project.RepoUrl, task.Branch, cancellationToken) ? project.RepoUrl : workspaces.RepositoryPath(project.Id);
+            var released = await evals.ReleasedCommitAsync(task.Id, cancellationToken);
+            var baseCommit = task.BaseCommit ?? throw new InvalidOperationException($"Task {task.Id} has no base commit to measure against.");
+            var measured = await measurer.MeasureAsync(evalCase, source, task.Branch, released, baseCommit, work, cancellationToken);
+            return new EvalMeasurement(move.Actual, measured.HiddenTestsPassed, measured.OldTestsPassed, gates, measured.MustNotChangeKept, tokens, seconds);
+        }
+        finally
+        {
+            TryDelete(work);
+        }
+    }
+
+    /// <summary>
+    /// The case's project with its own origin, and its task in the queue. Named after the run and the case, so an
+    /// attempt cut short before the case recorded its task is picked up again instead of starting a second task.
+    /// </summary>
+    private async Task<long> CaseTaskAsync(long runId, EvalCaseResult row, EvalCaseFolder evalCase, CancellationToken cancellationToken)
+    {
+        var name = $"eval-{Id(runId)}-{row.CaseId}";
+        long projectId;
+        if (await evals.CaseProjectAsync(runId, name, cancellationToken) is { } existing)
+        {
+            if (existing.TaskId is { } found)
+            {
+                await evals.StartCaseAsync(row.Id, found, cancellationToken);
+                return found;
+            }
+
+            projectId = existing.ProjectId;
+            if (evalCase.Case.Memory is not null && (await memory.ListAsync(projectId, cancellationToken)).Count == 0)
+            {
+                await ImportMemoryAsync(projectId, evalCase, cancellationToken);
+            }
+        }
+        else
+        {
+            projectId = await CreateProjectAsync(runId, row, name, evalCase, cancellationToken);
+        }
+
+        var (task, _) = await tasks.AddAsync(
+            new NewTask(projectId, TaskSource.Manual, null, evalCase.Case.Title, evalCase.Case.Description), cancellationToken);
+        await evals.StartCaseAsync(row.Id, task.Id, cancellationToken);
+        await engine.AdmitAllAsync(cancellationToken);
+        LogCaseStarted(runId, row.CaseId, task.Id);
+        return task.Id;
+    }
+
+    private async Task<long> CreateProjectAsync(long runId, EvalCaseResult row, string name, EvalCaseFolder evalCase, CancellationToken cancellationToken)
+    {
+        var folder = Path.Combine(options.WorkDirectory, Id(runId), row.CaseId);
+        var seed = Path.Combine(folder, "seed");
+        var origin = Path.Combine(folder, "origin.git");
+        WorkspaceManager.DeleteDirectory(folder);
+        EvalMeasurer.CopyTree(evalCase.ProjectFolder, seed);
+
+        // Text is stored with LF, as a checkout on any machine commits it back: an untouched file never shows as changed.
+        var git = new GitRunner(options.GitCommand);
+        await git.RunAsync(seed, ["init", "--quiet", "--initial-branch=main"], cancellationToken);
+        await git.RunAsync(seed, ["-c", "core.autocrlf=input", "-c", "core.safecrlf=false", "add", "--all"], cancellationToken);
+        await git.RunAsync(seed, ["-c", "user.name=Dark Factory evals", "-c", "user.email=evals@factory.invalid", "commit", "--quiet", "-m", $"Eval project {evalCase.Case.Project}"], cancellationToken);
+        var commit = await git.RunAsync(seed, ["rev-parse", "HEAD"], cancellationToken);
+        await git.RunAsync(folder, ["clone", "--quiet", "--bare", seed, origin], cancellationToken);
+        TryDelete(seed);
+
+        var (source, document) = Profile(evalCase.ProjectFolder, commit);
+        var color = Colors[(int)(row.Id % Colors.Length)];
+        var project = await projects.AddEvalAsync(
+            new NewProject(name, color, Scm.Local, Path.GetFullPath(origin), "main"), runId, source, document.ToJsonString(),
+            source == ProfileSource.Repo ? commit : null, cancellationToken);
+        if (evalCase.Case.Memory is not null)
+        {
+            await ImportMemoryAsync(project.Id, evalCase, cancellationToken);
+        }
+
+        return project.Id;
+    }
+
+    /// <summary>The case starts from what the project knew then; the run itself teaches it nothing (ADR-0016).</summary>
+    private async Task ImportMemoryAsync(long projectId, EvalCaseFolder evalCase, CancellationToken cancellationToken)
+    {
+        var markdown = await File.ReadAllTextAsync(Path.Combine(evalCase.Folder, evalCase.Case.Memory!), cancellationToken);
+        await memory.ImportAsync(projectId, MemoryMarkdown.Read(markdown), cancellationToken);
+    }
+
+    /// <summary>The project's own <c>.factory/</c> profile, as an import would take it; the defaults when it has none.</summary>
+    private static (ProfileSource Source, JsonObject Document) Profile(string projectFolder, string commit)
+    {
+        var factory = Path.Combine(projectFolder, ".factory");
+        if (!File.Exists(Path.Combine(factory, FactoryFolder.ProfileFile)))
+        {
+            return (ProfileSource.Default, ProfileDocument.Defaults());
+        }
+
+        var files = Directory.EnumerateFiles(factory, "*", SearchOption.AllDirectories)
+            .ToDictionary(f => Path.GetRelativePath(factory, f).Replace('\\', '/'), File.ReadAllText, StringComparer.Ordinal);
+        var imported = ProfileImport.Import(new FactoryFolder(commit, files));
+        return imported is { IsValid: true, Document: { } document }
+            ? (ProfileSource.Repo, document)
+            : throw new EvalDatasetException($"The profile of {Path.GetFileName(projectFolder)} is invalid: "
+                + string.Join("; ", imported.Errors.Select(e => $"{e.Path}: {e.Code}")));
+    }
+
+    /// <summary>
+    /// Plays the human until the task ended or the case ran out of time. An outcome that needs the task cancelled is
+    /// noted on the case first: a factory restarted after the cancel still knows why the task was cancelled.
+    /// </summary>
+    private async Task<(FactoryTask Task, SimulatorMove.Finish End)> DriveAsync(
+        long caseResultId, long taskId, EvalCase evalCase, SimulatorMove.Finish? noted, CancellationToken cancellationToken)
+    {
+        var acted = new HashSet<(HumanActionKind, long)>();
+        while (true)
+        {
+            var task = await tasks.GetAsync(taskId, cancellationToken) ?? throw new InvalidOperationException($"Task {taskId} is gone.");
+            var asked = (await tasks.ListEventsAsync(taskId, cancellationToken)).Any(e => e.Kind == AnsweredEvent);
+            var move = task.Status == FactoryTaskStatus.Cancelled && noted is not null ? noted : HumanSimulator.Next(evalCase, task, asked);
+            if (move is not SimulatorMove.Finish && DateTimeOffset.UtcNow - task.CreatedAt > options.CaseTimeout)
+            {
+                move = new SimulatorMove.Finish(EvalActual.Error, Cancel: true,
+                    string.Create(CultureInfo.InvariantCulture, $"The case did not end within {options.CaseTimeout.TotalMinutes:0} min."));
+            }
+
+            switch (move)
+            {
+                case SimulatorMove.Finish { Cancel: false } end:
+                    return (task, end);
+
+                case SimulatorMove.Finish end:
+                    await evals.NoteOutcomeAsync(caseResultId, end.Actual, end.Error, cancellationToken);
+                    noted = end with { Cancel = false };
+                    if (await ActAsync(taskId, HumanActionKind.Cancel, null, cancellationToken) is { Result: HumanActionResult.Applied })
+                    {
+                        return ((await tasks.GetAsync(taskId, cancellationToken))!, noted);
+                    }
+
+                    // The task ended meanwhile, or the Orchestrator has not applied the cancel yet: look again.
+                    break;
+
+                // Acted on once per step run: the Orchestrator may hold the action a moment before the task leaves the
+                // waiting state, and the step run id makes a repeated action harmless anyway.
+                case SimulatorMove.Answer answer when acted.Add((HumanActionKind.AnswerQuestions, answer.StepRunId)):
+                    if (Refused(await ActAsync(taskId, HumanActionKind.AnswerQuestions, new JsonObject
+                    {
+                        ["answers"] = new JsonObject([.. answer.Answers.Select(a => KeyValuePair.Create(a.Key, (JsonNode?)a.Value))]),
+                        ["step_run_id"] = answer.StepRunId,
+                    }, cancellationToken)) is { } refusedAnswers)
+                    {
+                        noted = await RefuseAsync(caseResultId, taskId, HumanActionKind.AnswerQuestions, refusedAnswers, cancellationToken);
+                    }
+
+                    continue;
+
+                case SimulatorMove.Approve approve when acted.Add((HumanActionKind.ApprovePlan, approve.StepRunId)):
+                    if (Refused(await ActAsync(taskId, HumanActionKind.ApprovePlan, new JsonObject { ["step_run_id"] = approve.StepRunId }, cancellationToken))
+                        is { } refusedPlan)
+                    {
+                        noted = await RefuseAsync(caseResultId, taskId, HumanActionKind.ApprovePlan, refusedPlan, cancellationToken);
+                    }
+
+                    continue;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// The factory refused what the simulator gave (incomplete answers): the case cannot go on. A refusal because the
+    /// task moved on meanwhile (<c>invalid_state</c>) is not one: the next look sees the new state.
+    /// </summary>
+    private static string? Refused(HumanAction? action) =>
+        action is { Result: HumanActionResult.Rejected, Error: var error } && error != "invalid_state" ? error ?? "rejected" : null;
+
+    private async Task<SimulatorMove.Finish> RefuseAsync(long caseResultId, long taskId, HumanActionKind kind, string error, CancellationToken cancellationToken)
+    {
+        var refused = new SimulatorMove.Finish(EvalActual.Error, Cancel: false, $"The factory refused the simulator's {DbValues.HumanActionKind.ToDb(kind)}: {error}");
+        await evals.NoteOutcomeAsync(caseResultId, refused.Actual, refused.Error, cancellationToken);
+        await ActAsync(taskId, HumanActionKind.Cancel, null, cancellationToken);
+        return refused;
+    }
+
+    /// <summary>Records the action and waits until the factory applied or rejected it; null when it did not within a minute.</summary>
+    private async Task<HumanAction?> ActAsync(long taskId, HumanActionKind kind, JsonObject? payload, CancellationToken cancellationToken)
+    {
+        var action = await actions.AddAsync(taskId, kind, payload?.ToJsonString(), Actor, cancellationToken);
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromMinutes(1);
+        while (true)
+        {
+            // Applied now, as the API does; when the Orchestrator's loop holds the task, it applies the action itself.
+            await engine.ApplyHumanActionsAsync(cancellationToken: cancellationToken);
+            var applied = await actions.GetAsync(action.Id, cancellationToken);
+            if (applied is { ConsumedAt: not null } || DateTimeOffset.UtcNow > deadline)
+            {
+                return applied is { ConsumedAt: not null } ? applied : null;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
+        }
+    }
+
+    private async Task<bool> HasBranchAsync(string repository, string branch, CancellationToken cancellationToken) =>
+        (await new GitRunner(options.GitCommand).TryRunAsync(options.WorkDirectory, ["ls-remote", "--heads", repository, branch], cancellationToken))
+            is { ExitCode: 0, Output: var output } && output.Contains("refs/heads/" + branch, StringComparison.Ordinal);
+
+    private static EvalMeasurement Failed(string error) => new(EvalActual.Error, null, null, null, null, 0, 0, error);
+
+    private void TryDelete(string path)
+    {
+        try
+        {
+            WorkspaceManager.DeleteDirectory(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            LogCleanupFailed(e, path);
+        }
+    }
+
+    private static string Id(long id) => id.ToString(CultureInfo.InvariantCulture);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Eval run {RunId}: case {CaseId} runs as task {TaskId}")]
+    private partial void LogCaseStarted(long runId, string caseId, long taskId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Eval run {RunId}: case {CaseId} ended as {Actual}")]
+    private partial void LogCaseFinished(long runId, string caseId, EvalActual actual);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Eval run {RunId}: case {CaseId} failed")]
+    private partial void LogCaseFailed(Exception exception, long runId, string caseId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not delete {Path}")]
+    private partial void LogCleanupFailed(Exception exception, string path);
+}
+
+/// <summary>Runs the eval run that is going, case after case.</summary>
+public sealed partial class EvalWorker(EvalHarness harness, EvalOptions options, EvalWorkerOptions worker, ILogger<EvalWorker> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (!worker.Enabled)
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(options.WorkDirectory);
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                if (await harness.RunPendingAsync(stoppingToken))
+                {
+                    continue;
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception e)
+            {
+                LogCrashed(e);
+            }
+
+            await Task.Delay(worker.PollInterval, stoppingToken);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The eval worker failed; it tries again")]
+    private partial void LogCrashed(Exception exception);
+}
+
+public static class EvalServiceCollectionExtensions
+{
+    public static IServiceCollection AddFactoryEvals(this IServiceCollection services, Func<IServiceProvider, EvalOptions> options, EvalWorkerOptions? worker = null)
+    {
+        services.AddSingleton(options);
+        services.AddSingleton(worker ?? new EvalWorkerOptions());
+        services.AddSingleton<EvalRepository>();
+        services.TryAddSingleton<AcceptanceReportRepository>();
+        services.TryAddSingleton<MemoryRepository>();
+        services.AddSingleton<EvalMeasurer>();
+        services.AddSingleton<EvalHarness>();
+        services.AddHostedService<EvalWorker>();
+        return services;
+    }
+}

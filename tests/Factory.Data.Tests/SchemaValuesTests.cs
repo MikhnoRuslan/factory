@@ -31,6 +31,11 @@ public sealed partial class SchemaValuesTests(PostgresFixture postgres) : Databa
         { "memory_events", "actor", [.. DbValues.MemoryActor.DbValues] },
         { "memory_candidates", "status", [.. DbValues.CandidateStatus.DbValues] },
         { "memory_candidates", "type", [.. DbValues.FactType.DbValues] },
+        { "eval_runs", "status", [.. DbValues.EvalRunStatus.DbValues] },
+        { "eval_case_results", "category", [.. DbValues.EvalCategory.DbValues] },
+        { "eval_case_results", "expected", [.. DbValues.EvalOutcome.DbValues] },
+        { "eval_case_results", "status", [.. DbValues.EvalCaseStatus.DbValues] },
+        { "eval_case_results", "actual", [.. DbValues.EvalActual.DbValues] },
     };
 
     [Theory]

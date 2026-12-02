@@ -79,4 +79,4 @@ public sealed record StopActionInput(string Action, int? Round = null, string? H
 public sealed record ValidationErrorDto(string Path, string Code, IReadOnlyDictionary<string, object>? Params = null);
 
 /// <summary>What the live hub sends: the <see cref="Type"/> of the UI's <c>LiveEvent</c> and its fields.</summary>
-public sealed record LiveEventDto(string Type, string? TaskId = null, LogLineDto? Line = null, string? ProjectId = null);
+public sealed record LiveEventDto(string Type, string? TaskId = null, LogLineDto? Line = null, string? ProjectId = null, string? RunId = null);
