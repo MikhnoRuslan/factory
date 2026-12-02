@@ -1,6 +1,7 @@
 using Factory.Domain;
 using Factory.Domain.Profiles;
 using Factory.Scm.GitHub;
+using Factory.Scm.Intake;
 using Factory.Workspace;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -85,14 +86,17 @@ public sealed class ScmGitCredentials(IEnumerable<IScmProvider> providers) : IGi
 public static class ScmServiceCollectionExtensions
 {
     /// <summary>
-    /// The SCM providers, their git credentials for the task worktrees (<see cref="IGitCredentials"/>) and the gateway.
+    /// The SCM providers, their issue trackers, their git credentials for the task worktrees (<see cref="IGitCredentials"/>)
+    /// and the gateway.
     /// GitHub settings come from <see cref="GitHubOptions.Section"/>. The gateway needs <see cref="WorkspaceManager"/>.
     /// </summary>
     public static IServiceCollection AddFactoryScm(this IServiceCollection services)
     {
         services.AddOptions<GitHubOptions>().BindConfiguration(GitHubOptions.Section);
         services.AddHttpClient(GitHubScmProvider.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(60));
-        services.AddSingleton<IScmProvider, GitHubScmProvider>();
+        services.AddSingleton<GitHubScmProvider>();
+        services.AddSingleton<IScmProvider>(provider => provider.GetRequiredService<GitHubScmProvider>());
+        services.AddSingleton<IIssueTracker>(provider => provider.GetRequiredService<GitHubScmProvider>());
         services.AddSingleton<IGitCredentials, ScmGitCredentials>();
         services.AddSingleton<ScmGateway>();
         return services;
