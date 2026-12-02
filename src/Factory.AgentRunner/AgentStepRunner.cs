@@ -142,9 +142,20 @@ public sealed class AgentStepRunner(
 
             var verdict = contracts.ReadVerdict(context, output.Value);
             var stored = JsonNode.Parse(output.Value.GetRawText())!.AsObject();
+            if (claim.Step == StepRef.SecurityReview)
+            {
+                Steps.StepContracts.MarkBlocking(context, stored);
+            }
             if (access == AgentAccess.Write)
             {
                 stored["commit"] = await git.CommitAsync(prepared.Workspace, CommitMessage(claim, task, spec), lost.Token);
+            }
+
+            // Without Publish PR the task ends with its branch on the remote (branch_ready): the security review is
+            // the last check of the change, so it pushes once the change passed.
+            if (claim.Step == StepRef.SecurityReview && verdict == StepVerdict.Pass && !profile.Steps.Publish.Enabled)
+            {
+                await git.PushAsync(prepared.Workspace, lost.Token);
             }
 
             return await broker.CompleteAsync(claim, worker, verdict, stored.ToJsonString(), cancellationToken)
@@ -453,7 +464,10 @@ public sealed class AgentStepRunner(
     public static bool WritesCode(StepRef step, FactoryProfile profile) => step.Kind switch
     {
         StepKind.Implement or StepKind.WriteTests => true,
-        StepKind.Custom => profile.CustomSteps.Any(c => c.Name == step.CustomId && c.Kind == CustomStepKind.Agent),
+        // The security review is the change's last check: an agent step after it only reads, so nothing reaches the
+        // branch or the pull request unchecked.
+        StepKind.Custom => profile.CustomSteps.Any(c => c.Name == step.CustomId && c.Kind == CustomStepKind.Agent
+            && !(BuiltinStep.TryParse(c.After, out var after) && after is StepKind.SecurityReview or StepKind.ReleaseNotes or StepKind.Publish)),
         _ => false,
     };
 

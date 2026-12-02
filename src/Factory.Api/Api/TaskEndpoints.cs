@@ -125,11 +125,18 @@ public static class TaskEndpoints
     public static LogLineDto ToDto(AgentLogEntry line) => new(
         line.Id, line.At.ToUnixTimeMilliseconds(), TaskViews.Id(line.StepRunId), line.Kind.ToString().ToLowerInvariant(), line.Text);
 
-    private static async Task<IResult> AcceptanceAsync(string id, TaskRepository tasks, AcceptanceReportRepository reports, CancellationToken cancellationToken)
+    private static async Task<IResult> AcceptanceAsync(
+        string id, TaskRepository tasks, AcceptanceReportRepository reports, HumanActionRepository steps, CancellationToken cancellationToken)
     {
         var task = await RequireAsync(tasks, id, cancellationToken);
         var latest = (await reports.ListAsync(task.Id, cancellationToken)).MaxBy(r => r.Iteration);
-        return latest is null ? Results.NoContent() : Results.Ok(AcceptanceViews.ToDto(latest));
+        if (latest is null)
+        {
+            return Results.NoContent();
+        }
+
+        var review = AcceptanceViews.ReviewOf(latest, await steps.ListStepRunsAsync(task.Id, cancellationToken));
+        return Results.Ok(AcceptanceViews.ToDto(latest, review));
     }
 
     private static async Task<IResult> CreateAsync(

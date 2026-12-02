@@ -47,7 +47,11 @@ public sealed record TaskDto(
 
 public sealed record LogLineDto(long Id, long At, string StepId, string Kind, string Text);
 
-public sealed record GateDto(string Kind, string Name, string Group, string Status, double DurationSec, string Detail);
+public sealed record GateDto(
+    string Kind, string Name, string Group, string Status, double DurationSec, string Detail, IReadOnlyList<FindingDto>? Findings = null);
+
+/// <summary>A security finding; <c>Known</c> ones were there before the change and do not block.</summary>
+public sealed record FindingDto(string Rule, string Severity, string Message, string? File, int? Line, string? Package, bool Blocking, bool Known);
 
 public sealed record EscapedMutantDto(string File, int Line, string Mutator, string Replacement);
 

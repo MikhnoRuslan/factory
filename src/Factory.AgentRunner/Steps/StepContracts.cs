@@ -9,6 +9,7 @@ using Factory.Data;
 using Factory.Data.Queue;
 using Factory.Domain;
 using Factory.Domain.Pipeline;
+using Factory.Domain.Profiles;
 using Factory.Workspace;
 
 namespace Factory.AgentRunner.Steps;
@@ -99,8 +100,39 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
                 ? StepVerdict.Decided
                 : StepVerdict.Undecided,
             StepKind.Custom => Text("verdict") == "pass" ? StepVerdict.Pass : StepVerdict.Fail,
+            StepKind.SecurityReview => BlockingFindings(context, result) > 0 ? StepVerdict.Fail : StepVerdict.Pass,
             _ => StepVerdict.Done,
         };
+    }
+
+    /// <summary>The severities a security review blocks on when the profile names none (ADR-0011).</summary>
+    private static readonly Severity[] DefaultBlockOn = [Severity.High, Severity.Critical];
+
+    /// <summary>
+    /// Findings of a security review that stop the task: ones the change introduced, of a severity the profile blocks
+    /// on. The verdict is the factory's, from the findings, not the agent's opinion of them.
+    /// </summary>
+    public static int BlockingFindings(StepContext context, JsonElement result) =>
+        result.ValueKind == JsonValueKind.Object && result.TryGetProperty("findings", out var findings) && findings.ValueKind == JsonValueKind.Array
+            ? findings.EnumerateArray().Count(f => IsBlocking(context, JsonNode.Parse(f.GetRawText())))
+            : 0;
+
+    /// <summary>Marks each finding of a security review <c>blocking</c> or not, as the verdict counted them, for the UI and a fix.</summary>
+    public static void MarkBlocking(StepContext context, JsonObject result)
+    {
+        foreach (var finding in (result["findings"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            finding["blocking"] = IsBlocking(context, finding);
+        }
+    }
+
+    private static bool IsBlocking(StepContext context, JsonNode? finding)
+    {
+        var blockOn = context.Profile.Acceptance.Security.SecurityReview.BlockOn is { Count: > 0 } chosen ? chosen : DefaultBlockOn;
+        return finding is JsonObject f
+            && f["introduced"] is JsonValue introduced && introduced.TryGetValue<bool>(out var mine) && mine
+            && f["severity"] is JsonValue severity && severity.TryGetValue<string>(out var text)
+            && Enum.TryParse<Severity>(text, ignoreCase: true, out var level) && blockOn.Contains(level);
     }
 
     /// <summary>The schema of a step's answer, without <c>$schema</c> (ADR-0004: Claude's <c>--json-schema</c> refuses it).</summary>
@@ -143,7 +175,16 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
 
                 if (context.Claim.Fix is not null)
                 {
-                    if (await runs.LatestAcceptanceReportAsync(context.Task.Id, attemptStart, cancellationToken) is { } report)
+                    // The security review failed a change that passed acceptance: its findings are what this fix answers.
+                    // What sent the change to fixing: the last check that failed it. A passing custom step or a critic
+                    // between fixes is not a cause.
+                    var cause = done.LastOrDefault(r => r.Id < context.Claim.StepRunId
+                        && (r.Step.Kind is StepKind.Acceptance || (r.Step.Kind is StepKind.SecurityReview or StepKind.Custom && r.Verdict == "fail")));
+                    if (cause is { Step.Kind: StepKind.SecurityReview, Verdict: "fail" })
+                    {
+                        files.Add(new("security-review.json", Pretty(cause.ResultJson!), "the security reviewer's findings; the ones introduced and blocking must be fixed"));
+                    }
+                    else if (await runs.LatestAcceptanceReportAsync(context.Task.Id, attemptStart, cancellationToken) is { } report)
                     {
                         files.Add(new("acceptance.json", Pretty(report), "the latest acceptance report: failing gates, coverage, surviving mutants"));
                     }
@@ -182,6 +223,13 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
             case StepKind.Judge:
                 AddPlan(files, plan);
                 await AddRoundsAsync(files, context, done, cancellationToken);
+                break;
+
+            case StepKind.SecurityReview:
+                AddPlan(files, plan);
+                await AddDiffAsync(files, context, cancellationToken);
+                files.Add(new("scanners.json", ScannerResults(await runs.LatestAcceptanceReportAsync(context.Task.Id, attemptStart, cancellationToken)),
+                    "the security scanners' results of the acceptance this change passed"));
                 break;
 
             case StepKind.ReleaseNotes:
@@ -451,6 +499,23 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
 
     private static string? Str(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
+    private static readonly string[] SecurityGates = ["sast", "sca", "secrets", "policies"];
+
+    /// <summary>The security gates of an acceptance report, for the security review; an empty list without one.</summary>
+    public static string ScannerResults(string? report)
+    {
+        var gates = new JsonArray();
+        if (report is not null && JsonNode.Parse(report)?["gates"] is JsonArray all)
+        {
+            foreach (var gate in all.OfType<JsonObject>().Where(g => SecurityGates.Contains((string?)g["kind"])))
+            {
+                gates.Add(gate.DeepClone());
+            }
+        }
+
+        return new JsonObject { ["gates"] = gates }.ToJsonString(Indented);
+    }
+
     private static void AddPlan(List<ContextFile> files, StepRun? plan)
     {
         if (plan is not null)
@@ -513,6 +578,7 @@ public sealed partial class StepContracts(TaskRepository tasks, HumanActionRepos
         StepKind.WriteTests => "write_tests",
         StepKind.Critic => "critic",
         StepKind.Judge => "judge",
+        StepKind.SecurityReview => "security_review",
         StepKind.ReleaseNotes => "release_notes",
         StepKind.Custom => "custom",
         _ => throw new ArgumentException($"{step} is not an agent step.", nameof(step)),

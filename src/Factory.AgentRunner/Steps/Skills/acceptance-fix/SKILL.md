@@ -30,6 +30,13 @@ gates run again after you finish; your goal is to make them pass honestly.
 - Catch and swallow an exception to make a test green.
 - Rewrite the feature. Change only what the report is about.
 
+## When the security review failed the change
+
+When `security-review.json` is there instead of `acceptance.json`, the change passed the gates but the security
+reviewer found problems it introduced. Fix every finding marked `blocking: true` at its cause, as its `fix`
+suggests: those are the ones the project blocks on. Fix the others when the fix is small and safe. Do not hide the code from the reviewer
+(renaming, moving it, splitting it up): the review runs again.
+
 ## When the critic rejected the previous fix
 
 When `review.json` is there too, the critic rejected your previous fix: answer its high and medium remarks in this

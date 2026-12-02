@@ -6,7 +6,7 @@ using Factory.Workspace;
 
 namespace Factory.Verification.Gates;
 
-/// <summary>The test gates of acceptance (ADR-0011); <c>build</c> is the environment's (T-015), security gates are T-017's.</summary>
+/// <summary>The gates of acceptance (ADR-0011): tests here, <c>build</c> is the environment's (T-015), security ones are <see cref="SecurityScanners"/>'s (T-017).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<GateKind>))]
 public enum GateKind
 {
@@ -16,6 +16,10 @@ public enum GateKind
     Lint,
     Coverage,
     Mutation,
+    Sast,
+    Sca,
+    Secrets,
+    Policies,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<GateStatus>))]
@@ -54,6 +58,7 @@ public sealed record GateRun(
 /// <param name="NewFailures">Failures the baseline does not have: these block.</param>
 /// <param name="KnownFailures">Failures that were on the base commit already: reported, not blocking.</param>
 /// <param name="Flaky">Failed on the first run, passed on the retry.</param>
+/// <param name="Findings">What a security gate found; <paramref name="NewFailures"/> are the blocking ones.</param>
 /// <param name="Score">New-line coverage or diff mutation score, percent; null when nothing changed is measurable.</param>
 public sealed record GateResult(
     GateKind Kind,
@@ -68,7 +73,8 @@ public sealed record GateResult(
     double? Score = null,
     int? Threshold = null,
     IReadOnlyList<SurvivedMutant>? Escaped = null,
-    string Output = "");
+    string Output = "",
+    IReadOnlyList<SecurityFinding>? Findings = null);
 
 /// <summary>Failures on a base commit per gate: what a task is not blamed for.</summary>
 public sealed record Baseline(string Commit, IReadOnlyDictionary<GateKind, IReadOnlyList<string>> Failures, string? Error = null)

@@ -55,6 +55,7 @@ public sealed partial class AcceptanceRunner(
     TestServices services,
     Baselines baselines,
     AcceptanceGates gates,
+    ISecurityScanners scanners,
     AcceptanceRunnerOptions options,
     ILogger<AcceptanceRunner> logger)
 {
@@ -79,7 +80,20 @@ public sealed partial class AcceptanceRunner(
             var iteration = await reports.IterationOfAsync(task.Id, claim.StepRunId, lost.Token);
             var head = await workspaces.HeadAsync(workspace, lost.Token);
 
-            var report = await AcceptAsync(task, project, profile, workspace, baseCommit, head, iteration, claim.StepRunId, lost.Token);
+            AcceptanceReport report;
+            try
+            {
+                report = await AcceptAsync(task, project, profile, workspace, baseCommit, head, iteration, claim.StepRunId, lost.Token);
+            }
+            catch (ScannerException e)
+            {
+                // A scanner that cannot run (image, registry, network) is not the code's fault: retry the step.
+                LogScannerFailed(task.Id, e.Message);
+                return await broker.FailAsync(claim, worker, $"acceptance could not run: {e.Message}", cancellationToken)
+                    ? AcceptanceRunResult.Error
+                    : AcceptanceRunResult.Lost;
+            }
+
             LogDecided(task.Id, iteration, report.Passed, report.Summary);
 
             // The environment could not be prepared for reasons a code fix does not reach: retry the step instead.
@@ -88,12 +102,6 @@ public sealed partial class AcceptanceRunner(
                 return await broker.FailAsync(claim, worker, $"acceptance could not run: {report.Summary}", cancellationToken)
                     ? AcceptanceRunResult.Error
                     : AcceptanceRunResult.Lost;
-            }
-
-            // Without Publish PR the task ends with its branch on the remote (branch_ready): nothing later pushes it.
-            if (report.Passed && !profile.Steps.Publish.Enabled)
-            {
-                await workspaces.PushAsync(workspace, lost.Token);
             }
 
             var result = new JsonObject
@@ -131,10 +139,14 @@ public sealed partial class AcceptanceRunner(
         // The baseline first: it prepares its own worktree and services, which should not run next to the task's.
         var baseline = await baselines.GetAsync(project, task.Id, profile, baseCommit, cancellationToken);
 
+        // Security gates first, on the worktree as committed: restore, build and tests can rewrite tracked files, and
+        // the scanners must see what will be pushed. They report after the test gates.
+        var security = await scanners.RunAsync(workspace, baseCommit, profile.Acceptance.Security, cancellationToken);
+
         await using var prepared = await environment.PrepareAsync(workspace, profile.Environment, services.ProjectName(task.Id), cancellationToken);
         if (prepared.Status != PreparationStatus.Ready)
         {
-            return new AcceptanceReport(iteration, head, baseCommit, prepared, baseline, []);
+            return new AcceptanceReport(iteration, head, baseCommit, prepared, baseline, security);
         }
 
         // The route leaves the fix before acceptance; the task's fix count says this acceptance checks a fix.
@@ -156,6 +168,7 @@ public sealed partial class AcceptanceRunner(
             }
         }
 
+        results.AddRange(security);
         return new AcceptanceReport(iteration, head, baseCommit, prepared, baseline, results);
     }
 
@@ -198,6 +211,9 @@ public sealed partial class AcceptanceRunner(
         return ProfileLoader.FromJson(stored.ProfileJson).Profile
             ?? throw new InvalidOperationException($"Stored profile {version} of project {projectId} is invalid.");
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Acceptance of task {TaskId} could not run its security scanners: {Error}")]
+    private partial void LogScannerFailed(long taskId, string error);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Acceptance of task {TaskId}, run {Iteration}: passed {Passed}. {Summary}")]
     private partial void LogDecided(long taskId, int iteration, bool passed, string summary);

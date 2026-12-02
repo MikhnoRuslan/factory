@@ -3,7 +3,7 @@
 import type { CustomStep, MemoryFactInput, Profile, ProfileValidationError, StepKind } from '../api/types'
 import { anchorsOf } from './profile'
 
-const STEP_KINDS: StepKind[] = ['refinement', 'planning', 'plan_approval', 'implement', 'write_tests', 'critic', 'judge', 'acceptance', 'release_notes', 'publish', 'custom']
+const STEP_KINDS: StepKind[] = ['refinement', 'planning', 'plan_approval', 'implement', 'write_tests', 'critic', 'judge', 'acceptance', 'security_review', 'release_notes', 'publish', 'custom']
 
 /** Longest memory fact text, in characters (ADR-0018). */
 export const FACT_MAX = 600

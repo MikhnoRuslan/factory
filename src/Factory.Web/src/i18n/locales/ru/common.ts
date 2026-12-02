@@ -80,7 +80,7 @@ export const common: Messages<typeof en> = {
     publish: 'PR',
   },
   queue: { no_free_slot: 'нет свободного слота {{running}}/{{capacity}}', waiting_for_slot: 'ждёт свободного слота' },
-  stepName: { refinement: 'Refinement', planning: 'Planning', plan_approval: 'Plan approval', implement: 'Implement', write_tests: 'Write tests', critic: 'Critic', judge: 'Judge', acceptance: 'Приёмка', release_notes: 'Текст коммита и PR', publish: 'Publish PR', humanDecision: 'Решение человека' },
+  stepName: { refinement: 'Refinement', planning: 'Planning', plan_approval: 'Plan approval', implement: 'Implement', write_tests: 'Write tests', critic: 'Critic', judge: 'Judge', acceptance: 'Приёмка', security_review: 'Ревью безопасности', release_notes: 'Текст коммита и PR', publish: 'Publish PR', humanDecision: 'Решение человека' },
   stepInfo: {
     refinement: 'Читает задачу и код, задаёт уточняющие вопросы и пишет спецификацию.',
     planning: 'Claude и Codex параллельно пишут по плану, синтез собирает из них один.',
@@ -90,6 +90,7 @@ export const common: Messages<typeof en> = {
     critic: 'Codex проверяет diff по плану; при отказе задача возвращается в Implement, пока не кончатся раунды.',
     judge: 'Если критик отказал и в последнем раунде, Codex выбирает лучший раунд или останавливает задачу для человека.',
     acceptance: 'Прогоняет гейты ниже в изолированном окружении; падения, которые есть и на main, не блокируют.',
+    security_review: 'Codex проверяет принятое изменение на безопасность вместе с результатами сканеров; новые находки high и critical отправляют его в фикс.',
     release_notes: 'Пишет сообщение коммита и текст PR по встроенному skill фабрики и правилам проекта. Работает только вместе с Publish PR.',
     publish: 'Пушит ветку и открывает PR в GitHub или Bitbucket. Если выключен, задача завершается веткой без PR.',
     humanDecision: 'Человек разобрал STOP.',

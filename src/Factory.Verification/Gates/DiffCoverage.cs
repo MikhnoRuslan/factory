@@ -26,9 +26,26 @@ public static partial class DiffCoverage
     {
         var result = new Dictionary<string, SortedSet<int>>(StringComparer.OrdinalIgnoreCase);
         SortedSet<int>? current = null;
+
+        // Lines of the current hunk's body still to come on each side: they are code, even when they look like a header.
+        var (oldLeft, newLeft) = (0, 0);
         foreach (var raw in diff.Split('\n'))
         {
             var line = raw.TrimEnd('\r');
+            if (oldLeft > 0 || newLeft > 0)
+            {
+                // "\ No newline at end of file" belongs to the hunk but is not one of its lines.
+                switch (line.Length > 0 ? line[0] : ' ')
+                {
+                    case '+': newLeft--; break;
+                    case '-': oldLeft--; break;
+                    case '\\': break;
+                    default: oldLeft--; newLeft--; break;
+                }
+
+                continue;
+            }
+
             if (line.StartsWith("+++ ", StringComparison.Ordinal))
             {
                 var path = Unquote(line[4..].TrimEnd('\t'));
@@ -37,13 +54,15 @@ public static partial class DiffCoverage
             }
 
             var hunk = HunkHeader().Match(line);
-            if (hunk.Success && current is not null)
+            if (hunk.Success)
             {
                 var start = int.Parse(hunk.Groups["start"].Value, CultureInfo.InvariantCulture);
                 var count = hunk.Groups["count"].Success ? int.Parse(hunk.Groups["count"].Value, CultureInfo.InvariantCulture) : 1;
-                for (var i = 0; i < count; i++)
+                var old = hunk.Groups["oldcount"].Success ? int.Parse(hunk.Groups["oldcount"].Value, CultureInfo.InvariantCulture) : 1;
+                (oldLeft, newLeft) = (old, count);
+                for (var k = 0; current is not null && k < count; k++)
                 {
-                    current.Add(start + i);
+                    current.Add(start + k);
                 }
             }
         }
@@ -190,6 +209,6 @@ public static partial class DiffCoverage
 
     private static bool IsAbsolute(string path) => path.StartsWith('/') || (path.Length > 2 && path[1] == ':' && path[2] == '/');
 
-    [GeneratedRegex(@"^@@ -\d+(?:,\d+)? \+(?<start>\d+)(?:,(?<count>\d+))? @@")]
+    [GeneratedRegex(@"^@@ -\d+(?:,(?<oldcount>\d+))? \+(?<start>\d+)(?:,(?<count>\d+))? @@")]
     private static partial Regex HunkHeader();
 }

@@ -60,6 +60,7 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
     private StepWorkspaces _steps = null!;
     private WorkspaceManager _workspaces = null!;
     private AcceptanceRunner _runner = null!;
+    private readonly FakeScanners _scanners = new();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -86,7 +87,7 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
         var gates = new AcceptanceGates(options, environment, _workspaces);
         _runner = new AcceptanceRunner(
             _steps, _broker, _tasks, _projects, new ProfileRepository(_db), _reports, _workspaces, environment, services,
-            new Baselines(options, _workspaces, environment, services, gates), gates, new AcceptanceRunnerOptions { Lease = queue.Lease },
+            new Baselines(options, _workspaces, environment, services, gates), gates, _scanners, new AcceptanceRunnerOptions { Lease = queue.Lease },
             NullLogger<AcceptanceRunner>.Instance);
     }
 
@@ -109,7 +110,7 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
     }
 
     [Fact]
-    public async Task Passing_acceptance_stores_the_report_and_moves_the_task_on_to_the_release_notes()
+    public async Task Passing_acceptance_stores_the_report_and_moves_the_task_on_to_the_security_review()
     {
         var id = await TaskAtAcceptanceAsync(await ProjectAsync());
 
@@ -119,7 +120,40 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
         Assert.Equal((0, true), (report.Iteration, report.Passed));
         using var json = JsonDocument.Parse(report.ReportJson);
         Assert.Contains("### Acceptance passed (run 1)", json.RootElement.GetProperty("markdown").GetString(), StringComparison.Ordinal);
-        Assert.Equal(StepKind.ReleaseNotes, (await _actions.ListStepRunsAsync(id, Ct))[^1].Step.Kind);
+        Assert.Equal(StepKind.SecurityReview, (await _actions.ListStepRunsAsync(id, Ct))[^1].Step.Kind);
+        Assert.Equal("sast", json.RootElement.GetProperty("gates").EnumerateArray().Last().GetProperty("kind").GetString());
+    }
+
+    [Fact]
+    public async Task A_blocking_security_finding_fails_acceptance_and_its_findings_go_to_the_fix()
+    {
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync());
+        var finding = new SecurityFinding("generic-api-key", Severity.High, "A key in the code.", "src/a.cs", 3, Blocking: true);
+        _scanners.Results = [new GateResult(GateKind.Secrets, GateStatus.Failed, null, TimeSpan.FromSeconds(1), "1 secret in the change.",
+            [finding.Label], [finding.Label], [], [], Findings: [finding])];
+
+        Assert.Equal(AcceptanceRunResult.Failed, await RunAcceptanceAsync());
+
+        Assert.Equal((StepKind.Implement, 1), ((await _actions.ListStepRunsAsync(id, Ct))[^1].Step.Kind, (await _actions.ListStepRunsAsync(id, Ct))[^1].Fix));
+        using var json = JsonDocument.Parse((await new AgentRunRepository(_db).LatestAcceptanceReportAsync(id, cancellationToken: Ct))!);
+        var secrets = json.RootElement.GetProperty("gates").EnumerateArray().Single(g => g.GetProperty("kind").GetString() == "secrets");
+        var stored = Assert.Single(secrets.GetProperty("findings").EnumerateArray());
+        Assert.Equal(("generic-api-key", "high", "src/a.cs", 3, true), (stored.GetProperty("rule").GetString(), stored.GetProperty("severity").GetString(),
+            stored.GetProperty("path").GetString(), stored.GetProperty("line").GetInt32(), stored.GetProperty("blocking").GetBoolean()));
+    }
+
+    [Fact]
+    public async Task A_scanner_that_cannot_run_retries_the_step_instead_of_a_fix()
+    {
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync());
+        _scanners.Error = "semgrep exited with 2: no network";
+
+        Assert.Equal(AcceptanceRunResult.Error, await RunAcceptanceAsync());
+
+        var step = (await _actions.ListStepRunsAsync(id, Ct))[^1];
+        Assert.Equal((StepKind.Acceptance, StepRunStatus.Queued), (step.Step.Kind, step.Status));
+        Assert.Equal(0, (await _tasks.GetAsync(id, Ct))!.FixCount);
+        Assert.Empty(await _reports.ListAsync(id, Ct));
     }
 
     [Fact]
@@ -204,16 +238,18 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
     }
 
     [Fact]
-    public async Task Without_publish_pr_a_passed_acceptance_pushes_the_branch_and_ends_the_task_branch_ready()
+    public async Task Without_publish_pr_a_passed_acceptance_leaves_the_push_to_the_security_review()
     {
         var id = await TaskAtAcceptanceAsync(await ProjectAsync(publish: false));
 
         Assert.Equal(AcceptanceRunResult.Passed, await RunAcceptanceAsync());
 
+        // The security review is the last check of the change: it pushes the branch once it passes (AgentRunner).
         var task = (await _tasks.GetAsync(id, Ct))!;
-        Assert.Equal((FactoryTaskStatus.Done, TaskOutcome.BranchReady), (task.Status, task.Outcome));
-        var pushed = await _git.RunAsync(_root, ["--git-dir", _origin, "rev-parse", $"refs/heads/{task.Branch}"], Ct);
-        Assert.Equal(await _git.RunAsync(_root, ["--git-dir", Path.Combine(_root, "factory", "repos", $"{task.ProjectId}.git"), "rev-parse", $"refs/heads/{task.Branch}"], Ct), pushed);
+        Assert.Equal(FactoryTaskStatus.Running, task.Status);
+        Assert.Equal(StepKind.SecurityReview, (await _actions.ListStepRunsAsync(id, Ct))[^1].Step.Kind);
+        var pushed = await _git.TryRunAsync(_root, ["--git-dir", _origin, "rev-parse", "--verify", "--quiet", $"refs/heads/{task.Branch}"], Ct);
+        Assert.NotEqual(0, pushed.ExitCode);
     }
 
     [Fact]
@@ -328,4 +364,17 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
         await _git.RunAsync(seed, ["-c", "user.name=dev", "-c", "user.email=dev@example.com", "commit", "--quiet", "-m", "change"], Ct);
         await _git.RunAsync(seed, ["push", "--quiet", _origin, "main"], Ct);
     }
+}
+
+/// <summary>The security gates without containers: what a test sets, or a passed SAST gate.</summary>
+internal sealed class FakeScanners : ISecurityScanners
+{
+    public IReadOnlyList<GateResult>? Results { get; set; }
+
+    public string? Error { get; set; }
+
+    public Task<IReadOnlyList<GateResult>> RunAsync(TaskWorkspace workspace, string baseCommit, SecurityGates settings, CancellationToken cancellationToken = default) =>
+        Error is { } error
+            ? throw new ScannerException(error)
+            : Task.FromResult(Results ?? [new GateResult(GateKind.Sast, GateStatus.Passed, null, TimeSpan.Zero, "0 on changed lines.", [], [], [], [])]);
 }

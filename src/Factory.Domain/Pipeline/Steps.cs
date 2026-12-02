@@ -14,6 +14,12 @@ public enum StepKind
     Judge,
     Acceptance,
 
+    /// <summary>
+    /// The agent's security review of an accepted change, after the scanners of acceptance (ADR-0011, T-017): mandatory,
+    /// a failure goes to a fix like failed acceptance.
+    /// </summary>
+    SecurityReview,
+
     /// <summary>The commit message and pull request text, written by an agent before Publish PR; on only with it (ADR-0014).</summary>
     ReleaseNotes,
     Publish,
@@ -64,6 +70,7 @@ public sealed record StepRef
     public static readonly StepRef Critic = new(StepKind.Critic, null);
     public static readonly StepRef Judge = new(StepKind.Judge, null);
     public static readonly StepRef Acceptance = new(StepKind.Acceptance, null);
+    public static readonly StepRef SecurityReview = new(StepKind.SecurityReview, null);
     public static readonly StepRef ReleaseNotes = new(StepKind.ReleaseNotes, null);
     public static readonly StepRef Publish = new(StepKind.Publish, null);
 
@@ -85,7 +92,7 @@ public static class Stages
     {
         StepKind.Refinement or StepKind.Planning or StepKind.PlanApproval => Stage.Preparation,
         StepKind.Implement or StepKind.WriteTests or StepKind.Critic or StepKind.Judge => Stage.Production,
-        StepKind.Acceptance => Stage.Acceptance,
+        StepKind.Acceptance or StepKind.SecurityReview => Stage.Acceptance,
         StepKind.ReleaseNotes or StepKind.Publish => Stage.Release,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Custom steps carry their own stage."),
     };
@@ -115,9 +122,9 @@ public enum StepVerdict
     /// <summary>Judge could not pick a round.</summary>
     Undecided,
 
-    /// <summary>Acceptance and custom steps.</summary>
+    /// <summary>Acceptance, Security review and custom steps.</summary>
     Pass,
 
-    /// <summary>Acceptance and custom steps.</summary>
+    /// <summary>Acceptance, Security review and custom steps.</summary>
     Fail,
 }

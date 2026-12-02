@@ -19,7 +19,7 @@ namespace Factory.AgentRunner.Tests;
 public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetime
 {
     private static readonly Executor[] All = [Executor.Claude, Executor.Codex, Executor.Tool];
-    private static readonly StepRef[] AgentSteps = [Refinement, Planning, Implement, WriteTests, Critic, Judge, ReleaseNotes, Custom("x")];
+    private static readonly StepRef[] AgentSteps = [Refinement, Planning, Implement, WriteTests, Critic, Judge, SecurityReview, ReleaseNotes, Custom("x")];
 
     private string _root = null!;
     private NpgsqlDataSource _db = null!;
@@ -81,6 +81,9 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     [InlineData("judge", """{"verdict":"decided","preferred_round":99,"rationale":"r","learnings":[],"memory_cited":[]}""", StepVerdict.Undecided)]
     [InlineData("judge", """{"verdict":"decided","preferred_round":0,"rationale":"r","learnings":[],"memory_cited":[]}""", StepVerdict.Undecided)]
     [InlineData("custom:x", """{"verdict":"fail","summary":"s","details":"d","learnings":[],"memory_cited":[]}""", StepVerdict.Fail)]
+    [InlineData("security_review", """{"summary":"s","findings":[{"severity":"high","category":"injection","text":"t","file":"a.cs","line":3,"introduced":true,"fix":"f"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Fail)]
+    [InlineData("security_review", """{"summary":"s","findings":[{"severity":"critical","category":"injection","text":"t","file":"a.cs","line":3,"introduced":false,"fix":"f"},{"severity":"medium","category":"injection","text":"t","file":"a.cs","line":3,"introduced":true,"fix":"f"},{"severity":"low","category":"injection","text":"t","file":"a.cs","line":3,"introduced":true,"fix":"f"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Pass)]
+    [InlineData("security_review", """{"summary":"s","findings":[],"learnings":[],"memory_cited":[]}""", StepVerdict.Pass)]
     [InlineData("release_notes", """{"title":"REF-1: Add retries","changes":{"new":["Retry of webhooks"],"update":[],"fix":[],"remove":[],"refactor":[]},"notes":[],"learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
     public void Valid_answers_pass_the_schema_and_give_their_verdict(string step, string answer, StepVerdict verdict)
     {
@@ -227,6 +230,7 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         await RunToCriticAsync(task);
         await CompleteNextAsync(task, StepVerdict.Accept, """{"verdict":"accept","summary":"s","remarks":[],"learnings":[],"memory_cited":[]}""");
         await CompleteNextAsync(task, StepVerdict.Pass, """{"passed":true}""");
+        await CompleteNextAsync(task, StepVerdict.Pass, """{"summary":"s","findings":[],"learnings":[],"memory_cited":[]}""");
 
         var (claim, invocation, files) = await BuildNextAsync(task);
 
@@ -272,6 +276,9 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         Assert.Equal(["code-review"], BuiltinSkills.For(Critic).Select(s => s.Name));
         Assert.Equal(["code-review", "compare-rounds"], BuiltinSkills.For(Judge).Select(s => s.Name));
         Assert.Equal(["commit-and-pr"], BuiltinSkills.For(ReleaseNotes).Select(s => s.Name));
+        var security = Assert.Single(BuiltinSkills.For(SecurityReview));
+        Assert.Equal("security-review", security.Name);
+        Assert.Contains("stacks/dotnet.md", security.Files.Keys);
         Assert.Empty(BuiltinSkills.For(Custom("x")));
         Assert.DoesNotContain(BuiltinSkills.For(Critic, fix: true), s => s.Name == BuiltinSkills.AcceptanceFix);
     }
@@ -524,6 +531,67 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         Assert.Equal((Implement, 2), (claim.Step, claim.Fix!.Value));
         Assert.Contains("review.json", files);
         Assert.Contains("the fix broke paging", await ContextAsync(task, "review.json"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Security_review_blocks_on_the_profiles_severities_and_marks_the_findings()
+    {
+        var context = Context(SecurityReview, criticRound: 1);
+        var strict = context with
+        {
+            Profile = context.Profile with
+            {
+                Acceptance = context.Profile.Acceptance with
+                {
+                    Security = context.Profile.Acceptance.Security with
+                    {
+                        SecurityReview = context.Profile.Acceptance.Security.SecurityReview with { BlockOn = [Severity.Medium, Severity.High, Severity.Critical] },
+                    },
+                },
+            },
+        };
+        var answer = """{"summary":"s","findings":[{"severity":"medium","category":"web","text":"t","file":"a.ts","line":1,"introduced":true,"fix":"f"}],"learnings":[],"memory_cited":[]}""";
+
+        Assert.Equal(StepVerdict.Pass, _contracts.ReadVerdict(context, JsonDocument.Parse(answer).RootElement));
+        Assert.Equal(StepVerdict.Fail, _contracts.ReadVerdict(strict, JsonDocument.Parse(answer).RootElement));
+        var stored = JsonNode.Parse(answer)!.AsObject();
+        StepContracts.MarkBlocking(strict, stored);
+        Assert.True((bool)stored["findings"]![0]!["blocking"]!);
+    }
+
+    [Fact]
+    public void Security_review_sees_only_the_security_gates_of_the_acceptance_report()
+    {
+        var report = """{"passed":true,"gates":[{"kind":"unit","status":"passed"},{"kind":"secrets","status":"passed","findings":[{"rule":"r","known":true}]},{"kind":"sast","status":"passed"}]}""";
+
+        var gates = JsonNode.Parse(StepContracts.ScannerResults(report))!["gates"]!.AsArray();
+
+        Assert.Equal(["secrets", "sast"], gates.Select(g => (string?)g!["kind"]));
+        Assert.Empty(JsonNode.Parse(StepContracts.ScannerResults(null))!["gates"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task Security_review_reads_the_change_and_a_failed_one_sends_its_findings_to_the_fix()
+    {
+        var task = await TaskAsync();
+        await RunToCriticAsync(task);
+        await CompleteNextAsync(task, StepVerdict.Accept, """{"verdict":"accept","summary":"s","remarks":[],"learnings":[],"memory_cited":[]}""");
+        await CompleteNextAsync(task, StepVerdict.Pass, """{"passed":true}""");
+
+        var (claim, invocation, files) = await BuildNextAsync(task);
+        Assert.Equal(SecurityReview, claim.Step);
+        Assert.Equal(["task.md", "plan.json", "diff.patch", "scanners.json"], files);
+        Assert.Contains("scanners.json", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Contains(invocation.Skills!, s => s.Name == "security-review");
+
+        await CompleteClaimedAsync(claim, StepVerdict.Fail,
+            """{"summary":"s","findings":[{"severity":"high","category":"injection","text":"SQL built from the request","file":"retry.cs","line":1,"introduced":true,"fix":"parameters","blocking":true}],"learnings":[],"memory_cited":[]}""");
+
+        var (fix, _, fixFiles) = await BuildNextAsync(task);
+        Assert.Equal((Implement, 1), (fix.Step, fix.Fix!.Value));
+        Assert.Contains("security-review.json", fixFiles);
+        Assert.DoesNotContain("acceptance.json", fixFiles);
+        Assert.Contains("SQL built from the request", await ContextAsync(task, "security-review.json"), StringComparison.Ordinal);
     }
 
     [Fact]

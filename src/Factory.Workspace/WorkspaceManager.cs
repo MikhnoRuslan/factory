@@ -388,6 +388,27 @@ public sealed partial class WorkspaceManager
             ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--diff-filter=d", RequireCommit(from), "HEAD", "--", ".", $":(exclude){RunFolder}"],
             cancellationToken));
 
+    /// <summary>
+    /// Every path changed between <paramref name="from"/> and HEAD, deleted ones and both sides of a rename included:
+    /// what a policy on paths must see.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> TouchedPathsAsync(TaskWorkspace workspace, string from, CancellationToken cancellationToken = default) =>
+        [.. Paths(await _git.RunAsync(workspace.Path,
+            ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", RequireCommit(from), "HEAD", "--", ".", $":(exclude){RunFolder}"],
+            cancellationToken)).Distinct(StringComparer.Ordinal)];
+
+    /// <summary>A file's content at a commit, or null when the commit has no such file.</summary>
+    public async Task<string?> ReadAtAsync(TaskWorkspace workspace, string commit, string path, CancellationToken cancellationToken = default)
+    {
+        if (path.Length == 0 || path.StartsWith('-') || path.Contains(':', StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"'{path}' is not a repository path.", nameof(path));
+        }
+
+        var result = await _git.TryRunAsync(workspace.Path, ["show", $"{RequireCommit(commit)}:{path}"], cancellationToken);
+        return result.ExitCode == 0 ? result.Output : null;
+    }
+
     private static string[] Paths(string output) => output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>Fetches and returns the default branch's commit; the caller holds the repository lock.</summary>

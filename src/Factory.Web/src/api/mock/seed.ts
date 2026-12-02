@@ -352,7 +352,12 @@ export function seed(now: number) {
         { kind: 'sast', name: 'SAST', group: 'security', status: 'pass', durationSec: 41, detail: '0 findings' },
         { kind: 'secrets', name: 'Secrets', group: 'security', status: 'pass', durationSec: 3, detail: '0 findings' },
         { kind: 'sca', name: 'Dependency scan (SCA)', group: 'security', status: 'pass', durationSec: 22, detail: '0 vulnerable packages' },
-        { kind: 'security_review', name: 'Codex security review', group: 'security', status: 'pass', durationSec: 75, detail: '1 low, nothing blocking' },
+        {
+          kind: 'security_review', name: 'Security review', group: 'security', status: 'pass', durationSec: 75, detail: '1 low, nothing blocking',
+          findings: [
+            { rule: 'sensitive_data', severity: 'low', message: 'The cache key with the account id is written to the debug log.', file: 'src/Currencies/CurrencyCache.cs', line: 52, blocking: false, known: false },
+          ],
+        },
         { kind: 'policies', name: 'Project policies', group: 'security', status: 'pass', durationSec: 2, detail: 'forbidden paths untouched' },
       ],
       newLineCoverage: 91.2,
