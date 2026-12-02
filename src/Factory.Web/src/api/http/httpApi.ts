@@ -3,6 +3,7 @@ import { FactoryApiError, type ApiErrorCode, type ErrorParams } from '../errors'
 import type {
   AcceptanceReport,
   DailyStat,
+  EvalCaseStory,
   EvalRun,
   FactoryApi,
   Limits,
@@ -191,6 +192,10 @@ export class HttpFactoryApi implements FactoryApi {
 
   cancelEvalRun(id: string) {
     return this.request<void>('POST', `/evals/${encodeURIComponent(id)}/cancel`)
+  }
+
+  getEvalCaseStory(runId: string, caseId: string) {
+    return this.get<EvalCaseStory>(`/evals/${encodeURIComponent(runId)}/cases/${encodeURIComponent(caseId)}`)
   }
 
   // ---------- not served yet: daily statistics ----------

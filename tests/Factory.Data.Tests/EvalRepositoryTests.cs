@@ -41,7 +41,7 @@ public sealed class EvalRepositoryTests(PostgresFixture postgres) : DatabaseTest
 
         await evals.StartCaseAsync(pending[0].Id, task.Id, Ct);
         Assert.Equal(task.Id, (await evals.UnfinishedAsync(runId, Ct))[0].TaskId);
-        await evals.FinishCaseAsync(pending[0].Id, new EvalMeasurement(EvalActual.Pr, true, true, false, true, 1200, 300), Ct);
+        await evals.FinishCaseAsync(pending[0].Id, new EvalMeasurement(EvalActual.Pr, true, true, false, true, 1200, 300, DetailsJson: """{"scope_violations":["a.cs"]}"""), Ct);
         await evals.FinishCaseAsync(pending[1].Id, new EvalMeasurement(EvalActual.Error, null, null, null, null, 0, 0, "boom"), Ct);
         await evals.FinishRunAsync(runId, null, Ct);
 
@@ -53,6 +53,9 @@ public sealed class EvalRepositoryTests(PostgresFixture postgres) : DatabaseTest
         Assert.Equal((EvalCaseStatus.Done, EvalActual.Pr, task.Id, true, true, false, true, 1200L, 300),
             (done.Status, done.Actual, done.TaskId, done.HiddenTestsPassed, done.OldTestsPassed, done.GatesPassed, done.MustNotChangeKept, done.Tokens, done.Seconds));
         Assert.Equal((EvalCaseStatus.Error, "boom"), (run.Cases[1].Status, run.Cases[1].Error));
+        Assert.Contains("a.cs", (await evals.GetCaseAsync(runId, done.CaseId, Ct))!.DetailsJson, StringComparison.Ordinal);
+        Assert.Null((await evals.GetCaseAsync(runId, run.Cases[1].CaseId, Ct))!.DetailsJson);
+        Assert.Null(await evals.GetCaseAsync(runId, "no-such-case", Ct));
         Assert.Equal(runId, project.EvalRunId);
 
         // The next run may start now.

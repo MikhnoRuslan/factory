@@ -40,6 +40,7 @@ public static class EvalEndpoints
             (await evals.ListAsync(Runs, ct)).Select(ToDto).ToList());
         api.MapPost("/evals", StartAsync);
         api.MapPost("/evals/{id}/cancel", CancelAsync);
+        api.MapGet("/evals/{id}/cases/{caseId}", EvalStoryViews.StoryAsync);
     }
 
     private static async Task<IResult> CancelAsync(string id, EvalHarness harness, EvalRepository evals, CancellationToken cancellationToken)

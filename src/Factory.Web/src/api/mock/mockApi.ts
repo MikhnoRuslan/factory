@@ -28,6 +28,7 @@ import type {
 } from '../types'
 import { defaultProfile, seed } from './seed'
 import { memorySeed } from './memorySeed'
+import { evalCaseStory } from './evalStory'
 import { projectNameError } from '../../domain/project'
 import { FACT_MAX, validateMemoryFact, validateProfile } from '../../domain/validation'
 import { FactoryApiError } from '../errors'
@@ -509,6 +510,14 @@ export class MockFactoryApi implements FactoryApi {
       this.emit({ type: 'eval_updated', runId: run.id })
     }, this.agentDelay * 1.5)
     return clone(run)
+  }
+
+  async getEvalCaseStory(runId: string, caseId: string) {
+    const run = this.evalRuns.find((r) => r.id === runId)
+    if (!run) throw new FactoryApiError('eval_unknown', { id: runId })
+    const result = run.cases.find((c) => c.caseId === caseId)
+    if (!result) throw new FactoryApiError('eval_case_unknown', { id: caseId })
+    return evalCaseStory(run.id, result)
   }
 
   async cancelEvalRun(id: string) {
