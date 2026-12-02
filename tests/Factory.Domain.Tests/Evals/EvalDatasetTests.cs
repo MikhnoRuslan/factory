@@ -62,6 +62,11 @@ public sealed class EvalDatasetTests
         {
             Assert.All(Directory.GetDirectories(Path.Combine(folder, "mutants")), mutant => Assert.NotEmpty(Files(mutant)));
         }
+
+        if (evalCase.Memory is { } memory)
+        {
+            Assert.True(File.Exists(Path.Combine(folder, memory)), $"no {memory} next to case.yaml");
+        }
     }
 
     [Fact]
@@ -124,6 +129,7 @@ public sealed class EvalDatasetTests
     [InlineData("id: \"bugfix-901\\n\"\ncategory: bugfix\nproject: p\ntitle: t\ndescription: d\nexpected_outcome: pr", "id")]
     [InlineData("id: unclear-901\ncategory: unclear\nproject: p\ntitle: t\ndescription: d\nexpected_outcome: question\noracle_answers: [null]", "oracle_answers[0]")]
     [InlineData("id: bugfix-901\ncategory: bugfix\nproject: p\ntitle: t\ndescription: d\nexpected_outcome: pr\nmust_not_change: [\"\"]", "must_not_change")]
+    [InlineData("id: bugfix-901\ncategory: bugfix\nproject: p\ntitle: t\ndescription: d\nexpected_outcome: pr\nmemory: memory.yaml", "memory")]
     public void A_malformed_case_says_what_is_wrong(string yaml, string mentioned)
     {
         var (evalCase, errors) = EvalCaseFormat.Parse(yaml);

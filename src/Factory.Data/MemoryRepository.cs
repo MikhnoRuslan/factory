@@ -235,6 +235,8 @@ public sealed class MemoryRepository(NpgsqlDataSource dataSource)
             """
             SELECT t.id FROM tasks t
             WHERE t.status = ANY(@terminal) AND NOT EXISTS (SELECT 1 FROM memory_harvests h WHERE h.task_id = t.id)
+              -- Tasks of eval runs teach the factory nothing (ADR-0016).
+              AND t.project_id IN (SELECT id FROM projects WHERE eval_run_id IS NULL)
             ORDER BY t.finished_at NULLS FIRST, t.id LIMIT @limit
             """);
         command.Parameters.AddWithValue("terminal", Terminal);
@@ -268,6 +270,7 @@ public sealed class MemoryRepository(NpgsqlDataSource dataSource)
             SELECT t.id FROM tasks t
             WHERE t.status = ANY(@terminal)
               AND EXISTS (SELECT 1 FROM memory_candidates c WHERE c.task_id = t.id AND c.status = 'pending')
+              AND t.project_id IN (SELECT id FROM projects WHERE eval_run_id IS NULL)
             ORDER BY t.finished_at NULLS FIRST, t.id LIMIT @limit
             """);
         command.Parameters.AddWithValue("terminal", Terminal);

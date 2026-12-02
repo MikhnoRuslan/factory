@@ -3,7 +3,7 @@ import type { evals as en } from '../en/evals'
 
 export const evals: Messages<typeof en> = {
   title: 'Evals',
-  subtitle: 'датасет v1 · 24 кейса · прогон тратит лимит подписок',
+  subtitle: 'датасет v1 · 26 кейсов · прогон тратит лимит подписок',
   start: 'Запустить прогон',
   inProgress: 'Прогон идёт…',
   started: 'Прогон запущен',
@@ -35,6 +35,7 @@ export const evals: Messages<typeof en> = {
     expected: 'Ожидалось',
     actual: 'Получено',
     hiddenTests: 'Скрытые тесты',
+    checks: 'Проверки',
     result: 'Итог',
     before: 'Было',
     tokens: 'Токены',
@@ -46,6 +47,8 @@ export const evals: Messages<typeof en> = {
   fixed: 'исправлен',
   hiddenPassed: 'прошли',
   hiddenFailed: 'упали',
+  runFailed: 'сбой',
+  check: { oldTests: 'тесты', gates: 'гейты', scope: 'границы' },
   category: {
     bugfix: 'bugfix',
     feature: 'feature',

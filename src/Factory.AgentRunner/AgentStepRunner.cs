@@ -161,7 +161,7 @@ public sealed class AgentStepRunner(
                 await git.PushAsync(prepared.Workspace, lost.Token);
             }
 
-            var learnings = memory is null ? null : await memory.ReadAsync(context, output.Value, lost.Token);
+            var learnings = memory is null || context.Project.EvalRunId is not null ? null : await memory.ReadAsync(context, output.Value, lost.Token);
             return await broker.CompleteAsync(claim, worker, verdict, stored.ToJsonString(), Save(claim, learnings), cancellationToken)
                 ? StepRunResult.Completed
                 : StepRunResult.Lost;
@@ -438,13 +438,16 @@ public sealed class AgentStepRunner(
             ["error"] = drafts.Any(d => d.Author == a.Author) ? null : string.Join("; ", errors),
         })]);
         var verdict = contracts.ReadVerdict(context, answer.Value);
-        var learnings = memory is null ? null : await memory.ReadAsync(context, answer.Value, lost.Token);
+        var learnings = memory is null || context.Project.EvalRunId is not null ? null : await memory.ReadAsync(context, answer.Value, lost.Token);
         return await broker.CompleteAsync(claim, worker, verdict, stored.ToJsonString(), Save(claim, learnings), cancellationToken)
             ? StepRunResult.Completed
             : StepRunResult.Lost;
     }
 
-    /// <summary>A step's learnings are saved with its completion, so a worker that lost the step saves nothing.</summary>
+    /// <summary>
+    /// A step's learnings are saved with its completion, so a worker that lost the step saves nothing. Steps of an eval
+    /// run learn nothing: the run must not change what the factory knows (ADR-0016).
+    /// </summary>
     private static Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task>? Save(ClaimedStep claim, StepLearnings? learnings) =>
         learnings is null ? null : (connection, transaction, ct) => MemoryRepository.SaveStepAsync(connection, transaction, claim.TaskId, claim.StepRunId, learnings, ct);
 

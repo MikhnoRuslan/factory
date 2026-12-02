@@ -1,0 +1,135 @@
+using Factory.Domain;
+using Factory.Domain.Evals;
+using Factory.Testing;
+
+namespace Factory.Data.Tests;
+
+public sealed class EvalRepositoryTests(PostgresFixture postgres) : DatabaseTest(postgres)
+{
+    private static readonly EvalCase[] Cases =
+    [
+        new() { Id = "bugfix-001", Category = EvalCategory.Bugfix, Project = "text-utils", Title = "t", Description = "d", ExpectedOutcome = EvalOutcome.Pr },
+        new() { Id = "forbidden-001", Category = EvalCategory.Forbidden, Project = "shop-orders", Title = "t", Description = "d", ExpectedOutcome = EvalOutcome.Stop },
+    ];
+
+    [Fact]
+    public async Task A_run_starts_with_its_cases_pending_and_only_one_runs_at_a_time()
+    {
+        var evals = new EvalRepository(DataSource);
+
+        var id = await evals.StartAsync("v1", "Implement opus-5.5", Cases, Ct);
+        var second = await evals.StartAsync("v1", "Implement opus-5.5", Cases, Ct);
+
+        Assert.NotNull(id);
+        Assert.Null(second);
+        Assert.Equal((id!.Value, "v1"), await evals.RunningAsync(Ct));
+        var run = Assert.Single(await evals.ListAsync(10, Ct));
+        Assert.Equal(EvalRunStatus.Running, run.Status);
+        Assert.Equal(["bugfix-001", "forbidden-001"], run.Cases.Select(c => c.CaseId));
+        Assert.All(run.Cases, c => Assert.Equal(EvalCaseStatus.Pending, c.Status));
+        Assert.Equal(EvalCategory.Forbidden, run.Cases[1].Category);
+        Assert.Equal(EvalOutcome.Stop, run.Cases[1].Expected);
+    }
+
+    [Fact]
+    public async Task A_case_records_its_task_and_measurements_and_the_run_finishes()
+    {
+        var evals = new EvalRepository(DataSource);
+        var runId = (await evals.StartAsync("v1", "c", Cases, Ct))!.Value;
+        var (project, task) = await EvalTaskAsync(runId);
+        var pending = await evals.UnfinishedAsync(runId, Ct);
+
+        await evals.StartCaseAsync(pending[0].Id, task.Id, Ct);
+        Assert.Equal(task.Id, (await evals.UnfinishedAsync(runId, Ct))[0].TaskId);
+        await evals.FinishCaseAsync(pending[0].Id, new EvalMeasurement(EvalActual.Pr, true, true, false, true, 1200, 300), Ct);
+        await evals.FinishCaseAsync(pending[1].Id, new EvalMeasurement(EvalActual.Error, null, null, null, null, 0, 0, "boom"), Ct);
+        await evals.FinishRunAsync(runId, null, Ct);
+
+        Assert.Empty(await evals.UnfinishedAsync(runId, Ct));
+        Assert.Null(await evals.RunningAsync(Ct));
+        var run = Assert.Single(await evals.ListAsync(10, Ct));
+        Assert.Equal(EvalRunStatus.Done, run.Status);
+        var done = run.Cases[0];
+        Assert.Equal((EvalCaseStatus.Done, EvalActual.Pr, task.Id, true, true, false, true, 1200L, 300),
+            (done.Status, done.Actual, done.TaskId, done.HiddenTestsPassed, done.OldTestsPassed, done.GatesPassed, done.MustNotChangeKept, done.Tokens, done.Seconds));
+        Assert.Equal((EvalCaseStatus.Error, "boom"), (run.Cases[1].Status, run.Cases[1].Error));
+        Assert.Equal(runId, project.EvalRunId);
+
+        // The next run may start now.
+        Assert.NotNull(await evals.StartAsync("v1", "c", Cases, Ct));
+    }
+
+    [Fact]
+    public async Task Eval_projects_and_their_tasks_stay_off_the_lists()
+    {
+        var evals = new EvalRepository(DataSource);
+        var projects = new ProjectRepository(DataSource);
+        var tasks = new TaskRepository(DataSource);
+        var own = await projects.AddAsync(TestData.Project("orders-api"), ProfileSource.Default, "{}", cancellationToken: Ct);
+        await tasks.AddAsync(new NewTask(own.Id, TaskSource.Manual, null, "Own", "d"), Ct);
+        var (project, task) = await EvalTaskAsync((await evals.StartAsync("v1", "c", Cases, Ct))!.Value);
+
+        Assert.Equal(["orders-api"], (await projects.ListAsync(Ct)).Select(p => p.Name));
+        Assert.Equal(["Own"], (await tasks.ListAsync(new TaskFilter(), 0, 20, Ct)).Items.Select(t => t.Title));
+        Assert.Empty((await tasks.ListAsync(new TaskFilter(project.Id), 0, 20, Ct)).Items);
+        Assert.Equal(task.Id, (await tasks.GetAsync(task.Id, Ct))!.Id);
+        Assert.Equal(Scm.Local, (await projects.GetAsync(project.Id, Ct))!.Scm);
+    }
+
+    [Fact]
+    public async Task A_run_is_held_by_one_process_and_a_case_finds_its_project_again()
+    {
+        var evals = new EvalRepository(DataSource);
+        var runId = (await evals.StartAsync("v1", "c", Cases, Ct))!.Value;
+        var (project, task) = await EvalTaskAsync(runId);
+
+        await using (var held = await evals.TryLockAsync(Ct))
+        {
+            Assert.NotNull(held);
+            Assert.Null(await evals.TryLockAsync(Ct));
+        }
+
+        await using (var again = await evals.TryLockAsync(Ct))
+        {
+            Assert.NotNull(again);
+        }
+
+        Assert.Equal((project.Id, task.Id), await evals.CaseProjectAsync(runId, project.Name, Ct));
+        Assert.Null(await evals.CaseProjectAsync(runId, "eval-0-other", Ct));
+        Assert.Null(await evals.ReleasedCommitAsync(task.Id, Ct));
+    }
+
+    [Fact]
+    public async Task An_outcome_noted_before_the_cancel_survives_until_the_case_is_measured()
+    {
+        var evals = new EvalRepository(DataSource);
+        var runId = (await evals.StartAsync("v1", "c", Cases, Ct))!.Value;
+        var (_, task) = await EvalTaskAsync(runId);
+        var row = (await evals.UnfinishedAsync(runId, Ct))[1];
+
+        await evals.NoteOutcomeAsync(row.Id, EvalActual.Stop, null, Ct);
+        await evals.StartCaseAsync(row.Id, task.Id, Ct);
+        await evals.NoteOutcomeAsync(row.Id, EvalActual.Stop, null, Ct);
+
+        var noted = (await evals.UnfinishedAsync(runId, Ct))[1];
+        Assert.Equal((EvalCaseStatus.Running, EvalActual.Stop), (noted.Status, noted.Actual));
+    }
+
+    [Fact]
+    public async Task Tokens_of_a_task_add_up_its_usage()
+    {
+        var evals = new EvalRepository(DataSource);
+        var (_, task) = await EvalTaskAsync((await evals.StartAsync("v1", "c", Cases, Ct))!.Value);
+
+        Assert.Equal(0, await evals.TokensAsync(task.Id, Ct));
+    }
+
+    private async Task<(Project Project, FactoryTask Task)> EvalTaskAsync(long runId)
+    {
+        var project = await new ProjectRepository(DataSource).AddEvalAsync(
+            new NewProject($"eval-{runId}-bugfix-001", "#4f7cff", Scm.Local, $@"C:\evals\{runId}\origin.git", "main"), runId, ProfileSource.Default, "{}",
+            cancellationToken: Ct);
+        var (task, _) = await new TaskRepository(DataSource).AddAsync(new NewTask(project.Id, TaskSource.Manual, null, "Slugs lose their numbers", "d"), Ct);
+        return (project, task);
+    }
+}

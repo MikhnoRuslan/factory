@@ -97,6 +97,7 @@ public static class ScmServiceCollectionExtensions
         services.AddSingleton<GitHubScmProvider>();
         services.AddSingleton<IScmProvider>(provider => provider.GetRequiredService<GitHubScmProvider>());
         services.AddSingleton<IIssueTracker>(provider => provider.GetRequiredService<GitHubScmProvider>());
+        services.AddSingleton<IScmProvider, LocalScmProvider>();
         services.AddSingleton<IGitCredentials, ScmGitCredentials>();
         services.AddSingleton<ScmGateway>();
         return services;

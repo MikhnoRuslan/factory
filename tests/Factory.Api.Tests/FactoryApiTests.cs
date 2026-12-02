@@ -323,6 +323,37 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
     }
 
     [Fact]
+    public async Task Eval_run_starts_once_at_a_time_and_is_announced_live()
+    {
+        var announced = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var hub = new HubConnectionBuilder()
+            .WithUrl(new Uri(_client.BaseAddress!, "/api/live"), options => options.HttpMessageHandlerFactory = _ => _app.Server.CreateHandler())
+            .Build();
+        hub.On<JsonElement>("event", e =>
+        {
+            if (e.GetProperty("type").GetString() == "eval_updated")
+            {
+                announced.TrySetResult(e.GetProperty("runId").GetString()!);
+            }
+        });
+        await hub.StartAsync(Ct);
+        Assert.Empty((await GetJsonAsync("/api/evals")).EnumerateArray());
+
+        var started = await _client.PostAsync(new Uri("/api/evals", UriKind.Relative), null, Ct);
+        var again = await _client.PostAsync(new Uri("/api/evals", UriKind.Relative), null, Ct);
+
+        Assert.Equal(HttpStatusCode.Created, started.StatusCode);
+        var run = await started.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.Equal(("v1", "running", 26, 0), (run.GetProperty("datasetVersion").GetString(), run.GetProperty("status").GetString(),
+            run.GetProperty("total").GetInt32(), run.GetProperty("cases").GetArrayLength()));
+        Assert.StartsWith("Implement ", run.GetProperty("config").GetString(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        Assert.Equal("eval_running", (await again.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("code").GetString());
+        Assert.Equal(run.GetProperty("id").GetString(), await announced.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct));
+        Assert.Single((await GetJsonAsync("/api/evals")).EnumerateArray());
+    }
+
+    [Fact]
     public async Task Stop_shows_each_round_with_its_diff_and_the_human_takes_one()
     {
         var projectId = (await CreateProjectAsync()).GetProperty("id").GetString()!;

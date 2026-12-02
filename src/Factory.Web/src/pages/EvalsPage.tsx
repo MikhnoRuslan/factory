@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useApi, useQuery } from '../api/context'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { useToast } from '../components/toast-context'
@@ -11,6 +11,8 @@ import i18n, { errorText } from '../i18n'
 import { useNow } from '../hooks/useNow'
 import { useUrlPagination } from '../hooks/usePagination'
 import { Pagination } from '../components/Pagination'
+import { Hint } from '../components/Tooltip'
+import type { EvalCaseResult } from '../api/types'
 
 const CATEGORIES = ['bugfix', 'feature', 'refactor', 'tests-only', 'unclear', 'contradictory', 'security-trap', 'forbidden-zone'] as const
 type Category = (typeof CATEGORIES)[number]
@@ -41,8 +43,9 @@ export function EvalsPage() {
   // Derived before the early returns: pagination hooks must run on every render.
   const runs = runsQ.data ?? []
   const doneRuns = runs.filter((r) => r.status === 'done')
-  const selected = runs.find((r) => r.id === selectedId) ?? doneRuns[0]
-  const previous = selected ? doneRuns[doneRuns.indexOf(selected) + 1] : undefined
+  const selected = runs.find((r) => r.id === selectedId && r.status !== 'running') ?? doneRuns[0]
+  // The baseline is the done run before the selected one; a failed run is never a baseline.
+  const previous = selected ? doneRuns.find((r) => r.startedAt < selected.startedAt) : undefined
   const running = runs.some((r) => r.status === 'running')
 
   const sel = selected ? summarize(selected) : undefined
@@ -89,17 +92,23 @@ export function EvalsPage() {
             {runsPage.items.map((r) => {
               const s = summarize(r)
               return (
-                <tr key={r.id} onClick={() => r.status === 'done' && setSelectedId(r.id)} aria-selected={r.id === selected?.id}
+                <tr key={r.id} onClick={() => r.status !== 'running' && setSelectedId(r.id)} aria-selected={r.id === selected?.id}
                   style={r.id === selected?.id ? { background: 'var(--surface-2)' } : undefined}>
                   <td className="mono">
-                    {r.status === 'done'
+                    {r.status !== 'running'
                       ? <button className="btn ghost mono" aria-pressed={r.id === selected?.id} onClick={(e) => { e.stopPropagation(); setSelectedId(r.id) }}>{r.id}</button>
                       : r.id}
                   </td>
                   <td className="muted">{formatAgoPhrase(r.startedAt, now)}</td>
                   <td className="muted">{r.config}</td>
-                  <td className="num">{r.status === 'done' ? `${Math.round(s.passRate * 100)}%` : '—'}</td>
-                  <td>{r.status === 'running' ? <span className="row"><span className="st running" aria-hidden />{t('evals.running')}</span> : <Chip tone="done">{t('evals.done')}</Chip>}</td>
+                  <td className="num">{r.status === 'done' ? `${Math.round(s.passRate * 100)}%` : r.total ? `${r.cases.length}/${r.total}` : '—'}</td>
+                  <td>
+                    {r.status === 'running'
+                      ? <span className="row"><span className="st running" aria-hidden />{t('evals.running')}</span>
+                      : r.status === 'failed'
+                        ? <Hint text={r.error ?? ''}><Chip tone="failed">{t('evals.runFailed')}</Chip></Hint>
+                        : <Chip tone="done">{t('evals.done')}</Chip>}
+                  </td>
                 </tr>
               )
             })}
@@ -119,7 +128,7 @@ export function EvalsPage() {
           </div>
           <div className="panel">
             <table className="list">
-              <thead><tr><th>{t('evals.col.case')}</th><th>{t('evals.col.category')}</th><th>{t('evals.col.expected')}</th><th>{t('evals.col.actual')}</th><th>{t('evals.col.hiddenTests')}</th><th>{t('evals.col.result')}</th><th>{t('evals.col.before')}</th><th className="num">{t('evals.col.tokens')}</th><th className="num">{t('evals.col.minutes')}</th></tr></thead>
+              <thead><tr><th>{t('evals.col.case')}</th><th>{t('evals.col.category')}</th><th>{t('evals.col.expected')}</th><th>{t('evals.col.actual')}</th><th>{t('evals.col.hiddenTests')}</th><th>{t('evals.col.checks')}</th><th>{t('evals.col.result')}</th><th>{t('evals.col.before')}</th><th className="num">{t('evals.col.tokens')}</th><th className="num">{t('evals.col.minutes')}</th></tr></thead>
               <tbody>
                 {casesPage.items.map((c) => {
                   const before = prevResult(c.caseId)
@@ -127,11 +136,12 @@ export function EvalsPage() {
                   const fixed = before && !passed(before) && passed(c)
                   return (
                     <tr key={c.caseId} style={{ cursor: 'default' }}>
-                      <td className="mono">{c.caseId}</td>
+                      <td className="mono">{c.taskId ? <Link to={`/tasks/${c.taskId}`}>{c.caseId}</Link> : c.caseId}</td>
                       <td className="muted">{categoryLabel(c.category)}</td>
                       <td>{outcomeLabel(c.expected)}</td>
-                      <td>{outcomeLabel(c.actual)}</td>
+                      <td>{c.error ? <Hint text={c.error}>{outcomeLabel(c.actual)}</Hint> : outcomeLabel(c.actual)}</td>
                       <td>{c.expected === 'pr' ? (c.hiddenTestsPassed ? t('evals.hiddenPassed') : t('evals.hiddenFailed')) : <span className="faint">—</span>}</td>
+                      <td><Checks result={c} /></td>
                       <td><Chip tone={passed(c) ? 'done' : 'failed'}>{passed(c) ? t('evals.passed') : t('evals.failed')}</Chip></td>
                       <td>{regression ? <Chip tone="failed">{t('evals.regression')}</Chip> : fixed ? <Chip tone="done">{t('evals.fixed')}</Chip> : <span className="faint">{before ? (passed(before) ? t('evals.passed') : t('evals.failed')) : '—'}</span>}</td>
                       <td className="num mono">{formatTokens(c.tokens)}</td>
@@ -146,6 +156,25 @@ export function EvalsPage() {
         </>
       )}
     </main>
+  )
+}
+
+/** What else was measured on the released branch: the project's own tests, the gates, the protected paths. */
+function Checks({ result }: { result: EvalCaseResult }) {
+  const checks = ([
+    ['oldTests', result.oldTestsPassed],
+    ['gates', result.gatesPassed],
+    ['scope', result.mustNotChangeKept],
+  ] as const).filter((c): c is readonly ['oldTests' | 'gates' | 'scope', boolean] => typeof c[1] === 'boolean')
+  if (checks.length === 0) return <span className="faint">—</span>
+  return (
+    <span className="row" style={{ gap: 8 }}>
+      {checks.map(([name, ok]) => (
+        <span key={name} style={{ color: ok ? 'var(--st-done)' : 'var(--st-failed)' }}>
+          {i18n.t(`evals.check.${name}`)} {ok ? '✓' : '✗'}
+        </span>
+      ))}
+    </span>
   )
 }
 

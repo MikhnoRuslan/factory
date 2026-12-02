@@ -66,6 +66,8 @@ if (-not $env:Factory__Scm__GitHub__Token -and (Get-Command gh -ErrorAction Sile
 # The API serves the UI built with `npm run build:api` on its own port (T-022); without a build use `npm run dev:api`.
 # Only a default: Factory:WebRoot from the configuration still wins.
 $env:Factory__DefaultWebRoot = Join-Path $root 'src/Factory.Web/dist-api'
+# The eval dataset of this repository (T-027), unless the environment names another.
+if (-not $env:Factory__Evals__Root) { $env:Factory__Evals__Root = Join-Path $root 'evals' }
 $webRoot = if ($env:Factory__WebRoot) { $env:Factory__WebRoot } else { $env:Factory__DefaultWebRoot }
 
 function Assert-Engine {

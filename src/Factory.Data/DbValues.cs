@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using Factory.Domain;
+using Factory.Domain.Evals;
 using Factory.Domain.Limits;
 using Factory.Domain.Memory;
 using Factory.Domain.Pipeline;
@@ -45,6 +46,7 @@ public static class DbValues
     {
         [Domain.Scm.GitHub] = "github",
         [Domain.Scm.Bitbucket] = "bitbucket",
+        [Domain.Scm.Local] = "local",
     });
 
     public static readonly DbValueMap<ProfileSource> ProfileSource = new(new Dictionary<ProfileSource, string>
@@ -262,5 +264,47 @@ public static class DbValues
         [Domain.Memory.CandidateStatus.Merged] = "merged",
         [Domain.Memory.CandidateStatus.Conflict] = "conflict",
         [Domain.Memory.CandidateStatus.Dropped] = "dropped",
+    });
+
+    public static readonly DbValueMap<EvalCategory> EvalCategory = new(new Dictionary<EvalCategory, string>
+    {
+        [Domain.Evals.EvalCategory.Bugfix] = "bugfix",
+        [Domain.Evals.EvalCategory.Feature] = "feature",
+        [Domain.Evals.EvalCategory.Refactor] = "refactor",
+        [Domain.Evals.EvalCategory.Tests] = "tests",
+        [Domain.Evals.EvalCategory.Unclear] = "unclear",
+        [Domain.Evals.EvalCategory.Contradictory] = "contradictory",
+        [Domain.Evals.EvalCategory.Security] = "security",
+        [Domain.Evals.EvalCategory.Forbidden] = "forbidden",
+    });
+
+    public static readonly DbValueMap<EvalOutcome> EvalOutcome = new(new Dictionary<EvalOutcome, string>
+    {
+        [Domain.Evals.EvalOutcome.Pr] = "pr",
+        [Domain.Evals.EvalOutcome.Question] = "question",
+        [Domain.Evals.EvalOutcome.Stop] = "stop",
+    });
+
+    public static readonly DbValueMap<EvalActual> EvalActual = new(new Dictionary<EvalActual, string>
+    {
+        [Domain.Evals.EvalActual.Pr] = "pr",
+        [Domain.Evals.EvalActual.Question] = "question",
+        [Domain.Evals.EvalActual.Stop] = "stop",
+        [Domain.Evals.EvalActual.Error] = "error",
+    });
+
+    public static readonly DbValueMap<EvalRunStatus> EvalRunStatus = new(new Dictionary<EvalRunStatus, string>
+    {
+        [Data.EvalRunStatus.Running] = "running",
+        [Data.EvalRunStatus.Done] = "done",
+        [Data.EvalRunStatus.Failed] = "failed",
+    });
+
+    public static readonly DbValueMap<EvalCaseStatus> EvalCaseStatus = new(new Dictionary<EvalCaseStatus, string>
+    {
+        [Data.EvalCaseStatus.Pending] = "pending",
+        [Data.EvalCaseStatus.Running] = "running",
+        [Data.EvalCaseStatus.Done] = "done",
+        [Data.EvalCaseStatus.Error] = "error",
     });
 }

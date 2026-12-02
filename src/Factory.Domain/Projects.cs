@@ -7,6 +7,9 @@ public enum Scm
     [JsonStringEnumMemberName("github")]
     GitHub,
     Bitbucket,
+
+    /// <summary>A bare repository on this machine; publishing records a local pull request (eval runs, T-027).</summary>
+    Local,
 }
 
 public sealed record Project(
@@ -17,7 +20,11 @@ public sealed record Project(
     string RepoUrl,
     string DefaultBranch,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt)
+{
+    /// <summary>The eval run this project was made for: hidden from the screens, with memory that starts empty and learns nothing.</summary>
+    public long? EvalRunId { get; init; }
+}
 
 public sealed record NewProject(string Name, string Color, Scm Scm, string RepoUrl, string DefaultBranch);
 

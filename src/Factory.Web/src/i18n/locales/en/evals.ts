@@ -1,7 +1,7 @@
 // Strings of the evals area.
 export const evals = {
   title: 'Evals',
-  subtitle: 'dataset v1 · 24 cases · a run uses subscription limits',
+  subtitle: 'dataset v1 · 26 cases · a run uses subscription limits',
   start: 'Start run',
   inProgress: 'Run in progress…',
   started: 'Run started',
@@ -33,6 +33,7 @@ export const evals = {
     expected: 'Expected',
     actual: 'Actual',
     hiddenTests: 'Hidden tests',
+    checks: 'Checks',
     result: 'Result',
     before: 'Before',
     tokens: 'Tokens',
@@ -44,6 +45,8 @@ export const evals = {
   fixed: 'fixed',
   hiddenPassed: 'passed',
   hiddenFailed: 'failed',
+  runFailed: 'failed',
+  check: { oldTests: 'tests', gates: 'gates', scope: 'scope' },
   category: {
     bugfix: 'bugfix',
     feature: 'feature',

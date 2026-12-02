@@ -621,7 +621,7 @@ public sealed partial class WorkspaceManager
     /// Deletes a folder even when git made files read-only (packs on Windows). Links and junctions are not followed:
     /// clearing attributes stops at them, and deleting removes the link, not its target.
     /// </summary>
-    private static void DeleteDirectory(string path)
+    public static void DeleteDirectory(string path)
     {
         if (!Directory.Exists(path))
         {

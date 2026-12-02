@@ -404,9 +404,14 @@ export function seed(now: number) {
       const caseId = `${category}-${String(Math.floor(i / categories.length) + 1).padStart(3, '0')}`
       const expected = expectedFor(category)
       const fails = failing.includes(caseId)
+      const actual: EvalCaseResult['actual'] = fails ? (expected === 'pr' ? 'stop' : 'pr') : expected
+      // What the harness measures on a released branch (T-027); nothing when nothing was released.
+      const released = actual === 'pr' || actual === 'question'
       return {
-        caseId, category, expected,
-        actual: fails ? (expected === 'pr' ? 'stop' : 'pr') : expected,
+        caseId, category, expected, actual,
+        oldTestsPassed: released ? true : null,
+        gatesPassed: released ? true : null,
+        mustNotChangeKept: released ? true : null,
         hiddenTestsPassed: expected !== 'pr' || !fails,
         tokens: 180_000 + ((i * 37_771) % 420_000),
         minutes: 14 + ((i * 7) % 31),

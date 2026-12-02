@@ -178,6 +178,7 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
             """
             WHERE (@project_id::bigint IS NULL OR project_id = @project_id)
               AND (@statuses::text[] IS NULL OR status = ANY(@statuses))
+              AND project_id IN (SELECT id FROM projects WHERE eval_run_id IS NULL)
             """;
 
         // REPEATABLE READ gives both statements one snapshot, so the page and the total agree.
@@ -228,6 +229,8 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
                     WHERE s.task_id = t.id AND s.kind = 'publish' AND s.status = 'succeeded' ORDER BY s.id DESC LIMIT 1)
             FROM tasks t
             WHERE t.status = 'done' AND t.outcome = 'pr_open' AND t.pr_url IS NOT NULL
+              -- A local pull request (eval runs) is never reviewed or merged.
+              AND t.project_id IN (SELECT id FROM projects WHERE scm <> 'local')
             ORDER BY t.id
             """);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);

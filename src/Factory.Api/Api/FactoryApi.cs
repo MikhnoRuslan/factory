@@ -30,6 +30,7 @@ public static class FactoryApi
         services.TryAddSingleton<AcceptanceReportRepository>();
         services.TryAddSingleton<ApiReadRepository>();
         services.TryAddSingleton<MemoryRepository>();
+        services.TryAddSingleton<EvalRepository>();
         services.AddSingleton<TaskViews>();
         services.AddSingleton<QueueReasons>();
         services.AddSingleton<ActionRunner>();
@@ -73,6 +74,7 @@ public static class FactoryApi
         api.MapTaskEndpoints();
         api.MapLimitEndpoints();
         api.MapMemoryEndpoints();
+        api.MapEvalEndpoints();
         app.MapHub<LiveHub>(LiveHub.Path);
         return app;
     }

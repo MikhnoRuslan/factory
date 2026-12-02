@@ -28,8 +28,7 @@ import { validateMemoryFact, validateProfile } from '../../domain/validation'
 
 /**
  * The Factory API over HTTP (T-021, T-022): REST under `/api`, live events from the SignalR hub `/api/live`.
- * Failures are problem details with `code` and `params`, thrown as {@link FactoryApiError}. Evals are not served yet
- * (T-027): their list is empty and starting a run answers `not_available`.
+ * Failures are problem details with `code` and `params`, thrown as {@link FactoryApiError}.
  */
 export class HttpFactoryApi implements FactoryApi {
   private readonly listeners = new Set<(event: LiveEvent) => void>()
@@ -180,15 +179,17 @@ export class HttpFactoryApi implements FactoryApi {
     return response.text()
   }
 
-  // ---------- not served yet: evals (T-027), daily statistics ----------
+  // ---------- evals (T-027) ----------
 
-  async listEvalRuns(): Promise<EvalRun[]> {
-    return []
+  listEvalRuns() {
+    return this.get<EvalRun[]>('/evals')
   }
 
-  startEvalRun(): Promise<EvalRun> {
-    return Promise.reject(new FactoryApiError('not_available'))
+  startEvalRun() {
+    return this.request<EvalRun>('POST', '/evals')
   }
+
+  // ---------- not served yet: daily statistics ----------
 
   async getDailyStats(): Promise<DailyStat[]> {
     return []
