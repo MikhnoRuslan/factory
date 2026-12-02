@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '../api/types'
-import { inboxItems, pipelineSegments, waitingLink } from './task'
+import { inboxItems, pipelineSegments, stopLabel, stopText, waitingLink } from './task'
 
 const base: Task = {
   id: 'T-1', title: 't', description: '', projectId: 'p', source: 'github', status: 'running',
@@ -40,5 +40,20 @@ describe('waiting helpers', () => {
   it('links STOP to the decision screen and the rest to Inbox', () => {
     expect(waitingLink(waiting('x', 'stop', 1))).toBe('/tasks/x/decision')
     expect(waitingLink(waiting('y', 'answers', 1))).toBe('/inbox?task=y')
+  })
+})
+
+describe('stop helpers', () => {
+  it('words a STOP from its code and keeps the engine message only where it adds something', () => {
+    const judged: Task = { ...base, status: 'waiting_human', criticRound: 4, stopCode: 'judge_undecided', stopReason: 'judge could not decide' }
+    const failed: Task = { ...base, status: 'stopped', stopCode: 'step_failed', stopReason: 'implement failed 3 times: timeout' }
+
+    expect(stopText(judged)).toEqual({ title: 'The critic rejected all 4 rounds and the judge could not choose one', detail: undefined })
+    expect(stopText(failed)).toEqual({ title: 'A step kept failing', detail: 'implement failed 3 times: timeout' })
+    expect(stopLabel(judged)).toBe('STOP · judge')
+  })
+
+  it('shows the text of a stop that has no code', () => {
+    expect(stopText({ ...base, stopReason: 'cancelled by a human' })).toEqual({ title: 'cancelled by a human' })
   })
 })

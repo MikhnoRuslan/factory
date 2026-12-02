@@ -45,6 +45,22 @@ export const common = {
     pr_review: 'PR to review',
     prReviewSummary: 'Acceptance passed; the PR is waiting for human review.',
   },
+  stopCode: {
+    critic_rejected_one: 'The critic rejected {{count}} round',
+    critic_rejected_other: 'The critic rejected all {{count}} rounds',
+    judge_undecided_one: 'The critic rejected {{count}} round and the judge could not decide on it',
+    judge_undecided_other: 'The critic rejected all {{count}} rounds and the judge could not choose one',
+    fixes_exhausted: 'Fixes did not help',
+    custom_step_failed: 'A custom step failed',
+    step_failed: 'A step kept failing',
+  },
+  stopShort: {
+    critic_rejected: 'STOP · critic',
+    judge_undecided: 'STOP · judge',
+    fixes_exhausted: 'STOP · fixes',
+    custom_step_failed: 'STOP · custom step',
+    step_failed: 'STOP · error',
+  },
   waitingAction: { stop: 'Review', answers: 'Answer', plan_approval: 'Open plan', pr_review: 'Open PR' },
   executor: { claude: 'Claude', codex: 'Codex', tool: 'Tool', human: 'Human', orchestrator: 'Orchestrator' },
   pipeline: {

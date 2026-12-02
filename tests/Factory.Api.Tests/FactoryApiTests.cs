@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -272,6 +273,73 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
             Assert.Equal("Reading the spec", line.GetProperty("line").GetProperty("text").GetString());
             Assert.False(line.TryGetProperty("projectId", out _));
         }
+    }
+
+    [Fact]
+    public async Task Stop_shows_each_round_with_its_diff_and_the_human_takes_one()
+    {
+        var projectId = (await CreateProjectAsync()).GetProperty("id").GetString()!;
+        var id = (await PostJsonAsync("/api/tasks", new { projectId, title = "Add retries", description = "" })).GetProperty("id").GetString()!;
+        await CompleteNextAsync(StepVerdict.NoQuestions, """{"summary":"s","questions":[],"learnings":[],"memory_cited":[]}""");
+        await CompleteNextAsync(StepVerdict.Done, """{"summary":"Plan","steps":[],"files":[],"risks":[],"split":null,"learnings":[],"memory_cited":[]}""");
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.PostAsync(new Uri($"/api/tasks/{id}/plan/approve", UriKind.Relative), null, Ct)).StatusCode);
+
+        var git = Service<WorkspaceManager>();
+        var workspace = await git.EnsureAsync(new WorkspaceRequest(long.Parse(projectId, CultureInfo.InvariantCulture), long.Parse(id, CultureInfo.InvariantCulture), _origin, "main"), Ct);
+        await Service<TaskRepository>().SetWorkspaceAsync(workspace.TaskId, workspace.Branch, workspace.BaseCommit, Ct);
+
+        // The critic rejects every round, then the judge cannot choose: the Orchestrator stops for a human (ADR-0008).
+        var broker = Service<StepBroker>();
+        while (await broker.ClaimAsync("w1", [Executor.Claude, Executor.Codex], Ct) is { } claim)
+        {
+            var (verdict, result) = claim.Step.Kind switch
+            {
+                StepKind.Implement => (StepVerdict.Done, await CommitRoundAsync(workspace, claim.Round!.Value)),
+                StepKind.WriteTests => (StepVerdict.Done, """{"summary":"no tests","learnings":[],"memory_cited":[]}"""),
+                StepKind.Critic => (StepVerdict.Reject, $$"""
+                    {"verdict":"reject","summary":"r","remarks":[{"severity":"high","text":"Round {{claim.Round}} retries forever","file":"Retry.cs","line":1}],
+                     "learnings":[],"memory_cited":[]}
+                    """),
+                StepKind.Judge => (StepVerdict.Undecided, """{"verdict":"undecided","rationale":"Both leak","preferred_round":2,"learnings":[],"memory_cited":[]}"""),
+                _ => throw new InvalidOperationException($"Unexpected step {claim.Step}."),
+            };
+            Assert.True(await broker.CompleteAsync(claim, "w1", verdict, result, Ct));
+        }
+
+        var stopped = await GetJsonAsync($"/api/tasks/{id}");
+        var waiting = stopped.GetProperty("waiting");
+        Assert.Equal(("waiting_human", "stop", "judge_undecided"),
+            (stopped.GetProperty("status").GetString(), waiting.GetProperty("kind").GetString(), stopped.GetProperty("stopCode").GetString()));
+        var decision = waiting.GetProperty("decision");
+        var rounds = decision.GetProperty("rounds").EnumerateArray().ToList();
+        Assert.Equal([1, 2, 3], rounds.Select(r => r.GetProperty("round").GetInt32()));
+        Assert.Contains("+retries = 2", rounds[1].GetProperty("diff").GetString(), StringComparison.Ordinal);
+        Assert.Equal((1, 0), (rounds[1].GetProperty("added").GetInt32(), rounds[1].GetProperty("removed").GetInt32()));
+        var remark = rounds[1].GetProperty("critic").GetProperty("remarks")[0];
+        Assert.Equal(("reject", "Round 2 retries forever"), (rounds[1].GetProperty("critic").GetProperty("verdict").GetString(), remark.GetProperty("text").GetString()));
+        var judge = decision.GetProperty("judge");
+        Assert.Equal(("undecided", "Both leak", 2), (judge.GetProperty("verdict").GetString(), judge.GetProperty("rationale").GetString(), judge.GetProperty("preferredRound").GetInt32()));
+
+        await AssertProblemAsync(await _client.PostAsJsonAsync($"/api/tasks/{id}/stop", new { action = "restart", hint = " " }, Ct), HttpStatusCode.BadRequest, "hint_required");
+        await AssertProblemAsync(await _client.PostAsJsonAsync($"/api/tasks/{id}/stop", new { action = "take_round", round = 7 }, Ct), HttpStatusCode.Conflict, "round_unknown");
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.PostAsJsonAsync($"/api/tasks/{id}/stop", new { action = "take_round", round = 2 }, Ct)).StatusCode);
+
+        var taken = await GetJsonAsync($"/api/tasks/{id}");
+        Assert.False(taken.TryGetProperty("waiting", out _));
+        Assert.Equal("acceptance", taken.GetProperty("steps").EnumerateArray().Last().GetProperty("kind").GetString());
+        var human = taken.GetProperty("steps").EnumerateArray().Single(s => s.GetProperty("executor").GetString() == "human" && s.GetProperty("kind").GetString() == "judge");
+        Assert.Equal("took round 2", human.GetProperty("verdict").GetString());
+        var task = (await Service<TaskRepository>().GetAsync(long.Parse(id, CultureInfo.InvariantCulture), Ct))!;
+        Assert.Equal((2, rounds[1].GetProperty("commit").GetString()), (task.ChosenRound, task.ResetTo));
+    }
+
+    private async Task<string> CommitRoundAsync(TaskWorkspace workspace, int round)
+    {
+        var git = Service<WorkspaceManager>();
+        await git.ResetAsync(workspace, workspace.BaseCommit, Ct);
+        await File.WriteAllTextAsync(Path.Combine(workspace.Path, "Retry.cs"), $"retries = {round}\n", Ct);
+        var commit = await git.CommitAsync(workspace, $"Round {round}", Ct);
+        return $$"""{"summary":"Round {{round}}","commit":"{{commit}}","learnings":[],"memory_cited":[]}""";
     }
 
     private async Task<JsonElement> CreateProjectAsync(int maxParallel = 2) => await PostJsonAsync("/api/projects", new

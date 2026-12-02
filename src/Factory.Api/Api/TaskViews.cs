@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Factory.Data;
@@ -15,6 +16,14 @@ namespace Factory.Api.Api;
 public sealed class TaskViews(TaskRepository tasks, HumanActionRepository steps, ApiReadRepository reads, WorkspaceManager git)
 {
     private static readonly string[] PlanFields = ["summary", "steps", "files", "risks", "split", "rationale", "sources", "drafts"];
+
+    /// <summary>Most round diffs kept: a STOP offers up to five rounds, so this covers hundreds of stopped tasks.</summary>
+    private const int MaxCachedDiffs = 2048;
+
+    // A round's diff is between two commits and never changes, while git takes a noticeable time per call and the task
+    // list shapes every stopped task on each read. The oldest diffs go first when the cache is full.
+    private readonly ConcurrentDictionary<(long Task, string From, string To), string> _diffs = new();
+    private readonly ConcurrentQueue<(long Task, string From, string To)> _diffOrder = new();
 
     public static string Id(long id) => id.ToString(CultureInfo.InvariantCulture);
 
@@ -43,6 +52,20 @@ public sealed class TaskViews(TaskRepository tasks, HumanActionRepository steps,
                 Ms(approved.At), Ms(approved.At), 0, "approved"));
         }
 
+        // A STOP decision is not a step either; the journal records which round the human took or that they restarted.
+        foreach (var decided in events.Where(e => e.Kind == "resolve_stop" && e.DetailJson is not null))
+        {
+            var detail = JsonNode.Parse(decided.DetailJson!) as JsonObject;
+            var verdict = Text(detail, "action") switch
+            {
+                "take_round" when detail?["round"] is JsonValue round && round.TryGetValue<int>(out var number) => $"took round {number}",
+                "restart" => "restart with a hint",
+                _ => null,
+            };
+            views.Add(new StepRunDto($"decision-{decided.Id}", "judge", "Human decision", "human", null, "done", null, null,
+                Ms(decided.At), Ms(decided.At), 0, verdict));
+        }
+
         if (task.WaitingKind == WaitingKind.PlanApproval)
         {
             views.Add(new StepRunDto("approval-waiting", "plan_approval", "Plan approval", "human", null, "waiting", null, null,
@@ -54,7 +77,8 @@ public sealed class TaskViews(TaskRepository tasks, HumanActionRepository steps,
             Id(task.Id), task.Title, task.Description, Id(task.ProjectId), DbValues.TaskSource.ToDb(task.Source),
             DbValues.TaskStatus.ToDb(task.Status), Ms(task.CreatedAt)!.Value, Ms(task.UpdatedAt)!.Value, task.CriticRound, task.FixCount,
             ordered, await WaitingAsync(task, runs, events, cancellationToken), task.Status == FactoryTaskStatus.Queued ? queueReason : null,
-            task.Outcome is { } outcome ? DbValues.TaskOutcome.ToDb(outcome) : null, task.StopReason, task.PrUrl, task.ExternalRef);
+            task.Outcome is { } outcome ? DbValues.TaskOutcome.ToDb(outcome) : null, task.StopReason, task.PrUrl, task.ExternalRef,
+            task.StopCode is { } stop ? DbValues.StopCode.ToDb(stop) : null);
     }
 
     private static string State(StepRunStatus status) => status switch
@@ -140,7 +164,7 @@ public sealed class TaskViews(TaskRepository tasks, HumanActionRepository steps,
             {
                 try
                 {
-                    diff = await git.DiffAsync(new TaskWorkspace(task.ProjectId, task.Id, worktree, branch, baseCommit), baseCommit, commit, cancellationToken);
+                    diff = await RoundDiffAsync(new TaskWorkspace(task.ProjectId, task.Id, worktree, branch, baseCommit), commit, cancellationToken);
                 }
                 catch (GitException)
                 {
@@ -164,6 +188,27 @@ public sealed class TaskViews(TaskRepository tasks, HumanActionRepository steps,
             rounds,
             new JudgeDto(Text(judge, "verdict") ?? "undecided", Text(judge, "rationale") ?? "",
                 judge?["preferred_round"] is JsonValue preferred && preferred.TryGetValue<int>(out var number) ? number : null));
+    }
+
+    private async Task<string> RoundDiffAsync(TaskWorkspace workspace, string commit, CancellationToken cancellationToken)
+    {
+        var key = (workspace.TaskId, workspace.BaseCommit, commit);
+        if (_diffs.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var diff = await git.DiffAsync(workspace, workspace.BaseCommit, commit, cancellationToken);
+        if (_diffs.TryAdd(key, diff))
+        {
+            _diffOrder.Enqueue(key);
+            while (_diffs.Count > MaxCachedDiffs && _diffOrder.TryDequeue(out var oldest))
+            {
+                _diffs.TryRemove(oldest, out _);
+            }
+        }
+
+        return diff;
     }
 
     private static List<RemarkDto> Remarks(JsonObject? verdict) =>

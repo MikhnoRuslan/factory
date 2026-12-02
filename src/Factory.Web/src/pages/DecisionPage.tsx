@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useApi, useQuery } from '../api/context'
 import { DiffView } from '../components/DiffView'
+import { StopReason } from '../components/HumanActions'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { useToast } from '../components/toast-context'
 import { Chip, ErrorBox, Loading } from '../components/ui'
@@ -64,7 +65,7 @@ export function DecisionPage() {
       <div className="banner stop" style={{ marginBottom: 12 }}>
         <div>
           <div className="banner-title">{t('decision.whyStopped')}</div>
-          <div>{decision.reason}</div>
+          <StopReason task={task} />
         </div>
       </div>
 
@@ -132,7 +133,7 @@ function RoundHead({ round: r, children }: { round: RoundSummary; children?: Rea
   return (
     <div className="row">
       <strong>{t('decision.round', { n: r.round })}</strong>
-      <span className="mono faint">{r.commit}</span>
+      <span className="mono faint">{r.commit.slice(0, 8)}</span>
       <span className="spacer mono" style={{ fontSize: 12 }}>
         <span style={{ color: 'var(--st-done)' }}>+{r.added}</span> <span style={{ color: 'var(--st-failed)' }}>−{r.removed}</span>
       </span>

@@ -7,7 +7,7 @@ import { WaitingPanel } from '../components/HumanActions'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { ErrorBox, Loading } from '../components/ui'
 import { formatAgo } from '../domain/format'
-import { waitingLabel, inboxItems, taskKey } from '../domain/task'
+import { stopLabel, stopText, waitingLabel, inboxItems, taskKey } from '../domain/task'
 import { useNow } from '../hooks/useNow'
 import { currentSearchParams, useUrlPagination } from '../hooks/usePagination'
 import { Pagination } from '../components/Pagination'
@@ -88,11 +88,11 @@ export function InboxPage() {
                 <span className={`st ${kind === 'stop' ? 'failed' : kind === 'pr_review' ? 'done' : 'waiting'}`} aria-hidden style={{ marginTop: 2 }} />
                 <div className="grow">
                   <div className="row">
-                    <span className={`inbox-kind${kind === 'stop' ? ' stop' : ''}`}>{waitingLabel(kind)}</span>
+                    <span className={`inbox-kind${kind === 'stop' ? ' stop' : ''}`}>{kind === 'stop' ? stopLabel(item) : waitingLabel(kind)}</span>
                     <span className="spacer faint" style={{ fontSize: 12 }}>{formatAgo(item.waiting!.since, now)}</span>
                   </div>
                   <div className="title"><span className="mono faint">{taskKey(item)}</span> {item.title}</div>
-                  <div className="reason">{item.waiting!.summary}</div>
+                  <div className="reason">{kind === 'stop' ? stopText(item).title : item.waiting!.summary}</div>
                   <div className="faint" style={{ fontSize: 12 }}>{projectName(item.projectId)}</div>
                 </div>
               </div>

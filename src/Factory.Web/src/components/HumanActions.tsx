@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useApi } from '../api/context'
 import type { PlanBody, PlanDraft, Task } from '../api/types'
-import { waitingLabel } from '../domain/task'
+import { stopText, waitingLabel } from '../domain/task'
 import { errorText } from '../i18n'
 import { useToast } from './toast-context'
 
@@ -152,12 +152,24 @@ export function WaitingPanel({ task }: { task: Task }) {
   if (w.kind === 'answers') return <QuestionsForm task={task} />
   if (w.kind === 'plan_approval') return <PlanReview key={task.id} task={task} />
   if (w.kind === 'stop') {
+    const rounds = w.decision?.rounds.length ?? 0
     return (
       <div className="stack">
-        <div>{w.summary}</div>
-        <div><Link className="btn warn" to={`/tasks/${task.id}/decision`}>{t('human.reviewStop')}</Link></div>
+        <StopReason task={task} />
+        <div><Link className="btn warn" to={`/tasks/${task.id}/decision`}>{rounds ? t('human.reviewStop', { count: rounds }) : t('human.reviewStopNoRounds')}</Link></div>
       </div>
     )
   }
   return <div>{waitingLabel(w.kind)}: {w.summary}</div>
+}
+
+/** Why a task stopped: the reason worded from its code, with the engine's message underneath where it adds something. */
+export function StopReason({ task }: { task: Task }) {
+  const { title, detail } = stopText(task)
+  return (
+    <div>
+      <div>{title}</div>
+      {detail && <div className="faint mono" style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{detail}</div>}
+    </div>
+  )
 }

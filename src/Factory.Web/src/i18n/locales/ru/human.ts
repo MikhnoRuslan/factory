@@ -20,5 +20,9 @@ export const human: Messages<typeof en> = {
   planApproved: 'План утверждён, начинается реализация',
   sendChanges: 'Отправить правки',
   changesSent: 'Правки отправлены, агент переделывает план',
-  reviewStop: 'Разобрать: 3 раунда рядом',
+  reviewStop_one: 'Разобрать: {{count}} раунд',
+  reviewStop_few: 'Разобрать: {{count}} раунда рядом',
+  reviewStop_many: 'Разобрать: {{count}} раундов рядом',
+  reviewStop_other: 'Разобрать: {{count}} раунда рядом',
+  reviewStopNoRounds: 'Разобрать остановку',
 }

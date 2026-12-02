@@ -132,6 +132,10 @@ export interface RoundSummary {
   critic: { verdict: 'accept' | 'reject'; remarks: Remark[] }
 }
 
+/** Why a task stopped (ADR-0008): every round rejected with the judge off, the judge undecided, fixes used up, a custom step
+ * failed, or a step kept failing technically. */
+export type StopCode = 'critic_rejected' | 'judge_undecided' | 'fixes_exhausted' | 'custom_step_failed' | 'step_failed'
+
 export interface DecisionContext {
   reason: string
   rounds: RoundSummary[]
@@ -167,7 +171,10 @@ export interface Task {
   waiting?: WaitingInfo
   queueReason?: QueueReason
   outcome?: TaskOutcome
+  /** The engine's message, for logs and as a detail; the UI words the stop from `stopCode`. */
   stopReason?: string
+  /** Why the task stopped, set while it waits on a STOP and after it ended on one. */
+  stopCode?: StopCode
   prUrl?: string
   /** The ticket or issue the task came from (`ABC-123`, `acme/orders-api#12`); none for a task entered by hand. */
   externalRef?: string

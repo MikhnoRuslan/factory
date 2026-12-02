@@ -270,6 +270,8 @@ export class MockFactoryApi implements FactoryApi {
     if (action.action === 'restart' && !action.hint.trim()) throw new FactoryApiError('hint_required')
     const now = this.now()
     t.waiting = undefined
+    t.stopCode = undefined
+    t.stopReason = undefined
     if (action.action === 'cancel') {
       this.finish(t, 'cancelled', 'cancelled', 'cancelled by a human after STOP')
       return
@@ -730,7 +732,9 @@ export class MockFactoryApi implements FactoryApi {
   private finish(t: Task, status: 'done' | 'cancelled', outcome: Task['outcome'], stopReason?: string) {
     t.status = status
     t.outcome = outcome
-    if (stopReason) t.stopReason = stopReason
+    // Like the real API, finishing replaces whatever STOP the task was waiting on.
+    t.stopCode = undefined
+    t.stopReason = stopReason
     this.pendingOnResume.delete(t.id)
     if (status === 'done') this.curate(t)
     this.touch(t)

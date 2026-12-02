@@ -167,6 +167,7 @@ export function seed(now: number) {
     {
       id: 'PAY-142', title: 'Retry policy for webhooks', description: 'Retry webhook delivery with exponential backoff and a maximum number of attempts taken from configuration.',
       projectId: 'billing-service', source: 'jira', status: 'waiting_human', createdAt: ago(150), updatedAt: ago(12), criticRound: 3, fixCount: 0,
+      stopCode: 'judge_undecided', stopReason: 'judge could not decide',
       steps: [refine(150), plan(146), implement(1, 'done', 140, 110_000), writeTests(1, 132), critic(1, 'done', 128, 'reject · 4 comments'),
         implement(2, 'done', 120, 95_000), writeTests(2, 112), critic(2, 'done', 108, 'reject · 1 comment'),
         implement(3, 'done', 100, 102_000), writeTests(3, 92), critic(3, 'done', 88, 'reject · 2 comments'),
