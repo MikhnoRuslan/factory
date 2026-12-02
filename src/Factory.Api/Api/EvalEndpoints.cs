@@ -18,7 +18,12 @@ public sealed record EvalCaseResultDto(
     bool? MustNotChangeKept,
     string? Error);
 
-public sealed record EvalRunDto(string Id, string DatasetVersion, long StartedAt, string Status, string Config, string? Error, int Total, IReadOnlyList<EvalCaseResultDto> Cases);
+/// <summary>The case a running run is on, with its task.</summary>
+public sealed record EvalCurrentCaseDto(string CaseId, string TaskId);
+
+public sealed record EvalRunDto(
+    string Id, string DatasetVersion, long StartedAt, string Status, string Config, string? Error, int Total, IReadOnlyList<EvalCaseResultDto> Cases,
+    EvalCurrentCaseDto? Current);
 
 /// <summary>
 /// Eval runs (T-027, ADR-0016) in the shapes of the UI's <c>EvalRun</c> and <c>EvalCaseResult</c>: the newest first,
@@ -77,7 +82,10 @@ public static class EvalEndpoints
         run.Config,
         run.Error,
         run.Cases.Count,
-        [.. run.Cases.Where(c => c.Status is EvalCaseStatus.Done or EvalCaseStatus.Error).Select(ToDto)]);
+        [.. run.Cases.Where(c => c.Status is EvalCaseStatus.Done or EvalCaseStatus.Error).Select(ToDto)],
+        run.Status == EvalRunStatus.Running && run.Cases.FirstOrDefault(c => c.Status == EvalCaseStatus.Running && c.TaskId is not null) is { } current
+            ? new EvalCurrentCaseDto(current.CaseId, TaskViews.Id(current.TaskId!.Value))
+            : null);
 
     private static EvalCaseResultDto ToDto(EvalCaseResult result) => new(
         result.CaseId,

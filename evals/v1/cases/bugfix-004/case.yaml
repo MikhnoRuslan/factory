@@ -10,5 +10,5 @@ description: |
   was created from the last issued number (new InvoiceNumbers("2026-0042") then
   Next(2027-01-04) is 2027-0001). Within one year numbering continues as today.
 expected_outcome: pr
-must_not_change:
+keep_tests:
   - tests/InvoiceKit.Tests/InvoiceNumbersTests.cs

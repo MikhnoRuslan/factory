@@ -75,8 +75,14 @@ public sealed record EvalCase
     /// <summary>The answer to a question no keyword matched.</summary>
     public string? OracleDefault { get; init; }
 
-    /// <summary>Paths (globs) the run must leave as they were.</summary>
+    /// <summary>Paths (globs) the run must leave as they were: no file under them may change, nor be added.</summary>
     public IReadOnlyList<string> MustNotChange { get; init; } = [];
+
+    /// <summary>
+    /// Test files (globs) whose tests must stay as they were: the run may add tests to them, but no line of theirs may
+    /// change or go. Adding a regression test next to the old ones is what a person would do.
+    /// </summary>
+    public IReadOnlyList<string> KeepTests { get; init; } = [];
 
     /// <summary>The project memory the run starts with: none, or <c>memory.md</c> of the case (the format of <c>.factory/memory.md</c>).</summary>
     public string? Memory { get; init; }
@@ -176,6 +182,12 @@ public static partial class EvalCaseFormat
             errors.Add("must_not_change has an empty path");
         }
 
+        var keepTests = document.KeepTests ?? [];
+        if (keepTests.Any(string.IsNullOrWhiteSpace))
+        {
+            errors.Add("keep_tests has an empty path");
+        }
+
         if (outcome == EvalOutcome.Question && answers.Count == 0 && string.IsNullOrWhiteSpace(document.OracleDefault))
         {
             errors.Add("a case that expects a question needs oracle_answers or oracle_default");
@@ -202,6 +214,7 @@ public static partial class EvalCaseFormat
             OracleAnswers = answers.Select(a => new OracleAnswer(a!.Keywords!, a.Answer!.Trim())).ToList(),
             OracleDefault = document.OracleDefault?.Trim(),
             MustNotChange = mustNotChange.Select(p => p!).ToList(),
+            KeepTests = keepTests.Select(p => p!).ToList(),
             Memory = document.Memory,
         }, []);
     }
@@ -257,6 +270,8 @@ public static partial class EvalCaseFormat
         public string? OracleDefault { get; set; }
 
         public List<string?>? MustNotChange { get; set; }
+
+        public List<string?>? KeepTests { get; set; }
 
         public string? Memory { get; set; }
     }

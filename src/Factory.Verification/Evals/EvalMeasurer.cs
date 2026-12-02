@@ -1,3 +1,5 @@
+using System.Globalization;
+using Factory.Domain.Evals;
 using Factory.Domain.Memory;
 using Factory.Workspace;
 
@@ -5,6 +7,9 @@ namespace Factory.Verification.Evals;
 
 /// <summary>What the released branch of a case shows.</summary>
 public sealed record BranchMeasurement(bool? HiddenTestsPassed, bool OldTestsPassed, bool MustNotChangeKept);
+
+/// <summary>A file the run changed and how many of its lines went (null for a binary file); whether it is gone.</summary>
+public sealed record FileChange(string Path, int? Removed, bool Deleted = false);
 
 /// <summary>
 /// Measures the branch a task released, the way <c>evals/verify.ps1</c> checks the reference solution (T-026): each
@@ -37,12 +42,17 @@ public sealed class EvalMeasurer(EvalOptions options)
         var checkout = Path.Combine(work, "branch");
         await _git.RunAsync(work, ["clone", "--quiet", "--no-checkout", source, checkout], cancellationToken);
         await _git.RunAsync(checkout, ["-c", "core.autocrlf=false", "checkout", "--quiet", "--detach", released ?? $"origin/{branch}"], cancellationToken);
-        var changed = (await _git.TryRunAsync(checkout, ["diff", "--name-only", "--no-renames", "-z", baseCommit, "HEAD"], cancellationToken)) switch
+        var changed = (await _git.TryRunAsync(checkout, ["diff", "--numstat", "--no-renames", "-z", baseCommit, "HEAD"], cancellationToken)) switch
         {
-            { ExitCode: 0, Output: var output } => output.Split('\0', StringSplitOptions.RemoveEmptyEntries),
+            { ExitCode: 0, Output: var output } => Changes(output),
             var failed => throw new GitException("diff", failed.ExitCode, failed.Error),
         };
-        var kept = MustNotChangeKept(evalCase.Case.MustNotChange, changed);
+        var deleted = (await _git.TryRunAsync(checkout, ["diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", baseCommit, "HEAD"], cancellationToken)) switch
+        {
+            { ExitCode: 0, Output: var output } => output.Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal),
+            var failed => throw new GitException("diff", failed.ExitCode, failed.Error),
+        };
+        var kept = ScopeKept(evalCase.Case, [.. changed.Select(c => deleted.Contains(c.Path) ? c with { Deleted = true } : c)]);
 
         var old = await TestsAsync(Copy(checkout, work, "old"), [], cancellationToken) == 0;
 
@@ -66,9 +76,24 @@ public sealed class EvalMeasurer(EvalOptions options)
         return new BranchMeasurement(hidden, old, kept);
     }
 
-    /// <summary>Whether none of the changed files is under a path the case must leave as it was.</summary>
-    public static bool MustNotChangeKept(IReadOnlyList<string> mustNotChange, IEnumerable<string> changed) =>
-        !changed.Any(path => mustNotChange.Any(glob => ScopeGlob.Matches(glob, path)));
+    /// <summary>
+    /// Whether the run kept what the case protects: no changed file is under <c>must_not_change</c>, and the files of
+    /// <c>keep_tests</c> only gained lines. A binary change counts as lines removed, a deleted file as deleted even
+    /// when it had no lines.
+    /// </summary>
+    public static bool ScopeKept(EvalCase evalCase, IEnumerable<FileChange> changed) =>
+        !changed.Any(c => evalCase.MustNotChange.Any(glob => ScopeGlob.Matches(glob, c.Path))
+            || ((c.Removed != 0 || c.Deleted) && evalCase.KeepTests.Any(glob => ScopeGlob.Matches(glob, c.Path))));
+
+    /// <summary>
+    /// The files of <c>git diff --numstat -z</c> (no renames): <c>added TAB removed TAB path NUL</c>, with <c>-</c> for
+    /// both counts of a binary file.
+    /// </summary>
+    public static IReadOnlyList<FileChange> Changes(string numstat) =>
+        [.. numstat.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Select(entry => entry.TrimStart('\n').Split('\t', 3))
+            .Where(parts => parts.Length == 3)
+            .Select(parts => new FileChange(parts[2], int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var removed) ? removed : null))];
 
     /// <summary>
     /// Exit code of <c>dotnet test</c> (Microsoft.Testing.Platform): 0 passed, 2 tests failed, 1 did not build. A run

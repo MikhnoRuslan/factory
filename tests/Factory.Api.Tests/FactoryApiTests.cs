@@ -347,6 +347,7 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal(("v1", "running", 26, 0), (run.GetProperty("datasetVersion").GetString(), run.GetProperty("status").GetString(),
             run.GetProperty("total").GetInt32(), run.GetProperty("cases").GetArrayLength()));
         Assert.StartsWith("Implement ", run.GetProperty("config").GetString(), StringComparison.Ordinal);
+        Assert.False(run.TryGetProperty("current", out _));
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
         Assert.Equal("eval_running", (await again.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("code").GetString());
         Assert.Equal(run.GetProperty("id").GetString(), await announced.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct));

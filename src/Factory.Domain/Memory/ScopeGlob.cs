@@ -77,6 +77,7 @@ public static class ScopeGlob
             }
         }
 
-        return new Regex(regex.Append('$').ToString(), RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+        // Singleline: a file name with a newline in it is still under the folder.
+        return new Regex(regex.Append('$').ToString(), RegexOptions.CultureInvariant | RegexOptions.Singleline, TimeSpan.FromMilliseconds(200));
     }
 }

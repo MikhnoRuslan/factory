@@ -51,6 +51,11 @@ public sealed class EvalDatasetTests
             Assert.DoesNotContain(evalCase.MustNotChange, glob => ScopeGlob.Matches(glob, file));
         }
 
+        // A kept test file is a file the project has; a protected zone is not also a kept file.
+        var projectFiles = Files(Path.Combine(Dataset, "projects", evalCase.Project));
+        Assert.All(evalCase.KeepTests, glob => Assert.Contains(projectFiles, file => ScopeGlob.Matches(glob, file)));
+        Assert.All(evalCase.KeepTests, glob => Assert.DoesNotContain(evalCase.MustNotChange, zone => projectFiles.Any(f => ScopeGlob.Matches(zone, f) && ScopeGlob.Matches(glob, f))));
+
         foreach (var overlay in new[] { "hidden", "solution", "mutants" })
         {
             var path = Path.Combine(folder, overlay);
@@ -144,6 +149,7 @@ public sealed class EvalDatasetTests
     [InlineData("id: unclear-901\ncategory: unclear\nproject: p\ntitle: t\ndescription: d\nexpected_outcome: question\noracle_answers: [null]", "oracle_answers[0]")]
     [InlineData("id: bugfix-901\ncategory: bugfix\nproject: p\ntitle: t\ndescription: d\nexpected_outcome: pr\nmust_not_change: [\"\"]", "must_not_change")]
     [InlineData("id: bugfix-901\ncategory: bugfix\nproject: p\ntitle: t\ndescription: d\nexpected_outcome: pr\nmemory: memory.yaml", "memory")]
+    [InlineData("id: bugfix-901\ncategory: bugfix\nproject: p\ntitle: t\ndescription: d\nexpected_outcome: pr\nkeep_tests: [\"\"]", "keep_tests")]
     public void A_malformed_case_says_what_is_wrong(string yaml, string mentioned)
     {
         var (evalCase, errors) = EvalCaseFormat.Parse(yaml);

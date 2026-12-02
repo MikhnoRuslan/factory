@@ -480,6 +480,8 @@ export interface EvalRun {
   total?: number
   /** Why the run could not go on. */
   error?: string | null
+  /** The case a running run is on, with its task. */
+  current?: { caseId: string; taskId: string } | null
 }
 
 export interface DailyStat {

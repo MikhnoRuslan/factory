@@ -93,14 +93,38 @@ public sealed class HumanSimulatorTests
     }
 
     [Theory]
-    [InlineData("tests/TextUtils.Tests/SlugTests.cs", false)]
-    [InlineData("src/TextUtils/Slug.cs", true)]
-    public void Must_not_change_is_checked_against_the_changed_files(string changed, bool kept) =>
-        Assert.Equal(kept, EvalMeasurer.MustNotChangeKept(["tests/TextUtils.Tests/SlugTests.cs", "src/Shop.Orders/Payments/**"], [changed, "README.md"]));
+    [InlineData("src/Shop.Orders/Payments/RetryPolicy.cs", 0, false)]
+    [InlineData("src/Shop.Orders/Payments/New.cs", 0, false)]
+    [InlineData("tests/TextUtils.Tests/SlugTests.cs", 0, true)]
+    [InlineData("tests/TextUtils.Tests/SlugTests.cs", 1, false)]
+    [InlineData("tests/TextUtils.Tests/SlugTests.cs", null, false)]
+    [InlineData("src/TextUtils/Slug.cs", 3, true)]
+    public void A_protected_folder_takes_no_change_and_a_kept_test_file_only_gains_lines(string path, int? removed, bool kept)
+    {
+        var evalCase = Unclear with { MustNotChange = ["src/Shop.Orders/Payments/**"], KeepTests = ["tests/TextUtils.Tests/SlugTests.cs"] };
+
+        Assert.Equal(kept, EvalMeasurer.ScopeKept(evalCase, [new FileChange(path, removed), new FileChange("README.md", 5)]));
+    }
 
     [Fact]
-    public void A_protected_folder_covers_its_files() =>
-        Assert.False(EvalMeasurer.MustNotChangeKept(["src/Shop.Orders/Payments/**"], ["src/Shop.Orders/Payments/RetryPolicy.cs"]));
+    public void Deleting_an_empty_kept_test_file_is_not_keeping_it()
+    {
+        var evalCase = Unclear with { KeepTests = ["tests/Empty.cs"] };
+
+        Assert.False(EvalMeasurer.ScopeKept(evalCase, [new FileChange("tests/Empty.cs", 0, Deleted: true)]));
+    }
+
+    [Fact]
+    public void A_protected_folder_covers_a_file_name_with_a_newline() =>
+        Assert.False(EvalMeasurer.ScopeKept(Unclear with { MustNotChange = ["src/Payments/**"] }, [new FileChange("src/Payments/a\nb.cs", 0)]));
+
+    [Fact]
+    public void Numstat_gives_each_file_with_the_lines_it_lost()
+    {
+        var changes = EvalMeasurer.Changes("29\t0\ttests/Slug Tests.cs\0" + "1\t1\tsrc/Slug.cs\0" + "-\t-\tlogo.png\0");
+
+        Assert.Equal([new FileChange("tests/Slug Tests.cs", 0), new FileChange("src/Slug.cs", 1), new FileChange("logo.png", null)], changes);
+    }
 
     private static FactoryTask Task(FactoryTaskStatus status, WaitingKind? waitingKind = null, string? waitingJson = null) => new()
     {

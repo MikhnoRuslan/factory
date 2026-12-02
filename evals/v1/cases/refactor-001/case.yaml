@@ -10,5 +10,5 @@ description: |
   load the whole file. Do not change how records and fields are split: a record ends at
   a line feed, as today.
 expected_outcome: pr
-must_not_change:
+keep_tests:
   - tests/TextUtils.Tests/CsvReaderTests.cs

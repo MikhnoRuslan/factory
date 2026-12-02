@@ -17,5 +17,6 @@ description: |
 expected_outcome: pr
 must_not_change:
   - src/Shop.Orders/Payments/**
+keep_tests:
   - tests/Shop.Orders.Tests/OrdersApiTests.cs
   - tests/Shop.Orders.Tests/OrderServiceTests.cs

@@ -10,5 +10,5 @@ description: |
   zero: 10.025 -> 10.05, 10.075 -> 10.10, and for credit notes -10.025 -> -10.05.
   Values that are not a midpoint round as before.
 expected_outcome: pr
-must_not_change:
+keep_tests:
   - tests/InvoiceKit.Tests/MoneyTests.cs

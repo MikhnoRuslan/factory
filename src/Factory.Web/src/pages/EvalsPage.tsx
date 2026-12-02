@@ -44,7 +44,10 @@ export function EvalsPage() {
   // Derived before the early returns: pagination hooks must run on every render.
   const runs = runsQ.data ?? []
   const doneRuns = runs.filter((r) => r.status === 'done')
-  const selected = runs.find((r) => r.id === selectedId && r.status !== 'running') ?? doneRuns[0]
+  // A running run can be selected too: its cases that ended so far, and the one it is on.
+  const selected = runs.find((r) => r.id === selectedId) ?? doneRuns[0] ?? runs[0]
+  // Partial: not every case ended (running, stopped or failed). A few cases against a whole run would mislead.
+  const partial = !!selected && selected.cases.length < (selected.total ?? selected.cases.length)
   // The baseline is the done run before the selected one; a failed run is never a baseline.
   const previous = selected ? doneRuns.find((r) => r.startedAt < selected.startedAt) : undefined
   const running = runs.some((r) => r.status === 'running')
@@ -55,7 +58,8 @@ export function EvalsPage() {
   const cases = (selected?.cases ?? []).filter((c) => !onlyFailed || !passed(c))
   const runsPage = useUrlPagination(runs, 'runsPage')
   const casesPage = useUrlPagination(cases, 'casesPage')
-  const setSelectedId = (id: string) => { if (id !== selected?.id) change('run', id) }
+  // Compared with the URL, not the resolved selection: a run shown by default is pinned by a click too.
+  const setSelectedId = (id: string) => { if (id !== selectedId) change('run', id) }
   const setOnlyFailed = (v: boolean) => change('failed', v ? '1' : null)
 
   if (runsQ.error) return <main className="main"><ErrorBox error={runsQ.error} /></main>
@@ -78,10 +82,12 @@ export function EvalsPage() {
 
       {sel && (
         <div className="metrics" style={{ marginBottom: 16 }}>
-          <Metric label={t('evals.casesPassed')} value={`${sel.ok}/${sel.total}`} sub={prev ? delta(sel.passRate - prev.passRate, 'pp', true) : t('evals.noPrevious')} />
-          <Metric label={t('evals.passRate')} value={`${Math.round(sel.passRate * 100)}%`} sub={selected?.config} />
-          <Metric label={t('evals.tokensPerCase')} value={formatTokens(sel.avgTokens)} sub={prev ? delta((sel.avgTokens - prev.avgTokens) / prev.avgTokens, 'percent', false) : ''} />
-          <Metric label={t('evals.minutesPerCase')} value={sel.avgMinutes.toFixed(0)} sub={prev ? t('evals.was', { v: prev.avgMinutes.toFixed(0) }) : ''} />
+          {/* A partial run is compared with nothing; with no case ended there is nothing to show but dashes. */}
+          <Metric label={t('evals.casesPassed')} value={`${sel.ok}/${sel.total}`}
+            sub={partial ? t('evals.endedOf', { n: sel.total, total: selected?.total ?? sel.total }) : prev ? delta(sel.passRate - prev.passRate, 'pp', true) : t('evals.noPrevious')} />
+          <Metric label={t('evals.passRate')} value={sel.total ? `${Math.round(sel.passRate * 100)}%` : '—'} sub={selected?.config} />
+          <Metric label={t('evals.tokensPerCase')} value={sel.total ? formatTokens(sel.avgTokens) : '—'} sub={prev && !partial ? delta((sel.avgTokens - prev.avgTokens) / prev.avgTokens, 'percent', false) : ''} />
+          <Metric label={t('evals.minutesPerCase')} value={sel.total ? sel.avgMinutes.toFixed(0) : '—'} sub={prev && !partial ? t('evals.was', { v: prev.avgMinutes.toFixed(0) }) : ''} />
         </div>
       )}
 
@@ -93,13 +99,11 @@ export function EvalsPage() {
             {runsPage.items.map((r) => {
               const s = summarize(r)
               return (
-                <tr key={r.id} onClick={() => r.status !== 'running' && setSelectedId(r.id)} aria-selected={r.id === selected?.id}
+                <tr key={r.id} onClick={() => setSelectedId(r.id)} aria-selected={r.id === selected?.id}
                   style={r.id === selected?.id ? { background: 'var(--surface-2)' } : undefined}>
                   <td className="mono">
-                    {r.status !== 'running'
-                      // Pulled left by the button's padding and border: the id lines up with a running run's plain id.
-                      ? <button className="btn ghost mono" style={{ marginLeft: -11 }} aria-pressed={r.id === selected?.id} onClick={(e) => { e.stopPropagation(); setSelectedId(r.id) }}>{r.id}</button>
-                      : r.id}
+                    {/* Pulled left by the button's padding and border: the id lines up with the column's header. */}
+                    <button className="btn ghost mono" style={{ marginLeft: -11 }} aria-pressed={r.id === selected?.id} onClick={(e) => { e.stopPropagation(); setSelectedId(r.id) }}>{r.id}</button>
                   </td>
                   <td className="muted">{formatAgoPhrase(r.startedAt, now)}</td>
                   <td className="muted">{r.config}</td>
@@ -143,6 +147,17 @@ export function EvalsPage() {
             <table className="list">
               <thead><tr><th>{t('evals.col.case')}</th><th>{t('evals.col.category')}</th><th>{t('evals.col.expected')}</th><th>{t('evals.col.actual')}</th><th>{t('evals.col.hiddenTests')}</th><th>{t('evals.col.checks')}</th><th>{t('evals.col.result')}</th><th>{t('evals.col.before')}</th><th className="num">{t('evals.col.tokens')}</th><th className="num">{t('evals.col.minutes')}</th></tr></thead>
               <tbody>
+                {partial && selected.current && (
+                  <tr style={{ cursor: 'default' }}>
+                    <td className="mono"><Link to={`/tasks/${selected.current.taskId}`}>{selected.current.caseId}</Link></td>
+                    <td colSpan={9}><span className="row"><span className="st running" aria-hidden />{t('evals.inProgressCase')}</span></td>
+                  </tr>
+                )}
+                {cases.length === 0 && (
+                  <tr style={{ cursor: 'default' }}>
+                    <td colSpan={10} className="muted">{selected.cases.length === 0 ? t('evals.noCasesYet') : t('evals.noFailed')}</td>
+                  </tr>
+                )}
                 {casesPage.items.map((c) => {
                   const before = prevResult(c.caseId)
                   const regression = before && passed(before) && !passed(c)
