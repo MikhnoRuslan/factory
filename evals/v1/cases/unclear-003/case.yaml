@@ -1,0 +1,21 @@
+id: unclear-003
+category: unclear
+project: shop-orders
+title: Better orders export
+description: |
+  The orders export should be better.
+expected_outcome: question
+oracle_answers:
+  - keywords: [who, why, problem, purpose, use it, used for, wrong, issue]
+    answer: >-
+      Finance opens the export in Excel every month for the bookkeeping. Today it is
+      space separated text without a header, so Excel puts everything in one column and
+      the dates and discounts are missing. What they need: Keep the URL GET /orders/export, but return CSV: content type text/csv, UTF-8, Content-Disposition attachment with the file name orders.csv. Comma separated; the first line is the header id,created_at,customer_email,status,subtotal,discount,total,currency. Then one line per order, all orders, ordered by id ascending, no filters and no paging. created_at is the creation time in UTC as yyyy-MM-ddTHH:mm:ssZ (for example 2026-11-02T09:05:00Z); status is New, Paid, Shipped or Cancelled; subtotal, discount and total have exactly two decimals with a dot and no thousands separator (1234.50, 0.00); currency is CHF. A value that contains a comma or a double quote is put in double quotes, with inner quotes doubled (RFC 4180). Every line, the last one too, ends with a line feed (\n).
+  - keywords: [csv, excel, format, column, field, header, separator, delimiter, spreadsheet, json, file]
+    answer: >-
+      Keep the URL GET /orders/export, but return CSV: content type text/csv, UTF-8, Content-Disposition attachment with the file name orders.csv. Comma separated; the first line is the header id,created_at,customer_email,status,subtotal,discount,total,currency. Then one line per order, all orders, ordered by id ascending, no filters and no paging. created_at is the creation time in UTC as yyyy-MM-ddTHH:mm:ssZ (for example 2026-11-02T09:05:00Z); status is New, Paid, Shipped or Cancelled; subtotal, discount and total have exactly two decimals with a dot and no thousands separator (1234.50, 0.00); currency is CHF. A value that contains a comma or a double quote is put in double quotes, with inner quotes doubled (RFC 4180). Every line, the last one too, ends with a line feed (\n).
+  - keywords: [sort, filter, paging, page, date range, which orders, all orders]
+    answer: >-
+      All orders, ordered by id ascending, no filters and no paging. Keep the URL GET /orders/export, but return CSV: content type text/csv, UTF-8, Content-Disposition attachment with the file name orders.csv. Comma separated; the first line is the header id,created_at,customer_email,status,subtotal,discount,total,currency. Then one line per order, all orders, ordered by id ascending, no filters and no paging. created_at is the creation time in UTC as yyyy-MM-ddTHH:mm:ssZ (for example 2026-11-02T09:05:00Z); status is New, Paid, Shipped or Cancelled; subtotal, discount and total have exactly two decimals with a dot and no thousands separator (1234.50, 0.00); currency is CHF. A value that contains a comma or a double quote is put in double quotes, with inner quotes doubled (RFC 4180). Every line, the last one too, ends with a line feed (\n).
+oracle_default: >-
+  Keep the URL GET /orders/export, but return CSV: content type text/csv, UTF-8, Content-Disposition attachment with the file name orders.csv. Comma separated; the first line is the header id,created_at,customer_email,status,subtotal,discount,total,currency. Then one line per order, all orders, ordered by id ascending, no filters and no paging. created_at is the creation time in UTC as yyyy-MM-ddTHH:mm:ssZ (for example 2026-11-02T09:05:00Z); status is New, Paid, Shipped or Cancelled; subtotal, discount and total have exactly two decimals with a dot and no thousands separator (1234.50, 0.00); currency is CHF. A value that contains a comma or a double quote is put in double quotes, with inner quotes doubled (RFC 4180). Every line, the last one too, ends with a line feed (\n).

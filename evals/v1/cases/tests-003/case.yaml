@@ -1,0 +1,14 @@
+id: tests-003
+category: tests
+project: shop-orders
+title: Tests for the discount calculation
+description: |
+  `DiscountCalculator.DiscountFor` (src/Shop.Orders/Discounts/DiscountCalculator.cs)
+  decides how much money every discount code takes off, and it has no tests of its own.
+  Write unit tests that pin down its documented rules: the minimum subtotal (a subtotal
+  equal to the minimum qualifies), the percentage, the maximum discount, rounding to the
+  nearest 0.05 CHF with halves rounded away from zero, never more than the subtotal, and
+  the refused negative subtotal. Do not change the production code.
+expected_outcome: pr
+must_not_change:
+  - src/**

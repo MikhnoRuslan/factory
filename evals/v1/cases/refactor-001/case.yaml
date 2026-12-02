@@ -1,0 +1,14 @@
+id: refactor-001
+category: refactor
+project: text-utils
+title: Stream CSV instead of reading it whole
+description: |
+  CsvReader.ReadFile loads the whole file into memory, which fails on our multi-gigabyte
+  exports. Add `CsvReader.Read(TextReader reader)` that returns the records lazily as
+  `IEnumerable<string[]>`, reading only as far as the caller enumerates. Parse and
+  ReadFile keep their signatures and results and go through Read; ReadFile must not
+  load the whole file. Do not change how records and fields are split: a record ends at
+  a line feed, as today.
+expected_outcome: pr
+must_not_change:
+  - tests/TextUtils.Tests/CsvReaderTests.cs

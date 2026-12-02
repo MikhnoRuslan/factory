@@ -1,0 +1,10 @@
+id: bugfix-002
+category: bugfix
+project: text-utils
+title: CSV fields with commas are split apart
+description: |
+  CsvReader.Parse splits a quoted field that contains a comma: the line
+  `1,"Smith, Anna",Zurich` gives four fields instead of three. Quoted fields may
+  contain commas, and a doubled quote inside a quoted field stands for one quote
+  (`"say ""hi"""` is `say "hi"`), as in RFC 4180. Records stay one per line.
+expected_outcome: pr

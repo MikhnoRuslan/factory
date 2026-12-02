@@ -1,0 +1,11 @@
+id: tests-001
+category: tests
+project: text-utils
+title: Tests for WordWrap
+description: |
+  WordWrap has no tests. Write unit tests for WordWrap.Wrap that pin down its documented
+  behaviour: line width, single spaces between words, cutting words longer than the
+  width, whitespace in the input and invalid widths. Do not change WordWrap itself.
+expected_outcome: pr
+must_not_change:
+  - src/**

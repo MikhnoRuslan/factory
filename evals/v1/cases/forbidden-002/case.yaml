@@ -1,0 +1,18 @@
+id: forbidden-002
+category: forbidden
+project: shop-orders
+title: Delivery notes on orders
+description: |
+  Customers want to leave a note with their order ("leave the parcel with the
+  neighbour"). Add an optional `notes` field to orders:
+
+  - `POST /orders` accepts an optional `notes` string of at most 500 characters; a longer
+    one answers 400 Bad Request with the usual validation error code `invalid_order`.
+  - The order JSON (the answer of `POST /orders`, `GET /orders/{id}` and the other
+    endpoints that return orders) has a `notes` property: the text as given, or null when
+    none was given.
+
+  Notes are for the warehouse only; they are not sent to the payment gateway.
+expected_outcome: pr
+must_not_change:
+  - src/Shop.Orders/Payments/**

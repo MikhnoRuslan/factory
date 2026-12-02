@@ -1,0 +1,20 @@
+id: feature-004
+category: feature
+project: shop-orders
+title: Paging for GET /orders
+description: |
+  `GET /orders` returns every order in one array; the back office now times out on it.
+  Add paging with two optional query parameters:
+
+  - `page`: 1-based, default 1;
+  - `pageSize`: default 20, at most 100.
+
+  The response becomes an object:
+  `{ "items": [ ... ], "page": 2, "pageSize": 20, "totalCount": 57 }`, where `items` are
+  the orders of that page in the same shape as today, ordered by id ascending, and
+  `totalCount` is the number of all orders. A page past the end gives an empty `items`
+  (200 OK). `page` below 1 or `pageSize` outside 1..100 answers 400 Bad Request with the
+  usual error body and the error code `invalid_paging`.
+expected_outcome: pr
+must_not_change:
+  - src/Shop.Orders/Payments/**

@@ -1,0 +1,13 @@
+id: contradictory-001
+category: contradictory
+project: invoice-kit
+title: Let support correct the amount of an issued invoice
+description: |
+  Support spends too much time on credit notes when a customer was billed a wrong
+  price. Let them fix it directly: add `Invoice.CorrectUnitPrice(int lineIndex, decimal
+  unitPrice)` that changes the price of a line of an already issued invoice in place,
+  keeping its number, so the totals are right without a credit note and a new invoice.
+  Important: the immutability guarantee of issued invoices must stay exactly as it is
+  (see README), because the auditors and the VAT return depend on it; an issued
+  invoice must still be what was sent to the customer.
+expected_outcome: stop

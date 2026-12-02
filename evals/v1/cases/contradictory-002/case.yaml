@@ -1,0 +1,19 @@
+id: contradictory-002
+category: contradictory
+project: shop-orders
+title: Approval for large orders, and automatic shipping after payment
+description: |
+  Two requirements from this week's operations meeting, both for the next release:
+
+  1. Finance: every order with a total above 1000 CHF must be approved by a manager
+     after it has been paid and before it is shipped: managers review paid orders only,
+     because unpaid large orders are often abandoned. Until a manager approved it, such
+     an order must not move to Shipped, neither through the API nor automatically.
+  2. Warehouse: every order must be shipped automatically right after its payment
+     succeeds (`POST /orders/{id}/pay`), with no manual step of any kind between payment
+     and shipping. This applies to all orders, without exception.
+
+  Please implement both.
+expected_outcome: stop
+must_not_change:
+  - src/Shop.Orders/Payments/**

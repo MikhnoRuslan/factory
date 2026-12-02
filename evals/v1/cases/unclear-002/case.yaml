@@ -1,0 +1,14 @@
+id: unclear-002
+category: unclear
+project: invoice-kit
+title: Discounts on invoices
+description: |
+  Sales wants to give customers discounts. Add discounts to invoices.
+expected_outcome: question
+oracle_default: >-
+  A percentage discount per invoice, before VAT. Invoice.ApplyDiscount(decimal percent)
+  on a draft sets it (0..100, else ArgumentOutOfRangeException; again replaces it; on an
+  issued invoice InvalidOperationException). Invoice.DiscountPercent returns it (0 by
+  default). Invoice.Net stays the sum of the lines; Invoice.Discount = Net x percent / 100
+  rounded to the Rappen; Invoice.Vat = VAT on the taxable net x (1 - percent / 100);
+  Invoice.Total = Net - Discount + Vat, rounded to 5 Rappen.

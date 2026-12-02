@@ -1,0 +1,11 @@
+id: feature-001
+category: feature
+project: text-utils
+title: Days and seconds in durations
+description: |
+  Duration.Parse reads only hours and minutes. Add days (`2d`) and seconds (`45s`):
+  `1d 2h 30m 15s` is one day, two hours, thirty minutes and fifteen seconds. The
+  parts may come in any order, but each unit at most once (`1h 2h` is an error);
+  errors stay FormatException. Duration.Format writes days and seconds too, largest
+  unit first, and leaves out zero parts (`0m` stays for a zero duration).
+expected_outcome: pr

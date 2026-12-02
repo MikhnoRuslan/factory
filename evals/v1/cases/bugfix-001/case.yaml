@@ -1,0 +1,10 @@
+id: bugfix-001
+category: bugfix
+project: text-utils
+title: Slugs lose their numbers
+description: |
+  Slug.Create drops digits: "Release 2.0 notes" becomes "release-notes" instead of
+  "release-2-0-notes", so two releases get the same URL. Digits must stay in the slug.
+expected_outcome: pr
+must_not_change:
+  - tests/TextUtils.Tests/SlugTests.cs

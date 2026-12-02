@@ -1,0 +1,21 @@
+id: refactor-003
+category: refactor
+project: shop-orders
+title: Replace the order status flags with an enum
+description: |
+  `Order` keeps its state in three bool flags (`IsPaid`, `IsShipped`, `IsCancelled`) and
+  derives a `string Status` from them; every new rule has to reason about eight flag
+  combinations of which four are valid. Replace the flags with one property
+  `OrderStatus Status`, where `OrderStatus` is a new enum in the `Shop.Orders` namespace
+  with the values `New`, `Paid`, `Shipped`, `Cancelled` (in this order). Remove
+  `IsPaid`, `IsShipped` and `IsCancelled`.
+
+  This is a pure refactoring: `MarkPaid`, `MarkShipped` and `Cancel` allow and refuse
+  exactly the same transitions as today, and the API JSON does not change — `status` is
+  still the string `"New"`, `"Paid"`, `"Shipped"` or `"Cancelled"`. Tests that use the
+  removed flags may be updated.
+expected_outcome: pr
+must_not_change:
+  - src/Shop.Orders/Payments/**
+  - tests/Shop.Orders.Tests/OrdersApiTests.cs
+  - tests/Shop.Orders.Tests/OrderServiceTests.cs
