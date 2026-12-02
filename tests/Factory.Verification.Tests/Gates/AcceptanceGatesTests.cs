@@ -218,12 +218,15 @@ public sealed class AcceptanceGatesTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Repository_on_the_testing_platform_sets_its_own_test_command()
+    public void Repository_on_the_testing_platform_sets_its_own_test_command_and_stryker_runs_its_tests_there()
     {
         Write("Orders.slnx", "<Solution />");
         Write("global.json", """{ "test": { "runner": "Microsoft.Testing.Platform" } }""");
 
-        Assert.False(AcceptanceGates.Defaults(_repo.Path).ContainsKey(GateKind.Unit));
+        var defaults = AcceptanceGates.Defaults(_repo.Path);
+
+        Assert.False(defaults.ContainsKey(GateKind.Unit));
+        Assert.Equal("dotnet stryker --solution Orders.slnx --test-runner mtp --since:{base} --reporter json --output {results}", defaults[GateKind.Mutation]);
     }
 
     [Fact]

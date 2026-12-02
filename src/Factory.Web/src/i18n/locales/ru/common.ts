@@ -149,6 +149,8 @@ export const common: Messages<typeof en> = {
     hint_required: 'Нужна подсказка',
     round_unknown: 'Раунда {{round}} нет',
     eval_running: 'Прогон evals уже идёт',
+    eval_not_running: 'Прогон evals уже закончился',
+    eval_unknown: 'Нет прогона evals {{id}}',
     eval_dataset_missing: 'Датасет evals недоступен: {{reason}}',
     fact_unknown: 'Неизвестный факт {{id}}',
     fact_invalid_state: 'Факт {{id}} изменился — обновите страницу',

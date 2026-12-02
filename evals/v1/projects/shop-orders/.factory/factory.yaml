@@ -2,6 +2,11 @@
 version: 2
 
 acceptance:
+  tests:
+    # The tests run on Microsoft.Testing.Platform (global.json): xUnit v3 writes the TRX itself and takes the
+    # VSTest-style --filter the fix loop passes.
+    unit:
+      command: "dotnet test --solution ShopOrders.slnx --no-build {filter} --report-xunit-trx --results-directory {results}"
   security:
     policies:
       # The payment gateway client is owned by the payments team and changes only through their review.

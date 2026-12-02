@@ -81,14 +81,15 @@ describe('HttpFactoryApi', () => {
     expect(calls).toEqual([])
   })
 
-  it('lists eval runs and starts one, refused while another runs', async () => {
-    const calls = fakeFetch({ status: 200, body: [] }, { status: 201, body: { id: '3' } }, { status: 409, body: { code: 'eval_running' } })
+  it('lists eval runs and starts one, refused while another runs, and stops it', async () => {
+    const calls = fakeFetch({ status: 200, body: [] }, { status: 201, body: { id: '3' } }, { status: 409, body: { code: 'eval_running' } }, { status: 204 })
     const api = new HttpFactoryApi()
 
     expect(await api.listEvalRuns()).toEqual([])
     expect(await api.startEvalRun()).toMatchObject({ id: '3' })
     await expect(api.startEvalRun()).rejects.toMatchObject({ code: 'eval_running' })
-    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(['GET /api/evals', 'POST /api/evals', 'POST /api/evals'])
+    await api.cancelEvalRun('3')
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(['GET /api/evals', 'POST /api/evals', 'POST /api/evals', 'POST /api/evals/3/cancel'])
   })
 
   it('reaches project memory by fact id and sends the review action', async () => {

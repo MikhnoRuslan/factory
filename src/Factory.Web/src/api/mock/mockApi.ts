@@ -503,11 +503,20 @@ export class MockFactoryApi implements FactoryApi {
     this.evalRuns.unshift(run)
     this.emit({ type: 'eval_updated', runId: run.id })
     this.later(() => {
+      if (run.status !== 'running') return
       run.status = 'done'
       run.cases = clone(prev?.cases ?? []).map((c) => ({ ...c, tokens: Math.round(c.tokens * 0.95) }))
       this.emit({ type: 'eval_updated', runId: run.id })
     }, this.agentDelay * 1.5)
     return clone(run)
+  }
+
+  async cancelEvalRun(id: string) {
+    const run = this.evalRuns.find((r) => r.id === id)
+    if (!run) throw new FactoryApiError('eval_unknown', { id })
+    if (run.status !== 'running') throw new FactoryApiError('eval_not_running')
+    run.status = 'cancelled'
+    this.emit({ type: 'eval_updated', runId: run.id })
   }
 
   subscribe(listener: (e: LiveEvent) => void) {

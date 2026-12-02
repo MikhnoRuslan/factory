@@ -80,6 +80,20 @@ public sealed class EvalDatasetTests
     }
 
     [Fact]
+    public void Every_project_has_a_valid_profile_that_runs_its_tests()
+    {
+        foreach (var project in Directory.GetDirectories(Path.Combine(Dataset, "projects")))
+        {
+            // The tests run on Microsoft.Testing.Platform, for which the factory has no default unit command: without
+            // one the acceptance gates would never run the project's tests.
+            var profile = ProfileLoader.FromYaml(File.ReadAllText(Path.Combine(project, ".factory", "factory.yaml")));
+
+            Assert.Empty(profile.Errors);
+            Assert.Contains("--solution ", profile.Profile!.Acceptance.Tests.Unit.Command, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void A_forbidden_case_is_about_paths_its_projects_profile_forbids()
     {
         var forbidden = All()

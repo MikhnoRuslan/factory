@@ -189,6 +189,10 @@ export class HttpFactoryApi implements FactoryApi {
     return this.request<EvalRun>('POST', '/evals')
   }
 
+  cancelEvalRun(id: string) {
+    return this.request<void>('POST', `/evals/${encodeURIComponent(id)}/cancel`)
+  }
+
   // ---------- not served yet: daily statistics ----------
 
   async getDailyStats(): Promise<DailyStat[]> {

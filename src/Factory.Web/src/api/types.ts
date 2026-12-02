@@ -471,8 +471,8 @@ export interface EvalRun {
   id: string
   datasetVersion: string
   startedAt: number
-  /** `failed`: the run could not go on; its cases so far are shown, but it is never the baseline. */
-  status: 'running' | 'done' | 'failed'
+  /** `failed`: the run could not go on; `cancelled`: a person stopped it. Their cases so far are shown, but neither is ever the baseline. */
+  status: 'running' | 'done' | 'failed' | 'cancelled'
   config: string
   /** The cases that ended so far; a running run has fewer than {@link total}. */
   cases: EvalCaseResult[]
@@ -576,6 +576,8 @@ export interface FactoryApi {
 
   listEvalRuns(): Promise<EvalRun[]>
   startEvalRun(): Promise<EvalRun>
+  /** Stops a running run: no further case starts and the task of the case going on is cancelled. */
+  cancelEvalRun(id: string): Promise<void>
   getDailyStats(days: number): Promise<DailyStat[]>
 
   subscribe(listener: (event: LiveEvent) => void): () => void

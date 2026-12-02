@@ -38,6 +38,7 @@ export function EvalsPage() {
       return next
     })
   const [starting, setStarting] = useState(false)
+  const [stopping, setStopping] = useState(false)
   const now = useNow(30_000)
 
   // Derived before the early returns: pagination hooks must run on every render.
@@ -104,10 +105,21 @@ export function EvalsPage() {
                   <td className="num">{r.status === 'done' ? `${Math.round(s.passRate * 100)}%` : r.total ? `${r.cases.length}/${r.total}` : '—'}</td>
                   <td>
                     {r.status === 'running'
-                      ? <span className="row"><span className="st running" aria-hidden />{t('evals.running')}</span>
+                      ? (
+                        <span className="row">
+                          <span className="st running" aria-hidden />{t('evals.running')}
+                          <button className="btn ghost" disabled={stopping} onClick={async (e) => {
+                            e.stopPropagation()
+                            setStopping(true)
+                            try { await api.cancelEvalRun(r.id); toast(t('evals.stopped')) } catch (err) { toast(errorText(err)) } finally { setStopping(false) }
+                          }}>{t('evals.stop')}</button>
+                        </span>
+                      )
                       : r.status === 'failed'
                         ? <Hint text={r.error ?? ''}><Chip tone="failed">{t('evals.runFailed')}</Chip></Hint>
-                        : <Chip tone="done">{t('evals.done')}</Chip>}
+                        : r.status === 'cancelled'
+                          ? <Chip>{t('evals.runCancelled')}</Chip>
+                          : <Chip tone="done">{t('evals.done')}</Chip>}
                   </td>
                 </tr>
               )

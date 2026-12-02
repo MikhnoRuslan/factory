@@ -46,6 +46,9 @@ export const evals = {
   hiddenPassed: 'passed',
   hiddenFailed: 'failed',
   runFailed: 'failed',
+  runCancelled: 'stopped',
+  stop: 'Stop',
+  stopped: 'Run stopped',
   check: { oldTests: 'tests', gates: 'gates', scope: 'scope' },
   category: {
     bugfix: 'bugfix',

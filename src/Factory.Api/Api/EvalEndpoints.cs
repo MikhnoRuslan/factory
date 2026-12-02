@@ -23,7 +23,7 @@ public sealed record EvalRunDto(string Id, string DatasetVersion, long StartedAt
 /// <summary>
 /// Eval runs (T-027, ADR-0016) in the shapes of the UI's <c>EvalRun</c> and <c>EvalCaseResult</c>: the newest first,
 /// each with the cases that ended so far. A run is started here and run by the <see cref="EvalWorker"/>; a run that
-/// could not go on is <c>failed</c> and never a baseline.
+/// could not go on is <c>failed</c>, one a person stopped <c>cancelled</c>; neither is ever a baseline.
 /// </summary>
 public static class EvalEndpoints
 {
@@ -34,6 +34,18 @@ public static class EvalEndpoints
         api.MapGet("/evals", async (EvalRepository evals, CancellationToken ct) =>
             (await evals.ListAsync(Runs, ct)).Select(ToDto).ToList());
         api.MapPost("/evals", StartAsync);
+        api.MapPost("/evals/{id}/cancel", CancelAsync);
+    }
+
+    private static async Task<IResult> CancelAsync(string id, EvalHarness harness, EvalRepository evals, CancellationToken cancellationToken)
+    {
+        var runId = TaskViews.ParseId(id, "eval_unknown");
+        if (await harness.CancelRunAsync(runId, cancellationToken))
+        {
+            return Results.NoContent();
+        }
+
+        throw await evals.StatusAsync(runId, cancellationToken) is null ? ApiException.NotFound("eval_unknown", id) : ApiException.Conflict("eval_not_running");
     }
 
     private static async Task<IResult> StartAsync(EvalHarness harness, EvalRepository evals, CancellationToken cancellationToken)
