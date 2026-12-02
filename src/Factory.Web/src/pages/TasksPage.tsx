@@ -6,6 +6,7 @@ import { usePageTitle } from '../hooks/usePageTitle'
 import { currentSearchParams, withoutPages } from '../hooks/usePagination'
 import { TaskTable } from '../components/TaskTable'
 import { ErrorBox, Loading } from '../components/ui'
+import { taskKey } from '../domain/task'
 
 const STATUS_FILTERS = [
   { id: 'all', label: 'tasks.filterAll', match: () => true },
@@ -41,7 +42,7 @@ export function TasksPage() {
     statusMatch(task) &&
     (!project || task.projectId === project) &&
     (!source || task.source === source) &&
-    (!q || `${task.id} ${task.title}`.toLowerCase().includes(q.toLowerCase())))
+    (!q || `${taskKey(task)} ${task.title}`.toLowerCase().includes(q.toLowerCase())))
 
   return (
     <main className="main">

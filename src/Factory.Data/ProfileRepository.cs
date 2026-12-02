@@ -28,6 +28,36 @@ public sealed class ProfileRepository(NpgsqlDataSource dataSource)
         return profile;
     }
 
+    /// <summary>
+    /// Saves a new version only if the current one is still <paramref name="basedOn"/>, checked under the project's
+    /// lock: an editor that saves a whole profile must not undo a version saved after it loaded. Null when it is not.
+    /// </summary>
+    public async Task<ProjectProfile?> AddVersionIfCurrentAsync(
+        long projectId,
+        int basedOn,
+        ProfileSource source,
+        string profileJson,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        await LockProjectAsync(connection, transaction, projectId, cancellationToken);
+        await using (var current = new NpgsqlCommand(
+            "SELECT max(version) FROM project_profiles WHERE project_id = @project_id", connection, transaction))
+        {
+            current.Parameters.AddWithValue("project_id", projectId);
+            if (await current.ExecuteScalarAsync(cancellationToken) is not int version || version != basedOn)
+            {
+                return null;
+            }
+        }
+
+        var profile = await AddNextVersionAsync(connection, transaction, projectId, source, profileJson, null, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return profile;
+    }
+
     public async Task<ProjectProfile?> GetCurrentAsync(long projectId, CancellationToken cancellationToken = default)
     {
         await using var command = dataSource.CreateCommand(

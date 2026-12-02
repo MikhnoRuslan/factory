@@ -45,7 +45,13 @@ public static class ProfileEndpoints
             return Results.Json(result.Errors.Select(ProfileViews.ToDto).ToList(), statusCode: StatusCodes.Status422UnprocessableEntity);
         }
 
-        await profiles.AddVersionAsync(projectId, ProfileSource.Ui, result.Document!.ToJsonString(), cancellationToken: cancellationToken);
+        // Checked again where the version is written: another save may have come in since the check above.
+        if (await profiles.AddVersionIfCurrentAsync(projectId, current.Version, ProfileSource.Ui, result.Document!.ToJsonString(), cancellationToken) is null)
+        {
+            var latest = await profiles.GetCurrentAsync(projectId, cancellationToken);
+            throw ApiException.Conflict("profile_outdated", new Dictionary<string, object> { ["version"] = latest?.Version ?? current.Version });
+        }
+
         await live.ProfileUpdatedAsync(projectId, cancellationToken);
         return Results.Ok(Array.Empty<ValidationErrorDto>());
     }

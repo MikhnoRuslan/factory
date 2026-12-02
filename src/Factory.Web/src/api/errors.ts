@@ -17,6 +17,8 @@ export type ApiErrorCode =
   | 'answers_required'
   | 'origin_forbidden'
   | 'action_pending'
+  | 'not_available'
+  | 'server_error'
   | 'parallel_range'
   | 'task_unknown'
   | 'title_required'

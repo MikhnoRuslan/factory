@@ -55,7 +55,7 @@ public static partial class ProjectEndpoints
     }
 
     private static async Task<IResult> CreateAsync(
-        NewProjectInput input, ProjectRepository projects, ProfileRepository profiles, WorkspaceManager git, IOptions<FactoryOptions> factory,
+        NewProjectInput input, ProjectRepository projects, ProfileRepository profiles, WorkspaceManager git, IOptions<FactoryOptions> factory, LiveEvents live,
         CancellationToken cancellationToken)
     {
         var (url, scm, _) = Normalize(input.RepoUrl, factory.Value.Mode == FactoryMode.Local);
@@ -133,6 +133,8 @@ public static partial class ProjectEndpoints
             throw;
         }
 
+        // Open pages list the projects: they reload on this event, as on any profile change.
+        await live.ProfileUpdatedAsync(created.Id, cancellationToken);
         return Results.Created($"/api/projects/{created.Id}", await ViewAsync(created, profiles, cancellationToken));
     }
 

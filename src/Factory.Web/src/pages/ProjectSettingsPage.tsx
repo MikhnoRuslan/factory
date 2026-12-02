@@ -4,10 +4,11 @@ import { useParams } from 'react-router-dom'
 import { useApi, useQuery } from '../api/context'
 import type { Profile, ProfileValidationError } from '../api/types'
 import { DiffView } from '../components/DiffView'
+import { useProjectName } from '../hooks/useProjectName'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { useToast } from '../components/toast-context'
 import { ErrorBox, Loading } from '../components/ui'
-import { validationText } from '../i18n'
+import { errorText, validationText } from '../i18n'
 import { StepsByStage } from './settings/StepsByStage'
 import { MemorySettingsCard } from './settings/MemorySettingsCard'
 
@@ -17,10 +18,11 @@ export function ProjectSettingsPage() {
   const api = useApi()
   const toast = useToast()
   const profileQ = useQuery((a) => a.getProfile(id), [id])
+  const projectName = useProjectName(id)
   const [draft, setDraft] = useState<Profile | null>(null)
   const [errors, setErrors] = useState<ProfileValidationError[]>([])
   const [showDiff, setShowDiff] = useState(false)
-  usePageTitle(t('settings.pageTitle'), { label: id, to: `/projects/${id}` })
+  usePageTitle(t('settings.pageTitle'), { label: projectName, to: `/projects/${id}` })
 
   if (profileQ.error) return <main className="main"><ErrorBox error={profileQ.error} /></main>
   const server = profileQ.data?.projectId === id ? profileQ.data : undefined
@@ -44,11 +46,21 @@ export function ProjectSettingsPage() {
 
   const save = async () => {
     if (!edits) return
-    const result = await api.saveProfile(edits)
+    const submitted = edits
+    let result: ProfileValidationError[]
+    try {
+      result = await api.saveProfile(submitted)
+    } catch (e) {
+      // A newer version was saved meanwhile (profile_outdated): the message says to reload; the edits stay.
+      toast(errorText(e))
+      return
+    }
+
     setErrors(result)
     if (result.length === 0) {
       toast(t('settings.saved'))
-      setDraft(null)
+      // Edits made while the save was in flight are not in it: they stay as the draft.
+      setDraft((d) => (d === submitted ? null : d))
     } else {
       toast(t('settings.saveFailed'))
     }
@@ -67,7 +79,7 @@ export function ProjectSettingsPage() {
   return (
     <main className="main">
       <div className="page-head">
-        <h1>{t('settings.heading', { id })}</h1>
+        <h1>{t('settings.heading', { id: projectName })}</h1>
         <span className="subtitle">{t('settings.profileVersion', { n: server.version })}</span>
         <div className="actions">
           <button className="btn" onClick={exportYaml}>{t('settings.exportYaml')}</button>

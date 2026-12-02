@@ -6,8 +6,10 @@ export function ApiProvider({ api, children }: { api: FactoryApi; children: Reac
   const [version, setVersion] = useState(0)
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const unsubscribe = api.subscribe(() => {
-      if (timer) return
+    const unsubscribe = api.subscribe((event) => {
+      // A log line changes nothing but the log, which its task page appends itself (useTaskLogs): reloading every
+      // query for each line would flood the API while an agent works.
+      if (event.type === 'log_line' || timer) return
       // Batch bursts of events (the mock emits several per tick) into one re-render.
       timer = setTimeout(() => {
         timer = undefined

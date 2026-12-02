@@ -2,7 +2,7 @@
 
 Autonomous multi-project coding pipeline: task (UI / Jira / GitHub) → Refinement → Planning → Plan approval → Implement → Write tests → Critic → Judge → Acceptance gates → Publish PR, plus project memory. Claude Code and Codex run as CLIs on subscriptions; the factory core is .NET + PostgreSQL. Overview and diagram: [README.md](README.md).
 
-**Status (2026-12-01):** design, ADRs, 4 PoCs and the React UI on a mock API are done. The backend solution skeleton (`Factory.slnx`, T-001) and CI are in place; the project profile (T-006) is in `src/Factory.Domain/Profiles`, the step queue and task transitions (T-005) in `src/Factory.Data/Queue` with the loop in `Factory.Orchestrator`, task worktrees (T-009) in `src/Factory.Workspace`, agent CLIs, the agent step runner (T-007) and step contracts with prompts and schemas (T-008) in `src/Factory.AgentRunner`, the SCM gateway with the GitHub adapter (T-010) in `src/Factory.Scm`, the acceptance environment (T-015: restore, build, test services) test gates with baseline (T-016) and the acceptance step with verdict, report and fix loop (T-018) in `src/Factory.Verification`; step worktrees (`StepWorkspaces`) live in `Factory.Workspace`. Publish PR with the release notes step and the pull request watcher (T-019) is in `src/Factory.Scm/Publishing`. Built-in step skills (T-033) live in `src/Factory.AgentRunner/Steps/Skills/` and load natively per session (`Agents/StepSkills.cs`: a Claude plugin via `--plugin-dir`, Codex `.agents/skills/factory-*`). Planning writes two plans in parallel and merges them (T-034: `AgentStepRunner.RunPlanningAsync`, drafts in `plan_drafts`; profile format version 2). The Factory API (T-021) is in `src/Factory.Api/Api`: REST under `/api` in the shapes of `src/Factory.Web/src/api/types.ts`, the SignalR hub `/api/live` fed by Postgres `LISTEN`, OpenAPI at `/api/openapi.json`. Subscription limits (T-028): the budget rule in `src/Factory.Domain/Limits`, `SubscriptionLimits` in Data; workers leave a paused provider's steps in the queue. Switching the UI from the mock to the API (T-022) and intake (T-012) are next, plan in `task/`.
+**Status (2026-12-01):** design, ADRs, 4 PoCs and the React UI on a mock API are done. The backend solution skeleton (`Factory.slnx`, T-001) and CI are in place; the project profile (T-006) is in `src/Factory.Domain/Profiles`, the step queue and task transitions (T-005) in `src/Factory.Data/Queue` with the loop in `Factory.Orchestrator`, task worktrees (T-009) in `src/Factory.Workspace`, agent CLIs, the agent step runner (T-007) and step contracts with prompts and schemas (T-008) in `src/Factory.AgentRunner`, the SCM gateway with the GitHub adapter (T-010) in `src/Factory.Scm`, the acceptance environment (T-015: restore, build, test services) test gates with baseline (T-016) and the acceptance step with verdict, report and fix loop (T-018) in `src/Factory.Verification`; step worktrees (`StepWorkspaces`) live in `Factory.Workspace`. Publish PR with the release notes step and the pull request watcher (T-019) is in `src/Factory.Scm/Publishing`. Built-in step skills (T-033) live in `src/Factory.AgentRunner/Steps/Skills/` and load natively per session (`Agents/StepSkills.cs`: a Claude plugin via `--plugin-dir`, Codex `.agents/skills/factory-*`). Planning writes two plans in parallel and merges them (T-034: `AgentStepRunner.RunPlanningAsync`, drafts in `plan_drafts`; profile format version 2). The Factory API (T-021) is in `src/Factory.Api/Api`: REST under `/api` in the shapes of `src/Factory.Web/src/api/types.ts`, the SignalR hub `/api/live` fed by Postgres `LISTEN`, OpenAPI at `/api/openapi.json`. Subscription limits (T-028): the budget rule in `src/Factory.Domain/Limits`, `SubscriptionLimits` in Data; workers leave a paused provider's steps in the queue. The UI talks to the real API through `api/http/httpApi.ts` (`npm run dev:api`, T-022); the mock stays for `npm run dev`, tests and e2e. Intake from GitHub Issues (T-012) is next, plan in `task/`.
 
 ## Where things are
 
@@ -12,7 +12,7 @@ Autonomous multi-project coding pipeline: task (UI / Jira / GitHub) → Refineme
 | What to build next, dependencies, MVP | `task/README.md`, `task/T-0NN-*.md` |
 | Measured facts (timings, CLI quirks) | `poc/README.md` and each `poc/*.Poc/README.md` |
 | Screen specs, design tokens, prototypes | `design/` |
-| UI code | `src/Factory.Web/src` — `api/types.ts` (the Factory API contract), `api/mock/` (in-memory implementation + seed), `domain/` (pure logic), `pages/`, `components/`, `i18n/locales/{en,ru}/` |
+| UI code | `src/Factory.Web/src` — `api/types.ts` (the Factory API contract), `api/http/` (client of the real API), `api/mock/` (in-memory implementation + seed), `domain/` (pure logic), `pages/`, `components/`, `i18n/locales/{en,ru}/` |
 | UI end-to-end scenarios | `src/Factory.Web/e2e/*.spec.ts` |
 | Diagrams for docs | `docs/diagrams/*.js` → PNG via the `dark-diagram` skill |
 | C4, pipeline, stage details, UI wireframes | Miro board (link in `docs/adr/README.md`), light "Bright Paper" style, Russian labels |
@@ -23,7 +23,8 @@ Key ADRs: 0001 own state machine · 0004 CLIs on subscriptions (own `CLAUDE_CONF
 
 ```bash
 cd src/Factory.Web
-npm run dev      # Vite on 5173 (e2e uses its own server on 4300)
+npm run dev      # Vite on 5173 with the in-memory mock (e2e uses its own server on 4300)
+npm run dev:api  # the same UI against the real Factory API on 5180 (./factory.ps1 up) through Vite's proxy
 npm test         # vitest
 npm run e2e      # Playwright in local Chrome; ~2 min
 npm run lint     # oxlint

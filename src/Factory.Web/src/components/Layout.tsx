@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useQuery } from '../api/context'
 import { formatPercent, formatTokens } from '../domain/format'
-import { inboxItems } from '../domain/task'
+import { inboxItems, taskKey } from '../domain/task'
 import { LANGUAGES, setLanguage, type Language } from '../i18n'
 import { Hint } from './Tooltip'
 import { useHotkeys } from '../hooks/useHotkeys'
@@ -139,7 +139,7 @@ function SearchBox({ inputRef }: { inputRef: React.RefObject<HTMLInputElement | 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q || !tasks) return []
-    return tasks.filter((t) => t.id.toLowerCase().includes(q) || t.title.toLowerCase().includes(q)).slice(0, 7)
+    return tasks.filter((t) => taskKey(t).toLowerCase().includes(q) || t.title.toLowerCase().includes(q)).slice(0, 7)
   }, [query, tasks])
 
   const go = (id: string) => {
@@ -178,7 +178,7 @@ function SearchBox({ inputRef }: { inputRef: React.RefObject<HTMLInputElement | 
         <div className="search-results" role="listbox" id="search-results" aria-label={t('nav.searchResults')}>
           {results.map((t, i) => (
             <div key={t.id} id={`search-option-${t.id}`} role="option" aria-selected={i === active} className={`search-result${i === active ? ' active' : ''}`} onMouseDown={() => go(t.id)}>
-              <StatusIcon status={t.status} /><span className="mono faint">{t.id}</span>{t.title}
+              <StatusIcon status={t.status} /><span className="mono faint">{taskKey(t)}</span>{t.title}
             </div>
           ))}
         </div>

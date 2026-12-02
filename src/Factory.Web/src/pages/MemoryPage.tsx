@@ -10,6 +10,7 @@ import { ErrorBox, Loading } from '../components/ui'
 import { formatAgo, formatAgoPhrase } from '../domain/format'
 import { eventText, evidenceText, FACT_MAX, factLink, parseEvidence, FACT_STATUSES, FACT_TYPES, factMatches, factText, factTypeLabel, parseScope, sourceTask, sourceText, staleText } from '../domain/memory'
 import { useNow } from '../hooks/useNow'
+import { useProjectName } from '../hooks/useProjectName'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { currentSearchParams, type Page, useUrlPagination, withoutPages } from '../hooks/usePagination'
 import { errorText, validationText } from '../i18n'
@@ -34,10 +35,11 @@ export function MemoryPage() {
   const now = useNow(30_000)
   const factsQ = useQuery((a) => a.listMemory(id), [id])
   const eventsQ = useQuery((a) => a.listMemoryEvents(id), [id])
+  const projectName = useProjectName(id)
   const profileQ = useQuery((a) => a.getProfile(id), [id])
   const [params, setParams] = useSearchParams()
   const [adding, setAdding] = useState(false)
-  usePageTitle(t('memory.pageTitle'), { label: id, to: `/projects/${id}` })
+  usePageTitle(t('memory.pageTitle'), { label: projectName, to: `/projects/${id}` })
 
   const rawView = params.get('view')
   const facts = factsQ.data ?? []

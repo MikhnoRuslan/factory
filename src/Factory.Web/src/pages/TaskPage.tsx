@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import { useApi, useQuery } from '../api/context'
+import { useTaskLogs } from '../hooks/useTaskLogs'
 import type { AcceptanceReport, GateKind, Task } from '../api/types'
 import { WaitingPanel } from '../components/HumanActions'
 import { usePageTitle } from '../hooks/usePageTitle'
@@ -9,7 +10,7 @@ import { LogView } from '../components/LogView'
 import { useToast } from '../components/toast-context'
 import { Chip, ErrorBox, ExecutorChip, Loading, StatusIcon, StepIcon } from '../components/ui'
 import { formatAgoPhrase, formatDuration, formatTokens } from '../domain/format'
-import { statusLabel, stepDetail, waitingLabel, isFinished, tokensBy, totalTokens, stepName, stepDescription } from '../domain/task'
+import { statusLabel, stepDetail, waitingLabel, isFinished, tokensBy, totalTokens, stepName, stepDescription, taskKey } from '../domain/task'
 import { TipRow } from '../components/Tooltip'
 import i18n, { errorText } from '../i18n'
 import { useNow } from '../hooks/useNow'
@@ -21,14 +22,14 @@ export function TaskPage() {
   const api = useApi()
   const toast = useToast()
   const taskQ = useQuery((a) => a.getTask(id), [id])
-  const logsQ = useQuery((a) => a.getLogs(id), [id])
+  const logsQ = useTaskLogs(id)
   const accQ = useQuery((a) => a.getAcceptance(id), [id])
   const projectsQ = useQuery((a) => a.listProjects())
   const profileQ = useQuery((a) => (taskQ.data ? a.getProfile(taskQ.data.projectId) : Promise.resolve(undefined)), [taskQ.data?.projectId])
   const [selectedStep, setSelectedStep] = useState<string | null>(null)
   const now = useNow()
   const task = taskQ.data
-  usePageTitle(task ? `${task.id} · ${task.title}` : id, { label: t('task.crumb'), to: '/tasks' })
+  usePageTitle(task ? `${taskKey(task)} · ${task.title}` : id, { label: t('task.crumb'), to: '/tasks' })
 
   if (taskQ.error) return <main className="main"><ErrorBox error={taskQ.error} /></main>
   if (taskQ.loading && !task) return <main className="main"><Loading /></main>
@@ -45,13 +46,13 @@ export function TaskPage() {
     <main className="main">
       <div className="page-head">
         <StatusIcon status={task.status} />
-        <h1><span className="mono faint">{task.id}</span> {task.title}</h1>
+        <h1><span className="mono faint">{taskKey(task)}</span> {task.title}</h1>
         <Chip tone={task.status === 'done' ? 'done' : task.status === 'cancelled' ? 'failed' : task.status === 'waiting_human' ? 'human' : 'neutral'}>{statusLabel(task.status)}</Chip>
         <div className="actions">
           {(task.status === 'running' || task.status === 'queued') && <button className="btn" onClick={() => act(() => api.pauseTask(task.id), t('task.paused'))}>{t('task.pause')}</button>}
           {task.status === 'paused' && <button className="btn" onClick={() => act(() => api.resumeTask(task.id), t('task.resumed'))}>{t('task.resume')}</button>}
           {!isFinished(task) && (
-            <button className="btn danger" onClick={() => { if (window.confirm(t('task.cancelConfirm', { id: task.id }))) void act(() => api.cancelTask(task.id), t('task.cancelled')) }}>{t('task.cancel')}</button>
+            <button className="btn danger" onClick={() => { if (window.confirm(t('task.cancelConfirm', { id: taskKey(task) }))) void act(() => api.cancelTask(task.id), t('task.cancelled')) }}>{t('task.cancel')}</button>
           )}
           {task.prUrl && <a className="btn primary" href={task.prUrl}>{t('task.openPr')}</a>}
         </div>

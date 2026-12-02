@@ -110,6 +110,8 @@ export const common = {
     answers_required: 'Answer every question',
     origin_forbidden: 'This page may not change the factory',
     action_pending: 'The factory has not applied the action yet; check the task in a moment',
+    not_available: 'Not available in this version of the factory yet',
+    server_error: 'The factory could not answer; try again',
     parallel_range: 'Parallel tasks: {{min}} to {{max}}',
     task_unknown: 'Unknown task {{id}}',
     title_required: 'A title is required',

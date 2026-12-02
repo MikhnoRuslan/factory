@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import type { Project, Task } from '../api/types'
 import { formatDuration, formatTokens } from '../domain/format'
-import { currentStep, stepDetail, totalTokens, stepName } from '../domain/task'
+import { currentStep, stepDetail, totalTokens, stepName, taskKey } from '../domain/task'
 import { useNow } from '../hooks/useNow'
 import { useUrlPagination } from '../hooks/usePagination'
 import { Pagination } from './Pagination'
@@ -55,7 +55,7 @@ export function TaskTable({ tasks, projects, empty, pageParam = 'page' }: { task
           {page.items.map((task) => (
             <tr key={task.id} onClick={() => navigate(`/tasks/${task.id}`)} tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') navigate(`/tasks/${task.id}`) }}>
               <td><StatusIcon status={task.status} /></td>
-              <td className="id">{task.id}</td>
+              <td className="id">{taskKey(task)}</td>
               <td className="title">{task.title}</td>
               <td className="muted">{projectName(task.projectId)}</td>
               <td><Pipe task={task} /></td>

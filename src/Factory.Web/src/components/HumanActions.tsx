@@ -25,7 +25,7 @@ export function QuestionsForm({ task }: { task: Task }) {
         if (!complete) return
         setBusy(true)
         try {
-          await api.answerQuestions(task.id, answers)
+          await api.answerQuestions(task.id, answers, task.waiting?.stepId)
           toast(t('human.answersSent'))
         } catch (err) {
           toast(errorText(err))
@@ -137,8 +137,8 @@ export function PlanReview({ task }: { task: Task }) {
         <textarea id={`${task.id}-plan-comment`} className="textarea" style={{ minHeight: 56 }} value={comment} onChange={(e) => setComment(e.target.value)} />
       </div>
       <div className="row">
-        <button className="btn primary" disabled={busy} onClick={() => run(() => api.approvePlan(task.id), t('human.planApproved'))}>{t('human.approvePlan')}</button>
-        <button className="btn" disabled={busy || !comment.trim()} onClick={() => run(() => api.requestPlanChanges(task.id, comment.trim()), t('human.changesSent'))}>{t('human.sendChanges')}</button>
+        <button className="btn primary" disabled={busy} onClick={() => run(() => api.approvePlan(task.id, task.waiting?.stepId), t('human.planApproved'))}>{t('human.approvePlan')}</button>
+        <button className="btn" disabled={busy || !comment.trim()} onClick={() => run(() => api.requestPlanChanges(task.id, comment.trim(), task.waiting?.stepId), t('human.changesSent'))}>{t('human.sendChanges')}</button>
       </div>
     </div>
   )

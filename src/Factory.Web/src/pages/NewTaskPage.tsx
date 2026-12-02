@@ -6,6 +6,7 @@ import { usePageTitle } from '../hooks/usePageTitle'
 import { useToast } from '../components/toast-context'
 import { Loading } from '../components/ui'
 import { errorText } from '../i18n'
+import { taskKey } from '../domain/task'
 
 /** Manual task: text first; refinement questions and plan approval then happen on the task page. */
 export function NewTaskPage() {
@@ -43,7 +44,7 @@ export function NewTaskPage() {
           setBusy(true)
           try {
             const task = await api.createTask({ projectId: project, title, description })
-            toast(t('newTask.created', { id: task.id }))
+            toast(t('newTask.created', { id: taskKey(task) }))
             navigate(`/tasks/${task.id}`)
           } catch (err) {
             toast(errorText(err))
