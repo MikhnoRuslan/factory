@@ -47,5 +47,5 @@ skills: []
 hooks: []
 
 memory:
-  budget_tokens: 4000
-  lint: weekly
+  budget_tokens: 3000
+  lint: daily

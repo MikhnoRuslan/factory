@@ -154,7 +154,7 @@ public sealed partial class MemoryWorker(
 public static class MemoryServiceCollectionExtensions
 {
     /// <summary>
-    /// Project memory: the intake of step answers, the curator and the memory worker. Needs <c>AddFactoryAgentRunner</c>
+    /// Project memory: what steps are given and what their answers teach, the curator, the lint and their workers. Needs <c>AddFactoryAgentRunner</c>
     /// (the Claude backend and the runner options) registered.
     /// </summary>
     public static IServiceCollection AddFactoryMemory(this IServiceCollection services, MemoryOptions? options = null)
@@ -163,9 +163,16 @@ public static class MemoryServiceCollectionExtensions
         services.TryAddSingleton<MemoryRepository>();
         services.TryAddSingleton<TaskRepository>();
         services.TryAddSingleton<AcceptanceReportRepository>();
+        services.TryAddSingleton<ProjectRepository>();
+        services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<StepMemory>();
+        services.AddSingleton<MemoryContext>();
+        services.AddSingleton<MemorySession>();
         services.AddSingleton<IMemoryCurator, AgentCurator>();
+        services.AddSingleton<IMemoryLintModel, AgentLintModel>();
+        services.AddSingleton<MemoryLinter>();
         services.AddHostedService<MemoryWorker>();
+        services.AddHostedService<MemoryLintWorker>();
         return services;
     }
 }

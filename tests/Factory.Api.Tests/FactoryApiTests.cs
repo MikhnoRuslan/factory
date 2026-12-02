@@ -72,6 +72,10 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
     public async Task Project_memory_is_served_in_the_ui_shapes_with_its_codes()
     {
         var projectId = (await CreateProjectAsync()).GetProperty("id").GetString()!;
+        var lint = await _client.PostAsync($"/api/projects/{projectId}/memory/lint", null, Ct);
+        Assert.Equal(HttpStatusCode.OK, lint.StatusCode);
+        Assert.Equal("""{"checked":0,"flagged":0}""", await lint.Content.ReadAsStringAsync(Ct));
+        await AssertProblemAsync(await _client.PostAsync("/api/projects/999/memory/lint", null, Ct), HttpStatusCode.NotFound, "project_unknown");
 
         string[] scope = ["src/**", " "];
         var fact = await PostJsonAsync($"/api/projects/{projectId}/memory", new
@@ -94,7 +98,6 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
         await AssertProblemAsync(await _client.PostAsJsonAsync("/api/memory/M-999/review", new { action = "retire" }, Ct), HttpStatusCode.NotFound, "fact_unknown");
         await AssertProblemAsync(await _client.PostAsJsonAsync($"/api/projects/{projectId}/memory", new { type = "command", area = "", text = "x", scope = Array.Empty<string>() }, Ct),
             HttpStatusCode.BadRequest, "fact_invalid");
-        await AssertProblemAsync(await _client.PostAsync($"/api/projects/{projectId}/memory/lint", null, Ct), HttpStatusCode.NotImplemented, "not_available");
 
         var export = await _client.GetStringAsync(new Uri($"/api/projects/{projectId}/memory/export", UriKind.Relative), Ct);
         Assert.Contains("- **command** Build with `dotnet build`. _(src/**)_", export, StringComparison.Ordinal);
@@ -104,7 +107,7 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
         var listed = Assert.Single((await GetJsonAsync($"/api/projects/{projectId}/memory")).EnumerateArray().ToList());
         Assert.Equal("retired", listed.GetProperty("status").GetString());
         var events = await GetJsonAsync($"/api/projects/{projectId}/memory/events");
-        Assert.Equal(["retired", "exported", "added"], events.EnumerateArray().Select(e => e.GetProperty("kind").GetString()));
+        Assert.Equal(["retired", "exported", "added", "lint"], events.EnumerateArray().Select(e => e.GetProperty("kind").GetString()));
         Assert.Equal(id, events[0].GetProperty("factId").GetString());
 
         var taskId = (await PostJsonAsync("/api/tasks", new { projectId, title = "Add retries", description = "" })).GetProperty("id").GetString()!;

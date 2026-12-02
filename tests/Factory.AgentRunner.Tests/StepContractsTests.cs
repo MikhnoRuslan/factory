@@ -1,10 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Factory.AgentRunner.Memory;
 using Factory.AgentRunner.Steps;
 using Factory.Data;
 using Factory.Data.Migrations;
 using Factory.Data.Queue;
 using Factory.Domain;
+using Factory.Domain.Memory;
 using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
 using Factory.Testing;
@@ -48,7 +50,7 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         _projects = new ProjectRepository(_db);
         _git = new WorkspaceManager(new WorkspaceOptions { Root = Path.Combine(_root, "factory") });
         _workspaces = new StepWorkspaces(_git, _broker, _tasks, _projects);
-        _contracts = new StepContracts(_tasks, _actions, new AgentRunRepository(_db), _git);
+        _contracts = new StepContracts(_tasks, _actions, new AgentRunRepository(_db), _git, new MemoryContext(new MemoryRepository(_db), _actions, _git));
     }
 
     public async ValueTask DisposeAsync()
@@ -158,6 +160,31 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         Assert.Equal(["implementation-plan", "plan-synthesis"], invocation.Skills!.Select(s => s.Name));
         Assert.Equal(StepContracts.SynthesisSchema, invocation.SchemaJson);
         Assert.Contains("\"rationale\"", invocation.SchemaJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Implementation_gets_project_memory_about_the_plans_files_and_a_receipt_of_it()
+    {
+        var task = await TaskAsync();
+        var projectId = (await _tasks.GetAsync(task, Ct))!.ProjectId;
+        var memory = new MemoryRepository(_db);
+        var retry = await memory.AddAsync(projectId, new FactInput(FactType.Convention, "Retries", "Retries back off exponentially.", ["retry.cs"]), "local", Ct);
+        var web = await memory.AddAsync(projectId, new FactInput(FactType.Convention, "Web", "Pages paginate by 20.", ["web/**"]), "local", Ct);
+        var retired = await memory.AddAsync(projectId, new FactInput(FactType.Pitfall, "Retries", "Old.", []), "local", Ct);
+        await memory.ReviewAsync(retired.Id, MemoryReviewAction.Retire, "local", Ct);
+        await CompleteNextAsync(task, StepVerdict.NoQuestions, Refined);
+        await CompleteNextAsync(task, StepVerdict.Done, Plan);
+
+        var (claim, invocation, _) = await BuildNextAsync(task);
+
+        Assert.Equal(Implement, claim.Step);
+        var folder = Path.Combine(_git.WorktreePath(projectId, task), ".factory-run", "memory");
+        Assert.Contains($"## {FactIds.Format(retry.Id)} · convention · Retries", await File.ReadAllTextAsync(Path.Combine(folder, "relevant.md"), Ct), StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(folder, "facts", FactIds.Format(web.Id) + ".md")));
+        Assert.DoesNotContain(FactIds.Format(retired.Id), await File.ReadAllTextAsync(Path.Combine(folder, "index.md"), Ct), StringComparison.Ordinal);
+        Assert.Contains("## Project memory", invocation.Prompt, StringComparison.Ordinal);
+        Assert.Contains("when a fact disagrees with the code, the code is right", invocation.Prompt.ReplaceLineEndings(" "), StringComparison.Ordinal);
+        Assert.Equal([retry.Id, web.Id], (await memory.TaskMemoryAsync(task, Ct)).Given.Select(f => f.Id));
     }
 
     [Fact]

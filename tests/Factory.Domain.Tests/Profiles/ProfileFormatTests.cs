@@ -71,7 +71,7 @@ public sealed class ProfileFormatTests
         Assert.Equal(80, profile.Acceptance.Tests.Coverage.MinNewLines);
         Assert.False(profile.Acceptance.Tests.Property.Enabled);
         Assert.Equal(MergePolicy.PrOnly, profile.Release.Merge);
-        Assert.Equal(4000, profile.Memory.BudgetTokens);
+        Assert.Equal((3000, MemoryLint.Daily), (profile.Memory.BudgetTokens, profile.Memory.Lint));
     }
 
     [Fact]

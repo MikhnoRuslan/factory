@@ -10,7 +10,7 @@ using Json.Schema;
 
 namespace Factory.AgentRunner.Memory;
 
-/// <summary>The curator could not answer now (a limit, a failed session); the candidates stay for the next pass.</summary>
+/// <summary>A memory model (the curator, lint) could not answer now: a limit, a failed session. The work waits for the next pass.</summary>
 public sealed class CuratorUnavailableException(string message) : Exception(message);
 
 /// <summary>Files a task's candidates: one decision per candidate, in their order; a candidate it could not file is dropped.</summary>
@@ -37,6 +37,9 @@ public sealed record MemoryOptions
 
     /// <summary>Candidates given to the curator at once; the rest of a task's wait for the next pass.</summary>
     public int MaxCandidates { get; init; } = 30;
+
+    /// <summary>How often projects are looked at for a lint that is due by their profile's schedule.</summary>
+    public TimeSpan LintInterval { get; init; } = TimeSpan.FromHours(1);
 }
 
 /// <summary>
@@ -45,7 +48,7 @@ public sealed record MemoryOptions
 /// candidates and facts the message, so what a task wrote cannot pose as an instruction. A candidate the answer leaves
 /// out is asked about once more, then dropped. Its tokens count for the task without a step.
 /// </summary>
-public sealed class AgentCurator(IEnumerable<IAgentBackend> backends, AgentRunRepository runs, AgentRunnerOptions runner, MemoryOptions options)
+public sealed class AgentCurator(MemorySession session)
     : IMemoryCurator
 {
     private static readonly string Prompt = Steps.StepContracts.Resource("Prompts.curator.md");
@@ -79,59 +82,10 @@ public sealed class AgentCurator(IEnumerable<IAgentBackend> backends, AgentRunRe
     private async Task<IReadOnlyList<CuratorDecision?>> AskAsync(
         long taskId, IReadOnlyList<MemoryCandidate> candidates, IReadOnlyList<MemoryFact> active, CancellationToken cancellationToken)
     {
-        var backend = backends.FirstOrDefault(b => b.Executor == Executor.Claude)
-            ?? throw new CuratorUnavailableException("no Claude backend for the curator");
-        var folder = Path.Combine(runner.DataDirectory, "curator", Guid.NewGuid().ToString("N"));
-        var rules = folder + ".md";
-        Directory.CreateDirectory(folder);
-        try
-        {
-            await File.WriteAllTextAsync(rules, Prompt, cancellationToken);
-            var log = Path.Combine(runner.DataDirectory, "logs", taskId.ToString(CultureInfo.InvariantCulture),
-                string.Create(CultureInfo.InvariantCulture, $"curator-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}.jsonl.gz"));
-            Directory.CreateDirectory(Path.GetDirectoryName(log)!);
-            var request = new AgentRequest(folder, BuildPrompt(candidates, active), options.CuratorModel, "low", Schema, AgentAccess.ReadOnly, rules,
-                options.CuratorTimeout, log);
-            var result = await backend.RunAsync(request, _ => { }, cancellationToken);
-            if (result.Usage.Total > 0)
-            {
-                await runs.AddTokenUsageAsync(taskId, null, new TokenUsageRecord("claude", result.Model ?? options.CuratorModel, result.Usage.Input,
-                    result.Usage.CacheRead, result.Usage.CacheWrite, result.Usage.Output, result.EquivalentCostUsd), CancellationToken.None);
-            }
-
-            foreach (var window in result.RateLimit?.Windows ?? [])
-            {
-                try
-                {
-                    await runs.AddRateLimitAsync(new RateLimitReading("claude", AgentStepRunner.WindowName(window.Window), (decimal)window.Utilization * 100,
-                        DbValues.LimitStatus.ToDb(AgentStepRunner.ReadStatus(window.Status)), window.ResetsAt), CancellationToken.None);
-                }
-                catch (Npgsql.PostgresException)
-                {
-                }
-            }
-
-            if (result.Outcome != RunOutcome.Succeeded)
-            {
-                throw new CuratorUnavailableException($"curator {result.Outcome}: {result.Error}");
-            }
-
-            // An answer off the schema files nothing: the candidates are asked about again, then dropped.
-            return result.StructuredOutput is { } output && Parsed.Evaluate(output).IsValid
-                ? Read(output, candidates.Count)
-                : new CuratorDecision?[candidates.Count];
-        }
-        finally
-        {
-            try
-            {
-                Directory.Delete(folder, recursive: true);
-                File.Delete(rules);
-            }
-            catch (IOException)
-            {
-            }
-        }
+        // An answer off the schema files nothing: the candidates are asked about again, then dropped.
+        var output = await session.RunAsync("curator", Prompt, BuildPrompt(candidates, active), Schema, Parsed,
+            new MemoryAccount(taskId, candidates[0].ProjectId), cancellationToken);
+        return output is { } answer ? Read(answer, candidates.Count) : new CuratorDecision?[candidates.Count];
     }
 
     /// <summary>The curator's answer by candidate; null for a candidate it left out or answered more than once.</summary>
