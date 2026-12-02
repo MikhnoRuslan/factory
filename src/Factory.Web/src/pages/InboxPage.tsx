@@ -7,7 +7,7 @@ import { WaitingPanel } from '../components/HumanActions'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { ErrorBox, Loading } from '../components/ui'
 import { formatAgo } from '../domain/format'
-import { waitingLabel, inboxItems } from '../domain/task'
+import { waitingLabel, inboxItems, taskKey } from '../domain/task'
 import { useNow } from '../hooks/useNow'
 import { currentSearchParams, useUrlPagination } from '../hooks/usePagination'
 import { Pagination } from '../components/Pagination'
@@ -91,7 +91,7 @@ export function InboxPage() {
                     <span className={`inbox-kind${kind === 'stop' ? ' stop' : ''}`}>{waitingLabel(kind)}</span>
                     <span className="spacer faint" style={{ fontSize: 12 }}>{formatAgo(item.waiting!.since, now)}</span>
                   </div>
-                  <div className="title"><span className="mono faint">{item.id}</span> {item.title}</div>
+                  <div className="title"><span className="mono faint">{taskKey(item)}</span> {item.title}</div>
                   <div className="reason">{item.waiting!.summary}</div>
                   <div className="faint" style={{ fontSize: 12 }}>{projectName(item.projectId)}</div>
                 </div>
@@ -104,7 +104,7 @@ export function InboxPage() {
           {selected ? (
             <div className="stack" style={{ maxWidth: 820 }}>
               <div className="page-head" style={{ marginBottom: 0 }}>
-                <h1><span className="mono faint">{selected.id}</span> {selected.title}</h1>
+                <h1><span className="mono faint">{taskKey(selected)}</span> {selected.title}</h1>
                 <div className="actions"><Link className="btn" to={`/tasks/${selected.id}`}>{t('inbox.openTask')}</Link></div>
               </div>
               <div className="subtitle">{projectName(selected.projectId)} · {selected.source === 'manual' ? t('inbox.sourceManual') : selected.source === 'jira' ? t('inbox.sourceJira') : t('inbox.sourceGithub')}</div>

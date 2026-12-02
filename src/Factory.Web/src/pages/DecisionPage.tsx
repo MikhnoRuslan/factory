@@ -9,6 +9,7 @@ import { Chip, ErrorBox, Loading } from '../components/ui'
 import { CloseIcon, ExpandIcon } from '../components/icons'
 import type { RoundSummary } from '../api/types'
 import { errorText } from '../i18n'
+import { taskKey } from '../domain/task'
 
 const SEVERITY: Record<string, string> = { high: 'high', medium: 'medium', low: 'low' }
 
@@ -25,7 +26,7 @@ export function DecisionPage() {
   const [busy, setBusy] = useState(false)
   const [expanded, setExpanded] = useState<number | null>(null)
   const task = taskQ.data
-  usePageTitle(t('decision.title'), { label: id, to: `/tasks/${id}` })
+  usePageTitle(t('decision.title'), { label: task ? taskKey(task) : id, to: `/tasks/${id}` })
 
   if (taskQ.error) return <main className="main"><ErrorBox error={taskQ.error} /></main>
   if (taskQ.loading && !task) return <main className="main"><Loading /></main>
@@ -56,7 +57,7 @@ export function DecisionPage() {
     <main className="main">
       <div className="page-head">
         <span className="st failed" aria-hidden />
-        <h1><span className="mono faint">{task.id}</span> {task.title}</h1>
+        <h1><span className="mono faint">{taskKey(task)}</span> {task.title}</h1>
         <Chip tone="failed">{t('decision.needsDecision')}</Chip>
       </div>
 
@@ -118,7 +119,7 @@ export function DecisionPage() {
           </div>
           <div className="row">
             <button className="btn" disabled={busy || !hint.trim()} onClick={() => run({ action: 'restart', hint: hint.trim() }, t('decision.restarted'))}>{t('decision.restart')}</button>
-            <button className="btn danger spacer" disabled={busy} onClick={() => { if (window.confirm(t('decision.cancelConfirm', { id: task.id }))) void run({ action: 'cancel' }, t('decision.cancelled')) }}>{t('decision.cancel')}</button>
+            <button className="btn danger spacer" disabled={busy} onClick={() => { if (window.confirm(t('decision.cancelConfirm', { id: taskKey(task) }))) void run({ action: 'cancel' }, t('decision.cancelled')) }}>{t('decision.cancel')}</button>
           </div>
         </div>
       </div>

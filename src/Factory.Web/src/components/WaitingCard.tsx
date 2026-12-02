@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import type { Project, Task } from '../api/types'
 import { formatAgo } from '../domain/format'
-import { waitingAction, waitingLabel, waitingLink } from '../domain/task'
+import { waitingAction, waitingLabel, waitingLink, taskKey } from '../domain/task'
 import { useNow } from '../hooks/useNow'
 
 export function WaitingCard({ task, project }: { task: Task; project?: Project }) {
@@ -20,7 +20,7 @@ export function WaitingCard({ task, project }: { task: Task; project?: Project }
         <span className="wcard-kind">{stop ? t('inbox.stopJudge') : kind}</span>
         <span className="wcard-age">{formatAgo(w.since, now)}</span>
       </div>
-      <div className="wcard-title"><span className="mono faint">{task.id}</span> {task.title}</div>
+      <div className="wcard-title"><span className="mono faint">{taskKey(task)}</span> {task.title}</div>
       <div className="wcard-reason">{w.summary}</div>
       <div className="wcard-foot">
         <span className="meta">{project?.name ?? task.projectId}{task.source === 'manual' ? t('inbox.manualSuffix') : ''}</span>

@@ -7,7 +7,7 @@ import { TaskTable } from '../components/TaskTable'
 import { ErrorBox, Loading, Metric, StatusIcon } from '../components/ui'
 import { WaitingCard } from '../components/WaitingCard'
 import { formatAgo, formatTokens } from '../domain/format'
-import { inboxItems, startOfToday, stopFirst, totalTokens } from '../domain/task'
+import { inboxItems, startOfToday, stopFirst, totalTokens, taskKey } from '../domain/task'
 import { useNow } from '../hooks/useNow'
 
 export function DashboardPage() {
@@ -83,7 +83,7 @@ export function DashboardPage() {
             {finished.map((task) => (
               <Link key={task.id} className="feed-item" to={`/tasks/${task.id}`}>
                 <StatusIcon status={task.status} />
-                <span className="mono faint">{task.id}</span> {task.title}
+                <span className="mono faint">{taskKey(task)}</span> {task.title}
                 {task.outcome === 'merged' && <span className="chip done">{t('tasks.nowMerged')}</span>}
                 {task.outcome === 'pr_open' && <span className="chip neutral">{t('tasks.nowPrReview')}</span>}
                 {task.outcome === 'branch_ready' && <span className="chip neutral">{t('tasks.nowBranchReady')}</span>}

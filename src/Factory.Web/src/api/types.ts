@@ -1,4 +1,5 @@
-// Factory API contract. The mock implements it today; the real Factory API (T-021) will serve the same shapes.
+// Factory API contract: the mock (api/mock) and the HTTP client of the real Factory API (api/http, T-021, T-022)
+// implement it.
 
 export type ProjectId = string
 export type TaskId = string
@@ -168,6 +169,8 @@ export interface Task {
   outcome?: TaskOutcome
   stopReason?: string
   prUrl?: string
+  /** The ticket or issue the task came from (`ABC-123`, `acme/orders-api#12`); none for a task entered by hand. */
+  externalRef?: string
 }
 
 export interface LogLine {
@@ -505,9 +508,10 @@ export interface FactoryApi {
   getLimits(): Promise<Limits>
 
   createTask(input: NewTaskInput): Promise<Task>
-  answerQuestions(id: TaskId, answers: Record<string, string>): Promise<void>
-  approvePlan(id: TaskId): Promise<void>
-  requestPlanChanges(id: TaskId, comment: string): Promise<void>
+  /** `stepId` is `waiting.stepId` as the human saw it: a page left open must not act on a newer question or plan. */
+  answerQuestions(id: TaskId, answers: Record<string, string>, stepId?: string): Promise<void>
+  approvePlan(id: TaskId, stepId?: string): Promise<void>
+  requestPlanChanges(id: TaskId, comment: string, stepId?: string): Promise<void>
   resolveStop(id: TaskId, action: StopAction): Promise<void>
   pauseTask(id: TaskId): Promise<void>
   resumeTask(id: TaskId): Promise<void>

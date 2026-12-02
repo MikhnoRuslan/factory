@@ -1,0 +1,90 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { FactoryApiError } from '../errors'
+import { HttpFactoryApi } from './httpApi'
+import type { Profile } from '../types'
+
+type Call = { url: string; method: string; body?: unknown }
+
+/** Answers fetch from a script of (status, body) per call and records what was asked. */
+function fakeFetch(...answers: { status: number; body?: unknown; text?: string }[]) {
+  const calls: Call[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    calls.push({ url, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body as string) : undefined })
+    const answer = answers.shift() ?? { status: 204 }
+    const text = answer.text ?? (answer.body === undefined ? '' : JSON.stringify(answer.body))
+    return new Response(answer.status === 204 ? null : text, { status: answer.status, headers: { 'Content-Type': 'application/json' } })
+  }))
+  return calls
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('HttpFactoryApi', () => {
+  it('turns problem details into coded errors', async () => {
+    fakeFetch({ status: 409, body: { code: 'repo_already_connected', params: { name: 'orders-api' } } })
+
+    const error = await new HttpFactoryApi().inspectRepository('https://github.com/acme/orders-api').catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(FactoryApiError)
+    expect(error).toMatchObject({ code: 'repo_already_connected', params: { name: 'orders-api' } })
+  })
+
+  it('gives a generic code when the answer is not a problem', async () => {
+    fakeFetch({ status: 502, text: '<html>Bad gateway</html>' })
+
+    await expect(new HttpFactoryApi().listProjects()).rejects.toMatchObject({ code: 'server_error' })
+  })
+
+  it('reads an unknown task and a missing report as nothing', async () => {
+    fakeFetch({ status: 404, body: { code: 'task_unknown', params: { id: '9' } } }, { status: 204 })
+    const api = new HttpFactoryApi()
+
+    expect(await api.getTask('9')).toBeUndefined()
+    expect(await api.getAcceptance('9')).toBeUndefined()
+  })
+
+  it('sends the step the human saw with answers and plan decisions', async () => {
+    const calls = fakeFetch({ status: 204 }, { status: 204 }, { status: 204 })
+    const api = new HttpFactoryApi()
+
+    await api.answerQuestions('7', { q1: 'billing' }, '31')
+    await api.approvePlan('7', '32')
+    await api.resolveStop('7', { action: 'take_round', round: 2 })
+
+    expect(calls).toEqual([
+      { url: '/api/tasks/7/answers', method: 'POST', body: { answers: { q1: 'billing' }, stepId: '31' } },
+      { url: '/api/tasks/7/plan/approve', method: 'POST', body: { stepId: '32' } },
+      { url: '/api/tasks/7/stop', method: 'POST', body: { action: 'take_round', round: 2 } },
+    ])
+  })
+
+  it('returns the field errors of a profile the API refuses, and saves a valid one', async () => {
+    fakeFetch({ status: 422, body: [{ path: 'thresholds.maxRounds', code: 'range', params: { min: 1, max: 5 } }] }, { status: 200, body: [] })
+    const api = new HttpFactoryApi()
+    const profile = {
+      projectId: '1', version: 1, steps: [], customSteps: [], gates: [], release: { merge: 'pr_only', reviewers: [] }, maxParallel: 2,
+      thresholds: { mutation: 50, coverage: 80, maxRounds: 3, maxFixes: 3 }, memory: { budgetTokens: 3000, lint: 'daily' },
+    } satisfies Profile
+
+    expect(await api.saveProfile(profile)).toEqual([{ path: 'thresholds.maxRounds', code: 'range', params: { min: 1, max: 5 } }])
+    expect(await api.saveProfile(profile)).toEqual([])
+  })
+
+  it('checks the profile locally before the round trip', async () => {
+    const calls = fakeFetch()
+    const profile = {
+      projectId: '1', version: 1, steps: [], customSteps: [], gates: [], release: { merge: 'pr_only', reviewers: [] }, maxParallel: 9,
+      thresholds: { mutation: 50, coverage: 80, maxRounds: 3, maxFixes: 3 }, memory: { budgetTokens: 3000, lint: 'daily' },
+    } satisfies Profile
+
+    expect((await new HttpFactoryApi().saveProfile(profile)).map((e) => e.path)).toEqual(['maxParallel'])
+    expect(calls).toEqual([])
+  })
+
+  it('answers memory and evals it does not serve yet without failing the screens', async () => {
+    const api = new HttpFactoryApi()
+
+    expect(await api.listMemory()).toEqual([])
+    await expect(api.startEvalRun()).rejects.toMatchObject({ code: 'not_available' })
+  })
+})

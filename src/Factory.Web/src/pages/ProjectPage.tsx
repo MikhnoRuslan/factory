@@ -5,7 +5,7 @@ import type { Task } from '../api/types'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { NowCell } from '../components/TaskTable'
 import { ErrorBox, Loading, Pipe, StatusIcon } from '../components/ui'
-import { waitingLabel } from '../domain/task'
+import { waitingLabel, taskKey } from '../domain/task'
 import { useUrlPagination } from '../hooks/usePagination'
 import { Pagination } from '../components/Pagination'
 import { needsReview } from '../domain/memory'
@@ -75,7 +75,7 @@ function Column({ title, param, items }: { title: string; param: string; items: 
           onClick={() => navigate(`/tasks/${task.id}`)}
           onKeyDown={(e) => { if (e.key === 'Enter') navigate(`/tasks/${task.id}`) }}
         >
-          <div className="row"><StatusIcon status={task.status} /><span className="mono faint">{task.id}</span></div>
+          <div className="row"><StatusIcon status={task.status} /><span className="mono faint">{taskKey(task)}</span></div>
           <div>{task.title}</div>
           {task.waiting ? <span className="chip human">{waitingLabel(task.waiting.kind)}</span> : <NowCell task={task} />}
           {task.steps.length > 0 && <Pipe task={task} />}

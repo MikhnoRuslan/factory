@@ -118,6 +118,8 @@ export const common: Messages<typeof en> = {
     answers_required: 'Ответьте на все вопросы',
     origin_forbidden: 'Эта страница не может менять фабрику',
     action_pending: 'Фабрика ещё не применила действие; проверьте задачу чуть позже',
+    not_available: 'В этой версии фабрики пока недоступно',
+    server_error: 'Фабрика не смогла ответить; попробуйте ещё раз',
     parallel_range: 'Параллельных задач: от {{min}} до {{max}}',
     task_unknown: 'Неизвестная задача {{id}}',
     title_required: 'Нужно название',
