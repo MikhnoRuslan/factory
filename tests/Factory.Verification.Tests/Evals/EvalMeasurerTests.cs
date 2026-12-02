@@ -50,7 +50,8 @@ public sealed class EvalMeasurerTests : IDisposable
 
         var measured = await new EvalMeasurer(options).MeasureAsync(evalCase, origin, "factory/1", released: null, baseCommit, work, Ct);
 
-        Assert.Equal(new BranchMeasurement(HiddenTestsPassed: solved, OldTestsPassed: true, MustNotChangeKept: true), measured);
+        Assert.Equal(new BranchMeasurement(HiddenTestsPassed: solved, OldTestsPassed: true, MustNotChangeKept: true), measured with { Details = BranchDetails.None });
+        Assert.Equal(solved, measured.Details.HiddenTestsOutput is null);
     }
 
     public void Dispose() => WorkspaceManager.DeleteDirectory(_work);

@@ -185,7 +185,9 @@ public sealed partial class EvalHarness(
                 await watch;
             }
 
-            return new EvalMeasurement(move.Actual, measured.HiddenTestsPassed, measured.OldTestsPassed, gates, measured.MustNotChangeKept, tokens, seconds);
+            return new EvalMeasurement(
+                move.Actual, measured.HiddenTestsPassed, measured.OldTestsPassed, gates, measured.MustNotChangeKept, tokens, seconds,
+                DetailsJson: measured.Details.ToJson());
         }
         finally
         {

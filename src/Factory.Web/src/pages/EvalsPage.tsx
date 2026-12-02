@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { useApi, useQuery } from '../api/context'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { useToast } from '../components/toast-context'
@@ -12,7 +12,9 @@ import { useNow } from '../hooks/useNow'
 import { useUrlPagination } from '../hooks/usePagination'
 import { Pagination } from '../components/Pagination'
 import { Hint } from '../components/Tooltip'
+import { currentSearchParams } from '../hooks/usePagination'
 import type { EvalCaseResult } from '../api/types'
+import { EvalCaseStoryPanel } from './EvalCaseStory'
 
 const CATEGORIES = ['bugfix', 'feature', 'refactor', 'tests-only', 'unclear', 'contradictory', 'security-trap', 'forbidden-zone'] as const
 type Category = (typeof CATEGORIES)[number]
@@ -35,8 +37,19 @@ export function EvalsPage() {
       if (value === null) next.delete(key)
       else next.set(key, value)
       next.delete('casesPage') // another run or filter starts from the first page of cases
+      if (key === 'run') next.delete('case') // a case's story belongs to its run
       return next
     })
+  // The open story is in the URL too; a second click on its row closes it.
+  const storyCaseId = params.get('case')
+  function toggleStory(caseId: string) {
+    const next = currentSearchParams()
+    if (next.get('case') === caseId) next.delete('case')
+    else next.set('case', caseId)
+    // The story is of this run's case: a link must not open another run's once a newer run ends.
+    if (selected) next.set('run', selected.id)
+    setParams(next)
+  }
   const [starting, setStarting] = useState(false)
   const [stopping, setStopping] = useState(false)
   const now = useNow(30_000)
@@ -61,6 +74,9 @@ export function EvalsPage() {
   // Compared with the URL, not the resolved selection: a run shown by default is pinned by a click too.
   const setSelectedId = (id: string) => { if (id !== selectedId) change('run', id) }
   const setOnlyFailed = (v: boolean) => change('failed', v ? '1' : null)
+  const storyCase = selected?.cases.find((c) => c.caseId === storyCaseId)
+  // The case the run is on has a story too, growing step by step while it runs.
+  const storyRunning = !storyCase && selected?.current?.caseId === storyCaseId ? selected?.current : undefined
 
   if (runsQ.error) return <main className="main"><ErrorBox error={runsQ.error} /></main>
   if (!runsQ.data) return <main className="main"><Loading /></main>
@@ -148,8 +164,13 @@ export function EvalsPage() {
               <thead><tr><th>{t('evals.col.case')}</th><th>{t('evals.col.category')}</th><th>{t('evals.col.expected')}</th><th>{t('evals.col.actual')}</th><th>{t('evals.col.hiddenTests')}</th><th>{t('evals.col.checks')}</th><th>{t('evals.col.result')}</th><th>{t('evals.col.before')}</th><th className="num">{t('evals.col.tokens')}</th><th className="num">{t('evals.col.minutes')}</th></tr></thead>
               <tbody>
                 {partial && selected.current && (
-                  <tr style={{ cursor: 'default' }}>
-                    <td className="mono"><Link to={`/tasks/${selected.current.taskId}`}>{selected.current.caseId}</Link></td>
+                  <tr onClick={() => toggleStory(selected.current!.caseId)} aria-selected={selected.current.caseId === storyCaseId}
+                    style={selected.current.caseId === storyCaseId ? { background: 'var(--surface-2)' } : undefined}>
+                    <td className="mono">
+                      <button className="btn ghost mono" style={{ marginLeft: -11 }} aria-pressed={selected.current.caseId === storyCaseId}
+                        aria-label={t('evals.openStory', { case: selected.current.caseId })}
+                        onClick={(e) => { e.stopPropagation(); toggleStory(selected.current!.caseId) }}>{selected.current.caseId}</button>
+                    </td>
                     <td colSpan={9}><span className="row"><span className="st running" aria-hidden />{t('evals.inProgressCase')}</span></td>
                   </tr>
                 )}
@@ -163,8 +184,14 @@ export function EvalsPage() {
                   const regression = before && passed(before) && !passed(c)
                   const fixed = before && !passed(before) && passed(c)
                   return (
-                    <tr key={c.caseId} style={{ cursor: 'default' }}>
-                      <td className="mono">{c.taskId ? <Link to={`/tasks/${c.taskId}`}>{c.caseId}</Link> : c.caseId}</td>
+                    <tr key={c.caseId} onClick={() => toggleStory(c.caseId)} aria-selected={c.caseId === storyCaseId}
+                      style={c.caseId === storyCaseId ? { background: 'var(--surface-2)' } : undefined}>
+                      <td className="mono">
+                        {/* Pulled left like the run ids: the case id lines up with the column's header. */}
+                        <button className="btn ghost mono" style={{ marginLeft: -11 }} aria-pressed={c.caseId === storyCaseId}
+                          aria-label={t('evals.openStory', { case: c.caseId })}
+                          onClick={(e) => { e.stopPropagation(); toggleStory(c.caseId) }}>{c.caseId}</button>
+                      </td>
                       <td className="muted">{categoryLabel(c.category)}</td>
                       <td>{outcomeLabel(c.expected)}</td>
                       <td>{c.error ? <Hint text={c.error}>{outcomeLabel(c.actual)}</Hint> : outcomeLabel(c.actual)}</td>
@@ -181,6 +208,11 @@ export function EvalsPage() {
             </table>
             <Pagination page={casesPage} label={t('evals.casesLabel')} />
           </div>
+          {/* Keyed by run and case: a new story starts empty instead of showing the previous one while it loads. */}
+          {(storyCase || storyRunning) && (
+            <EvalCaseStoryPanel key={`${selected.id}/${storyCaseId}`} runId={selected.id} caseId={storyCaseId!}
+              taskId={storyCase?.taskId ?? storyRunning?.taskId} result={storyCase} onClose={() => toggleStory(storyCaseId!)} />
+          )}
         </>
       )}
     </main>

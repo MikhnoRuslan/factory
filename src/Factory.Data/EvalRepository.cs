@@ -55,6 +55,9 @@ public sealed record EvalCaseResult
     public int Seconds { get; init; }
 
     public string? Error { get; init; }
+
+    /// <summary>What the measurement saw, as the harness wrote it (JSON); null when there was nothing to say.</summary>
+    public string? DetailsJson { get; init; }
 }
 
 public sealed record EvalRun(
@@ -76,7 +79,8 @@ public sealed record EvalMeasurement(
     bool? MustNotChangeKept,
     long Tokens,
     int Seconds,
-    string? Error = null);
+    string? Error = null,
+    string? DetailsJson = null);
 
 /// <summary>Eval runs and their cases (T-027); one run at a time.</summary>
 public sealed class EvalRepository(NpgsqlDataSource dataSource)
@@ -87,7 +91,7 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
     private const long RunLock = 0x4576616C52756EL;
 
     private const string CaseColumns =
-        "id, run_id, case_id, category, expected, status, actual, task_id, hidden_tests_passed, old_tests_passed, gates_passed, must_not_change_kept, tokens, seconds, error";
+        "id, run_id, case_id, category, expected, status, actual, task_id, hidden_tests_passed, old_tests_passed, gates_passed, must_not_change_kept, tokens, seconds, error, details";
 
     /// <summary>Starts a run with its cases pending; null when another run is still going.</summary>
     public async Task<long?> StartAsync(string datasetVersion, string config, IReadOnlyList<EvalCase> cases, CancellationToken cancellationToken = default)
@@ -165,6 +169,16 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
         }
 
         return [.. runs.Select(r => r with { Cases = byRun.GetValueOrDefault(r.Id) ?? [] })];
+    }
+
+    /// <summary>A case of a run; null when the run has no such case.</summary>
+    public async Task<EvalCaseResult?> GetCaseAsync(long runId, string caseId, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand($"SELECT {CaseColumns} FROM eval_case_results WHERE run_id = @run AND case_id = @case");
+        command.Parameters.AddWithValue("run", runId);
+        command.Parameters.AddWithValue("case", caseId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? ReadCase(reader) : null;
     }
 
     /// <summary>The run that is going, if any.</summary>
@@ -330,7 +344,8 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
             """
             UPDATE eval_case_results
             SET status = @status, actual = @actual, hidden_tests_passed = @hidden, old_tests_passed = @old, gates_passed = @gates,
-                must_not_change_kept = @kept, tokens = @tokens, seconds = @seconds, error = @error, finished_at = now()
+                must_not_change_kept = @kept, tokens = @tokens, seconds = @seconds, error = @error, details = @details,
+                finished_at = now()
             WHERE id = @id
             """, connection, transaction);
         command.Parameters.AddWithValue("id", caseResultId);
@@ -343,6 +358,7 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
         command.Parameters.AddWithValue("tokens", measurement.Tokens);
         command.Parameters.AddWithValue("seconds", measurement.Seconds);
         command.Parameters.Add(new NpgsqlParameter("error", NpgsqlDbType.Text) { Value = (object?)measurement.Error ?? DBNull.Value });
+        command.Parameters.Add(new NpgsqlParameter("details", NpgsqlDbType.Jsonb) { Value = (object?)measurement.DetailsJson ?? DBNull.Value });
         await command.ExecuteNonQueryAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return true;
@@ -420,5 +436,6 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
         Tokens = reader.GetInt64(12),
         Seconds = reader.GetInt32(13),
         Error = reader.IsDBNull(14) ? null : reader.GetString(14),
+        DetailsJson = reader.IsDBNull(15) ? null : reader.GetString(15),
     };
 }

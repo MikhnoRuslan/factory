@@ -484,6 +484,64 @@ export interface EvalRun {
   current?: { caseId: string; taskId: string } | null
 }
 
+/** A step run of a case's task with what it said, or a human's action between steps. */
+export interface EvalStoryEntry {
+  id: string
+  /**
+   * A step kind, or `event` for a journal event between steps; `name` is then the event: `approve_plan`,
+   * `request_plan_changes`, `resolve_stop` (the simulator's in an eval), `stopped` (code as the verdict), `cancelled`.
+   */
+  kind: StepKind | 'event'
+  name: string
+  /** Who ran it: an executor, or the actor of an event. */
+  executor: string
+  model?: string | null
+  state: StepState
+  round?: number | null
+  fix?: number | null
+  attempt: number
+  startedAt?: number | null
+  finishedAt?: number | null
+  tokens: number
+  verdict?: string | null
+  /** The step's summary; the judge's rationale; the release notes' title; a human's comment or hint. */
+  summary?: string | null
+  /** Plan steps, changed files, written tests, failed gates, a custom step's details. */
+  points: string[]
+  /** Critic remarks, security findings, blocking findings of failed gates. */
+  remarks: { severity: string; text: string; file?: string | null; line?: number | null }[]
+  /** Refinement's questions with the answers given after them. */
+  questions: { text: string; answer?: string | null }[]
+  error?: string | null
+}
+
+/** Why a case of an eval run ended the way it did: the task's steps in order and what the measurement saw. */
+export interface EvalCaseStory {
+  runId: string
+  caseId: string
+  status: 'pending' | 'running' | 'done' | 'error'
+  expected: EvalCaseResult['expected']
+  actual?: EvalCaseResult['actual'] | null
+  /** Why the harness could not run or measure the case. */
+  error?: string | null
+  taskId?: TaskId | null
+  taskStatus?: TaskStatus | null
+  stopCode?: StopCode | null
+  stopReason?: string | null
+  /** What the measurement of the released branch saw; null when it saw nothing wrong or was not kept. */
+  details?: {
+    /** Changed files that broke `must_not_change` or `keep_tests`. */
+    scopeViolations: string[]
+    /** The end of the output of the project's own tests, when they failed. */
+    oldTestsOutput?: string | null
+    /** The end of the output of the hidden tests, when they failed. */
+    hiddenTestsOutput?: string | null
+    /** Mutants the task's tests let through: exit code 0 when the tests passed on them. */
+    mutantsMissed: { name: string; exitCode: number }[]
+  } | null
+  steps: EvalStoryEntry[]
+}
+
 export interface DailyStat {
   date: string
   tokensClaude: number
@@ -580,6 +638,8 @@ export interface FactoryApi {
   startEvalRun(): Promise<EvalRun>
   /** Stops a running run: no further case starts and the task of the case going on is cancelled. */
   cancelEvalRun(id: string): Promise<void>
+  /** The story of one case of a run: its task's steps and what the measurement saw. */
+  getEvalCaseStory(runId: string, caseId: string): Promise<EvalCaseStory>
   getDailyStats(days: number): Promise<DailyStat[]>
 
   subscribe(listener: (event: LiveEvent) => void): () => void

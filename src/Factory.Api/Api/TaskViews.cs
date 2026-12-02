@@ -81,7 +81,7 @@ public sealed class TaskViews(TaskRepository tasks, HumanActionRepository steps,
             task.StopCode is { } stop ? DbValues.StopCode.ToDb(stop) : null);
     }
 
-    private static string State(StepRunStatus status) => status switch
+    internal static string State(StepRunStatus status) => status switch
     {
         StepRunStatus.Running => "running",
         StepRunStatus.Succeeded => "done",
@@ -211,13 +211,13 @@ public sealed class TaskViews(TaskRepository tasks, HumanActionRepository steps,
         return diff;
     }
 
-    private static List<RemarkDto> Remarks(JsonObject? verdict) =>
+    internal static List<RemarkDto> Remarks(JsonObject? verdict) =>
         verdict?["remarks"] is JsonArray remarks
             ? [.. remarks.OfType<JsonObject>().Select(r => new RemarkDto(
                 Text(r, "severity") ?? "low", Text(r, "text") ?? "", Text(r, "file"),
                 r["line"] is JsonValue line && line.TryGetValue<int>(out var at) ? at : null))]
             : [];
 
-    private static string? Text(JsonObject? node, string name) =>
+    internal static string? Text(JsonObject? node, string name) =>
         node?[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 }

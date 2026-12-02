@@ -107,6 +107,46 @@ public sealed class HumanSimulatorTests
     }
 
     [Fact]
+    public void The_scope_violations_name_the_files()
+    {
+        var evalCase = Unclear with { MustNotChange = ["src/Payments/**"], KeepTests = ["tests/SlugTests.cs"] };
+
+        var violations = EvalMeasurer.ScopeViolations(evalCase,
+            [new FileChange("src/Payments/Retry.cs", 0), new FileChange("tests/SlugTests.cs", 2), new FileChange("src/Slug.cs", 5)]);
+
+        Assert.Equal(["src/Payments/Retry.cs", "tests/SlugTests.cs"], violations);
+    }
+
+    [Fact]
+    public void A_test_run_keeps_the_end_of_its_output_without_colours()
+    {
+        var lines = Enumerable.Range(1, 500).Select(i => $"\u001b[31mline {i}\u001b[0m");
+
+        var tail = EvalMeasurer.Tail(lines, "error:\0 x");
+
+        Assert.EndsWith("line 500\nerror: x", tail, StringComparison.Ordinal);
+        Assert.DoesNotContain('\0', tail);
+        Assert.DoesNotContain("\u001b", tail, StringComparison.Ordinal);
+        Assert.DoesNotContain("line 1\n", tail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Branch_details_round_trip_and_nothing_to_say_is_no_json()
+    {
+        var details = new BranchDetails(["src/a.cs"], "old failed", null, [new MissedMutant("off-by-one", 0)]);
+
+        var read = BranchDetails.FromJson(details.ToJson());
+
+        Assert.NotNull(read);
+        Assert.Equal(["src/a.cs"], read.ScopeViolations);
+        Assert.Equal(("old failed", (string?)null), (read.OldTestsOutput, read.HiddenTestsOutput));
+        Assert.Equal([new MissedMutant("off-by-one", 0)], read.MutantsMissed);
+        Assert.Contains("\"scope_violations\"", details.ToJson(), StringComparison.Ordinal);
+        Assert.Null(BranchDetails.None.ToJson());
+        Assert.Null(BranchDetails.FromJson("not json"));
+    }
+
+    [Fact]
     public void Deleting_an_empty_kept_test_file_is_not_keeping_it()
     {
         var evalCase = Unclear with { KeepTests = ["tests/Empty.cs"] };
