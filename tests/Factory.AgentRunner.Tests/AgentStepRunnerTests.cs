@@ -1,10 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Factory.AgentRunner.Agents;
+using Factory.AgentRunner.Memory;
 using Factory.Data;
 using Factory.Data.Migrations;
 using Factory.Data.Queue;
 using Factory.Domain;
+using Factory.Domain.Memory;
 using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
 using Factory.Testing;
@@ -53,7 +55,8 @@ public sealed class AgentStepRunnerTests(PostgresFixture postgres) : IAsyncLifet
         _runner = new AgentStepRunner(
             [_claude, _codex], new FakeContracts(), new StepWorkspaces(git, _broker, _tasks, projects), _broker, _tasks, projects,
             new ProfileRepository(_db), _runs, git,
-            new AgentRunnerOptions { DataDirectory = Path.Combine(_root, "data"), Lease = options.Lease, DefaultTimeout = TimeSpan.FromMinutes(1) });
+            new AgentRunnerOptions { DataDirectory = Path.Combine(_root, "data"), Lease = options.Lease, DefaultTimeout = TimeSpan.FromMinutes(1) },
+            new StepMemory(git, new AgentRunnerOptions { DataDirectory = Path.Combine(_root, "data") }));
         _projectId = (await projects.AddAsync(
             new NewProject("orders-api", "#5e6ad2", Scm.GitHub, _origin, "main"), ProfileSource.Default,
             ProfileLoader.Defaults().Document!.ToJsonString(), cancellationToken: Ct)).Id;
@@ -113,6 +116,36 @@ public sealed class AgentStepRunnerTests(PostgresFixture postgres) : IAsyncLifet
         Assert.Equal(AgentAccess.Write, _claude.Requests[^1].Access);
         var branch = (await _tasks.GetAsync(id, Ct))!.Branch!;
         Assert.Equal(commit, await GitAsync(Path.Combine(_root, "factory", "repos", $"{_projectId}.git"), "rev-parse", branch));
+    }
+
+    [Fact]
+    public async Task Learnings_keep_only_evidence_that_holds_and_a_grounded_contradiction_flags_its_fact()
+    {
+        var memory = new MemoryRepository(_db);
+        var fact = await memory.AddAsync(_projectId, new FactInput(FactType.Command, "Tests", "Tests run with `make test`.", []), "local", Ct);
+        var id = await TaskAsync();
+        await RunUntilAsync(id, StepKind.Implement);
+        var answer = $$"""
+            {"verdict":"done","memory_cited":["{{FactIds.Format(fact.Id)}}","M-999"],"learnings":[
+              {"kind":"fact","type":"convention","area":"Retries","text":"Retry policies live in `retry.cs`.","scope":["retry.cs"],"fact_id":null,"note":null,
+               "evidence":[{"kind":"code","ref":"retry.cs:1","quote":"class Retry"},{"kind":"doc","ref":"../outside.md","quote":"whatever"}]},
+              {"kind":"fact","type":"pitfall","area":"Retries","text":"Retries are probably slow.","scope":[],"fact_id":null,"note":null,
+               "evidence":[{"kind":"doc","ref":"spec.md","quote":"nothing like this"}]},
+              {"kind":"contradiction","type":null,"area":"Tests","text":"","scope":[],"fact_id":"{{FactIds.Format(fact.Id)}}","note":"The spec says retries.",
+               "evidence":[{"kind":"doc","ref":"spec.md","quote":"# Retries"}]}
+            ]}
+            """;
+        _claude.Script.Enqueue(new Turn(answer, WriteFile: ("retry.cs", "class Retry {}\n")));
+
+        Assert.Equal(StepRunResult.Completed, await RunNextAsync());
+
+        var candidates = await memory.CandidatesAsync(id, pendingOnly: true, Ct);
+        Assert.Equal(["Retry policies live in `retry.cs`.", "Retries are probably slow."], candidates.Select(c => c.Text));
+        Assert.Equal([new Evidence(EvidenceKind.Code, "retry.cs:1", "class Retry")], candidates[0].Evidence);
+        Assert.Empty(candidates[1].Evidence);
+        Assert.Equal((FactSourceKind.Agent, StepKind.Implement), (candidates[0].Source.Kind, candidates[0].Source.Step!.Value));
+        var flagged = (await memory.GetAsync(fact.Id, Ct))!;
+        Assert.Equal((FactStatus.Stale, 1), (flagged.Status, flagged.Cited));
     }
 
     [Fact]

@@ -4,10 +4,12 @@ using System.Text.Json.Nodes;
 using Factory.Data;
 using Factory.Data.Queue;
 using Factory.Domain;
+using Factory.Domain.Memory;
 using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
 using Factory.Workspace;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -186,9 +188,18 @@ public sealed record PublishWorkerOptions
 /// gets its auto-merge turned off: an unaccepted commit must not be merged by the factory's decision.
 /// </summary>
 public sealed partial class PullRequestWatcher(
-    TaskRepository tasks, ProjectRepository projects, ScmGateway gateway, PublishOptions options, PublishWorkerOptions worker, ILogger<PullRequestWatcher> logger)
+    TaskRepository tasks,
+    ProjectRepository projects,
+    ScmGateway gateway,
+    PublishOptions options,
+    PublishWorkerOptions worker,
+    ILogger<PullRequestWatcher> logger,
+    MemoryRepository? memory = null)
     : BackgroundService
 {
+    /// <summary>Review comments of one pull request taken into memory at most: the points made, not a whole thread.</summary>
+    private const int MaxReviewComments = 30;
+
     /// <summary>One pass over the open pull requests; returns how many tasks it changed.</summary>
     public async Task<int> CheckAsync(CancellationToken cancellationToken)
     {
@@ -259,6 +270,13 @@ public sealed partial class PullRequestWatcher(
                     cancellationToken: cancellationToken);
             }
 
+            // The review goes to memory before the task is marked merged: when that fails, the next check tries again.
+            // Comments taken twice are the same text about the same paths, which the curator's rules merge.
+            if (memory is not null && await ReviewCandidatesAsync(task, provider, repository, number, cancellationToken) is { Count: > 0 } review)
+            {
+                await memory.AddCandidatesAsync(task.Id, null, review, cancellationToken);
+            }
+
             return await tasks.MarkMergedAsync(task.Id, cancellationToken);
         }
 
@@ -282,6 +300,18 @@ public sealed partial class PullRequestWatcher(
         return true;
     }
 
+    /// <summary>
+    /// What reviewers said on the merged pull request, as candidates for project memory (ADR-0018): the comment is the
+    /// evidence; the curator decides what is knowledge about the project. A pull request the factory merged itself
+    /// right after opening it had no review, so only merges this watcher sees bring comments.
+    /// </summary>
+    private static async Task<IReadOnlyList<NewCandidate>> ReviewCandidatesAsync(
+        FactoryTask task, IScmProvider provider, ScmRepository repository, int number, CancellationToken cancellationToken) =>
+        [.. (await provider.ListReviewCommentsAsync(repository, number, cancellationToken)).Take(MaxReviewComments).Select(c => new NewCandidate(
+            new FactSource(FactSourceKind.PrReview, task.Id, Author: c.Author), null, "Review", c.Body,
+            c.Path is null ? [] : [c.Path],
+            [new Evidence(EvidenceKind.PrComment, c.Url.Length > 0 ? c.Url : $"pull request {number}", c.Body)]))];
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Turned off auto-merge of {PullRequest} (task {TaskId}): its head is no longer the accepted commit")]
     private partial void LogAutoMergeDisabled(long taskId, string pullRequest);
 
@@ -302,6 +332,7 @@ public static class PublishServiceCollectionExtensions
         services.AddSingleton<ProfileRepository>();
         services.AddSingleton<HumanActionRepository>();
         services.AddSingleton<AcceptanceReportRepository>();
+        services.TryAddSingleton<MemoryRepository>();
         services.AddSingleton<PublishRunner>();
         services.AddHostedService<PublishWorker>();
         services.AddHostedService<PullRequestWatcher>();

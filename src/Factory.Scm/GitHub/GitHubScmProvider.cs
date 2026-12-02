@@ -193,6 +193,40 @@ public sealed partial class GitHubScmProvider(IOptions<GitHubOptions> options, I
             new JsonObject { ["reviewers"] = users, ["team_reviewers"] = teams }, cancellationToken);
     }
 
+    public async Task<IReadOnlyList<ReviewComment>> ListReviewCommentsAsync(ScmRepository repository, int number, CancellationToken cancellationToken = default)
+    {
+        var comments = new List<ReviewComment>();
+        static string? Human(JsonNode? item) =>
+            item?["user"] is JsonObject user && user["type"]?.GetValue<string>() != "Bot" ? user["login"]?.GetValue<string>() : null;
+
+        // The first page of each is plenty: memory wants the points people made, not every reply.
+        if (await SendAsync(HttpMethod.Get, $"{Repo(repository)}/pulls/{number}/reviews?per_page=100", null, cancellationToken) is JsonArray reviews)
+        {
+            foreach (var review in reviews)
+            {
+                if (Human(review) is { } author && review!["body"]?.GetValue<string>() is { Length: > 0 } body)
+                {
+                    comments.Add(new ReviewComment(author, body, review["html_url"]?.GetValue<string>() ?? ""));
+                }
+            }
+        }
+
+        if (await SendAsync(HttpMethod.Get, $"{Repo(repository)}/pulls/{number}/comments?per_page=100", null, cancellationToken) is JsonArray lines)
+        {
+            foreach (var line in lines)
+            {
+                if (Human(line) is { } author && line!["body"]?.GetValue<string>() is { Length: > 0 } body)
+                {
+                    var number2 = line["line"] is JsonValue l && l.TryGetValue<int>(out var at) ? at
+                        : line["original_line"] is JsonValue o && o.TryGetValue<int>(out var was) ? was : (int?)null;
+                    comments.Add(new ReviewComment(author, body, line["html_url"]?.GetValue<string>() ?? "", line["path"]?.GetValue<string>(), number2));
+                }
+            }
+        }
+
+        return comments;
+    }
+
     public async Task<MergeResult> MergeAsync(ScmRepository repository, int number, string headCommit, MergeCommit? commit, CancellationToken cancellationToken = default)
     {
         var pull = await SendAsync(HttpMethod.Get, $"{Repo(repository)}/pulls/{number}", null, cancellationToken);

@@ -28,8 +28,8 @@ import { validateMemoryFact, validateProfile } from '../../domain/validation'
 
 /**
  * The Factory API over HTTP (T-021, T-022): REST under `/api`, live events from the SignalR hub `/api/live`.
- * Failures are problem details with `code` and `params`, thrown as {@link FactoryApiError}. Project memory and evals
- * are not served yet (T-031, T-027): their lists are empty and their actions answer `not_available`.
+ * Failures are problem details with `code` and `params`, thrown as {@link FactoryApiError}. Evals are not served yet
+ * (T-027): their list is empty and starting a run answers `not_available`.
  */
 export class HttpFactoryApi implements FactoryApi {
   private readonly listeners = new Set<(event: LiveEvent) => void>()
@@ -139,43 +139,48 @@ export class HttpFactoryApi implements FactoryApi {
     return response.text()
   }
 
-  // ---------- not served yet: project memory (T-031), evals (T-027), daily statistics ----------
+  // ---------- project memory (T-031) ----------
 
-  async listMemory(): Promise<MemoryFact[]> {
-    return []
+  listMemory(projectId: ProjectId) {
+    return this.get<MemoryFact[]>(`/projects/${encodeURIComponent(projectId)}/memory`)
   }
 
-  async listMemoryEvents(): Promise<MemoryEvent[]> {
-    return []
+  listMemoryEvents(projectId: ProjectId) {
+    return this.get<MemoryEvent[]>(`/projects/${encodeURIComponent(projectId)}/memory/events`)
   }
 
-  async getTaskMemory(): Promise<TaskMemory> {
-    return { given: [], cited: [], learned: [], dropped: [] }
+  getTaskMemory(taskId: TaskId) {
+    return this.get<TaskMemory>(`/tasks/${encodeURIComponent(taskId)}/memory`)
   }
 
   validateMemoryFact(input: MemoryFactInput): ProfileValidationError[] {
     return validateMemoryFact(input)
   }
 
-  addMemoryFact(_projectId: ProjectId, _input: MemoryFactInput): Promise<MemoryFact> {
-    return Promise.reject(new FactoryApiError('not_available'))
+  addMemoryFact(projectId: ProjectId, input: MemoryFactInput) {
+    return this.send<MemoryFact>('POST', `/projects/${encodeURIComponent(projectId)}/memory`, input)
   }
 
-  updateMemoryFact(_id: string, _input: MemoryFactInput): Promise<MemoryFact> {
-    return Promise.reject(new FactoryApiError('not_available'))
+  updateMemoryFact(id: string, input: MemoryFactInput) {
+    return this.send<MemoryFact>('PUT', `/memory/${encodeURIComponent(id)}`, input)
   }
 
-  reviewMemoryFact(_id: string, _action: MemoryReviewAction): Promise<void> {
-    return Promise.reject(new FactoryApiError('not_available'))
+  async reviewMemoryFact(id: string, action: MemoryReviewAction) {
+    await this.request('POST', `/memory/${encodeURIComponent(id)}/review`, { action })
   }
 
-  lintMemory(_projectId: ProjectId): Promise<{ checked: number; flagged: number }> {
-    return Promise.reject(new FactoryApiError('not_available'))
+  /** Memory lint comes with T-032; until then the API answers `not_available`. */
+  lintMemory(projectId: ProjectId) {
+    return this.request<{ checked: number; flagged: number }>('POST', `/projects/${encodeURIComponent(projectId)}/memory/lint`)
   }
 
-  async exportMemoryMarkdown(): Promise<string> {
-    return ''
+  async exportMemoryMarkdown(projectId: ProjectId) {
+    const response = await this.fetch('GET', `/projects/${encodeURIComponent(projectId)}/memory/export`)
+    await this.check(response)
+    return response.text()
   }
+
+  // ---------- not served yet: evals (T-027), daily statistics ----------
 
   async listEvalRuns(): Promise<EvalRun[]> {
     return []

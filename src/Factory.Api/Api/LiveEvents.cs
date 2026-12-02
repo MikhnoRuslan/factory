@@ -28,7 +28,7 @@ public sealed class LiveEvents(IHubContext<LiveHub> hub)
 
 /// <summary>
 /// Turns Factory DB notifications into live events: task transitions (<c>task_events</c>), agent log lines
-/// (<c>agent_logs</c>) and limit readings (<c>rate_limits</c>). Notifications come on commit, so the UI never sees a
+/// (<c>agent_logs</c>), limit readings (<c>rate_limits</c>) and project memory changes (<c>memory</c>). Notifications come on commit, so the UI never sees a
 /// state that was rolled back. After a lost connection, what was missed meanwhile is unknown: every unfinished task
 /// gets a <c>task_updated</c> (the UI refetches it, log included) and the limits a <c>limits_updated</c>.
 /// </summary>
@@ -49,7 +49,7 @@ public sealed partial class LiveEventsBridge(
                 var pending = new ConcurrentQueue<NpgsqlNotificationEventArgs>();
                 connection.Notification += (_, e) => pending.Enqueue(e);
                 await using (var listen = new NpgsqlCommand(
-                    $"LISTEN {TaskRepository.EventsChannel}; LISTEN {AgentRunRepository.LogsChannel}; LISTEN rate_limits", connection))
+                    $"LISTEN {TaskRepository.EventsChannel}; LISTEN {AgentRunRepository.LogsChannel}; LISTEN rate_limits; LISTEN {MemoryRepository.Channel}", connection))
                 {
                     await listen.ExecuteNonQueryAsync(stoppingToken);
                 }
@@ -105,6 +105,10 @@ public sealed partial class LiveEventsBridge(
 
             case "rate_limits":
                 await live.SendAsync(new LiveEventDto("limits_updated"), cancellationToken);
+                break;
+
+            case MemoryRepository.Channel when Field(notification.Payload, "project_id") is { } projectId:
+                await live.SendAsync(new LiveEventDto("memory_updated", ProjectId: TaskViews.Id(projectId)), cancellationToken);
                 break;
         }
     }

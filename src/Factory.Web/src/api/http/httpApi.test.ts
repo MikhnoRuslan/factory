@@ -81,10 +81,22 @@ describe('HttpFactoryApi', () => {
     expect(calls).toEqual([])
   })
 
-  it('answers memory and evals it does not serve yet without failing the screens', async () => {
+  it('answers evals it does not serve yet without failing the screens', async () => {
     const api = new HttpFactoryApi()
 
-    expect(await api.listMemory()).toEqual([])
+    expect(await api.listEvalRuns()).toEqual([])
     await expect(api.startEvalRun()).rejects.toMatchObject({ code: 'not_available' })
+  })
+
+  it('reaches project memory by fact id and sends the review action', async () => {
+    const calls = fakeFetch({ status: 200, body: [] }, { status: 204 }, { status: 200, text: '# Memory' })
+    const api = new HttpFactoryApi()
+
+    expect(await api.listMemory('7')).toEqual([])
+    await api.reviewMemoryFact('M-3', 'keep_both')
+    expect(await api.exportMemoryMarkdown('7')).toBe('# Memory')
+
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(['GET /api/projects/7/memory', 'POST /api/memory/M-3/review', 'GET /api/projects/7/memory/export'])
+    expect(calls[1]!.body).toEqual({ action: 'keep_both' })
   })
 })

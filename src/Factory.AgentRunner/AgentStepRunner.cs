@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Factory.AgentRunner.Agents;
+using Factory.AgentRunner.Memory;
 using Factory.Data;
 using Factory.Data.Queue;
 using Factory.Domain;
@@ -11,6 +12,7 @@ using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
 using Factory.Workspace;
 using Json.Schema;
+using Npgsql;
 
 namespace Factory.AgentRunner;
 
@@ -81,7 +83,8 @@ public sealed class AgentStepRunner(
     ProfileRepository profiles,
     AgentRunRepository runs,
     WorkspaceManager git,
-    AgentRunnerOptions options)
+    AgentRunnerOptions options,
+    StepMemory? memory = null)
 {
     private readonly Dictionary<Executor, IAgentBackend> _backends = backends.ToDictionary(b => b.Executor);
 
@@ -158,7 +161,8 @@ public sealed class AgentStepRunner(
                 await git.PushAsync(prepared.Workspace, lost.Token);
             }
 
-            return await broker.CompleteAsync(claim, worker, verdict, stored.ToJsonString(), cancellationToken)
+            var learnings = memory is null ? null : await memory.ReadAsync(context, output.Value, lost.Token);
+            return await broker.CompleteAsync(claim, worker, verdict, stored.ToJsonString(), Save(claim, learnings), cancellationToken)
                 ? StepRunResult.Completed
                 : StepRunResult.Lost;
         }
@@ -263,7 +267,7 @@ public sealed class AgentStepRunner(
     private string RelativeLogPath(AgentRequest request) => Path.GetRelativePath(options.DataDirectory, request.RawLogPath);
 
     /// <summary>The window as the CLI names it (<c>five_hour</c>, <c>seven_day</c>, per-model weekly ones), in the stored form.</summary>
-    private static string WindowName(string window)
+    internal static string WindowName(string window)
     {
         var name = new string([.. window.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_')]);
         return name.Length > 40 ? name[..40] : name.Length == 0 ? "unknown" : name;
@@ -434,10 +438,15 @@ public sealed class AgentStepRunner(
             ["error"] = drafts.Any(d => d.Author == a.Author) ? null : string.Join("; ", errors),
         })]);
         var verdict = contracts.ReadVerdict(context, answer.Value);
-        return await broker.CompleteAsync(claim, worker, verdict, stored.ToJsonString(), cancellationToken)
+        var learnings = memory is null ? null : await memory.ReadAsync(context, answer.Value, lost.Token);
+        return await broker.CompleteAsync(claim, worker, verdict, stored.ToJsonString(), Save(claim, learnings), cancellationToken)
             ? StepRunResult.Completed
             : StepRunResult.Lost;
     }
+
+    /// <summary>A step's learnings are saved with its completion, so a worker that lost the step saves nothing.</summary>
+    private static Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task>? Save(ClaimedStep claim, StepLearnings? learnings) =>
+        learnings is null ? null : (connection, transaction, ct) => MemoryRepository.SaveStepAsync(connection, transaction, claim.TaskId, claim.StepRunId, learnings, ct);
 
     private async Task<StepRunResult> FailAsync(ClaimedStep claim, string worker, string error, CancellationToken cancellationToken) =>
         await broker.FailAsync(claim, worker, error, cancellationToken) ? StepRunResult.Failed : StepRunResult.Lost;
@@ -531,7 +540,7 @@ public sealed class AgentStepRunner(
     }, e.Text);
 
     /// <summary>Claude reports allowed, allowed_warning or rejected.</summary>
-    private static LimitStatus ReadStatus(string status) => status switch
+    internal static LimitStatus ReadStatus(string status) => status switch
     {
         "rejected" or "blocked" => LimitStatus.Blocked,
         _ when status.Contains("warning", StringComparison.OrdinalIgnoreCase) => LimitStatus.NearLimit,

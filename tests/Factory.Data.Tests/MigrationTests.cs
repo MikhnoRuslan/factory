@@ -8,7 +8,8 @@ public sealed class MigrationTests(PostgresFixture postgres) : IAsyncLifetime
 {
     private static readonly string[] Tables =
     [
-        "acceptance_reports", "agent_logs", "human_actions", "plan_drafts", "profile_repo_changes", "project_profiles", "projects",
+        "acceptance_reports", "agent_logs", "human_actions", "memory_candidates", "memory_events", "memory_fact_versions", "memory_facts",
+        "memory_harvests", "memory_receipts", "plan_drafts", "profile_repo_changes", "project_profiles", "projects",
         "rate_limit_snapshots", "schema_migrations", "step_executions", "step_runs", "task_events", "tasks", "token_usage",
     ];
 

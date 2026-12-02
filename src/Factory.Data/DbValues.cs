@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using Factory.Domain;
 using Factory.Domain.Limits;
+using Factory.Domain.Memory;
 using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
 
@@ -170,5 +171,96 @@ public static class DbValues
         [Domain.Limits.LimitStatus.Allowed] = "allowed",
         [Domain.Limits.LimitStatus.NearLimit] = "near_limit",
         [Domain.Limits.LimitStatus.Blocked] = "blocked",
+    });
+
+    public static readonly DbValueMap<FactType> FactType = new(new Dictionary<FactType, string>
+    {
+        [Domain.Memory.FactType.Convention] = "convention",
+        [Domain.Memory.FactType.Command] = "command",
+        [Domain.Memory.FactType.Pitfall] = "pitfall",
+        [Domain.Memory.FactType.FlakyTest] = "flaky_test",
+        [Domain.Memory.FactType.Decision] = "decision",
+        [Domain.Memory.FactType.Overview] = "overview",
+    });
+
+    public static readonly DbValueMap<FactStatus> FactStatus = new(new Dictionary<FactStatus, string>
+    {
+        [Domain.Memory.FactStatus.Active] = "active",
+        [Domain.Memory.FactStatus.Conflict] = "conflict",
+        [Domain.Memory.FactStatus.Stale] = "stale",
+        [Domain.Memory.FactStatus.Retired] = "retired",
+    });
+
+    public static readonly DbValueMap<EvidenceKind> EvidenceKind = new(new Dictionary<EvidenceKind, string>
+    {
+        [Domain.Memory.EvidenceKind.Doc] = "doc",
+        [Domain.Memory.EvidenceKind.Code] = "code",
+        [Domain.Memory.EvidenceKind.Ticket] = "ticket",
+        [Domain.Memory.EvidenceKind.PrComment] = "pr_comment",
+        [Domain.Memory.EvidenceKind.Log] = "log",
+        [Domain.Memory.EvidenceKind.Human] = "human",
+    });
+
+    public static readonly DbValueMap<FactSourceKind> FactSourceKind = new(new Dictionary<FactSourceKind, string>
+    {
+        [Domain.Memory.FactSourceKind.HumanAnswer] = "human_answer",
+        [Domain.Memory.FactSourceKind.HumanDecision] = "human_decision",
+        [Domain.Memory.FactSourceKind.PrReview] = "pr_review",
+        [Domain.Memory.FactSourceKind.Acceptance] = "acceptance",
+        [Domain.Memory.FactSourceKind.Agent] = "agent",
+        [Domain.Memory.FactSourceKind.Manual] = "manual",
+        [Domain.Memory.FactSourceKind.Repo] = "repo",
+    });
+
+    public static readonly DbValueMap<ConflictChange> ConflictChange = new(new Dictionary<ConflictChange, string>
+    {
+        [Domain.Memory.ConflictChange.TargetEdited] = "target_edited",
+        [Domain.Memory.ConflictChange.TargetReplaced] = "target_replaced",
+        [Domain.Memory.ConflictChange.TargetRestored] = "target_restored",
+    });
+
+    public static readonly DbValueMap<MemoryEventKind> MemoryEventKind = new(new Dictionary<MemoryEventKind, string>
+    {
+        [Domain.Memory.MemoryEventKind.Learned] = "learned",
+        [Domain.Memory.MemoryEventKind.Merged] = "merged",
+        [Domain.Memory.MemoryEventKind.Dropped] = "dropped",
+        [Domain.Memory.MemoryEventKind.Conflict] = "conflict",
+        [Domain.Memory.MemoryEventKind.Resolved] = "resolved",
+        [Domain.Memory.MemoryEventKind.Imported] = "imported",
+        [Domain.Memory.MemoryEventKind.Edited] = "edited",
+        [Domain.Memory.MemoryEventKind.Confirmed] = "confirmed",
+        [Domain.Memory.MemoryEventKind.Retired] = "retired",
+        [Domain.Memory.MemoryEventKind.Restored] = "restored",
+        [Domain.Memory.MemoryEventKind.Flagged] = "flagged",
+        [Domain.Memory.MemoryEventKind.Added] = "added",
+        [Domain.Memory.MemoryEventKind.Lint] = "lint",
+        [Domain.Memory.MemoryEventKind.Exported] = "exported",
+    });
+
+    public static readonly DbValueMap<MemoryActor> MemoryActor = new(new Dictionary<MemoryActor, string>
+    {
+        [Domain.Memory.MemoryActor.Human] = "human",
+        [Domain.Memory.MemoryActor.Curator] = "curator",
+        [Domain.Memory.MemoryActor.Lint] = "lint",
+        [Domain.Memory.MemoryActor.Orchestrator] = "orchestrator",
+    });
+
+    public static readonly DbValueMap<MemoryReviewAction> MemoryReviewAction = new(new Dictionary<MemoryReviewAction, string>
+    {
+        [Domain.Memory.MemoryReviewAction.Accept] = "accept",
+        [Domain.Memory.MemoryReviewAction.KeepExisting] = "keep_existing",
+        [Domain.Memory.MemoryReviewAction.KeepBoth] = "keep_both",
+        [Domain.Memory.MemoryReviewAction.Confirm] = "confirm",
+        [Domain.Memory.MemoryReviewAction.Retire] = "retire",
+        [Domain.Memory.MemoryReviewAction.Restore] = "restore",
+    });
+
+    public static readonly DbValueMap<CandidateStatus> CandidateStatus = new(new Dictionary<CandidateStatus, string>
+    {
+        [Domain.Memory.CandidateStatus.Pending] = "pending",
+        [Domain.Memory.CandidateStatus.Applied] = "applied",
+        [Domain.Memory.CandidateStatus.Merged] = "merged",
+        [Domain.Memory.CandidateStatus.Conflict] = "conflict",
+        [Domain.Memory.CandidateStatus.Dropped] = "dropped",
     });
 }

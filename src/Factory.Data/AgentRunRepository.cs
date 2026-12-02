@@ -65,7 +65,7 @@ public sealed class AgentRunRepository(NpgsqlDataSource dataSource)
             """);
         command.Parameters.AddWithValue("task_id", taskId);
         command.Parameters.AddWithValue("step_run_id", stepRunId);
-        command.Parameters.AddWithValue("execution_id", executionId);
+        command.Parameters.Add(new NpgsqlParameter("execution_id", NpgsqlDbType.Bigint) { Value = (object?)executionId ?? DBNull.Value });
         command.Parameters.Add(new NpgsqlParameter("at", NpgsqlDbType.Array | NpgsqlDbType.TimestampTz) { Value = lines.Select(l => l.At).ToArray() });
         command.Parameters.Add(new NpgsqlParameter("kind", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = lines.Select(l => Kind(l.Kind)).ToArray() });
         command.Parameters.Add(new NpgsqlParameter("text", NpgsqlDbType.Array | NpgsqlDbType.Text)
@@ -93,7 +93,7 @@ public sealed class AgentRunRepository(NpgsqlDataSource dataSource)
         return lines;
     }
 
-    public async Task AddTokenUsageAsync(long taskId, long executionId, TokenUsageRecord usage, CancellationToken cancellationToken = default)
+    public async Task AddTokenUsageAsync(long taskId, long? executionId, TokenUsageRecord usage, CancellationToken cancellationToken = default)
     {
         await using var command = dataSource.CreateCommand(
             """
@@ -102,7 +102,7 @@ public sealed class AgentRunRepository(NpgsqlDataSource dataSource)
             SELECT @execution_id, t.id, t.project_id, @provider, @model, @input, @cache_read, @cache_write, @output, @cost
             FROM tasks t WHERE t.id = @task_id
             """);
-        command.Parameters.AddWithValue("execution_id", executionId);
+        command.Parameters.Add(new NpgsqlParameter("execution_id", NpgsqlDbType.Bigint) { Value = (object?)executionId ?? DBNull.Value });
         command.Parameters.AddWithValue("task_id", taskId);
         command.Parameters.AddWithValue("provider", usage.Provider);
         command.Parameters.AddWithValue("model", usage.Model);

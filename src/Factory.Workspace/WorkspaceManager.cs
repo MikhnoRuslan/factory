@@ -397,7 +397,7 @@ public sealed partial class WorkspaceManager
             ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", RequireCommit(from), "HEAD", "--", ".", $":(exclude){RunFolder}"],
             cancellationToken)).Distinct(StringComparer.Ordinal)];
 
-    /// <summary>A file's content at a commit, or null when the commit has no such file.</summary>
+    /// <summary>A file's content at a commit, or null when the commit has no such file (a directory is not a file).</summary>
     public async Task<string?> ReadAtAsync(TaskWorkspace workspace, string commit, string path, CancellationToken cancellationToken = default)
     {
         if (path.Length == 0 || path.StartsWith('-') || path.Contains(':', StringComparison.Ordinal))
@@ -405,7 +405,7 @@ public sealed partial class WorkspaceManager
             throw new ArgumentException($"'{path}' is not a repository path.", nameof(path));
         }
 
-        var result = await _git.TryRunAsync(workspace.Path, ["show", $"{RequireCommit(commit)}:{path}"], cancellationToken);
+        var result = await _git.TryRunAsync(workspace.Path, ["cat-file", "blob", $"{RequireCommit(commit)}:{path}"], cancellationToken);
         return result.ExitCode == 0 ? result.Output : null;
     }
 
