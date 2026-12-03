@@ -43,7 +43,7 @@
 
   - Пакет `Microsoft.AspNetCore.Authentication.OpenIdConnect`: authorization code flow с PKCE против Entra ID v2.0, сессия — cookie `factory.auth` (HttpOnly, Secure, SameSite=Lax, скользящий срок `Factory:Auth:SessionLifetime`, по умолчанию 12 ч).
   - Без входа недоступно всё: REST `/api`, хаб `/api/live` (negotiate тоже), `/api/openapi.json` и файлы UI. Страница UI отправляет браузер на вход в Entra ID и обратно; запрос под `/api` получает 401 без редиректа, UI в ответ перезагружает страницу (не чаще раза в минуту).
-  - Открыты только `/health` и `/health/ready`: их опрашивает балансировщик (T-030), данных в ответе нет.
+  - Открыты только `/health` и `/health/ready`: их опрашивает балансировщик, данных в ответе нет.
   - Файлы UI отдаются с `Cache-Control: private` (общий кэш не отдаст их без входа), соединение хаба закрывается при истечении входа, выход — только `POST /auth/sign-out`.
   - Необязательная группа `Factory:Auth:AllowedGroup` (object id группы, claim `groups`): вошедший не из группы получает 403. Без неё пускаются все пользователи тенанта, которым приложение разрешено в Entra ID.
   - Аудит: действие человека записывается с его именем входа (claim `preferred_username`, UPN; если его нет — `name`, затем `oid`) в `human_actions.actor` (включая отмену прогона eval), `memory_events.actor_name` и в `detail.actor` события `created` ручной задачи. Без входа (локальный режим) — `local`, как раньше.
