@@ -15,6 +15,10 @@ public sealed class AcceptanceEnvironmentTests
     private static string Fail => OperatingSystem.IsWindows() ? "Write-Output 'error CS1002: ; expected'; exit 3" : "echo 'error CS1002: ; expected'; exit 3";
 
     [Fact]
+    public void Podman_pipe_becomes_the_npipe_endpoint_testcontainers_accepts() =>
+        Assert.Equal("npipe://./pipe/podman-machine-default", AcceptanceEnvironment.PipeUri(@"\\.\pipe\podman-machine-default"));
+
+    [Fact]
     public async Task Commands_run_in_the_worktree_without_the_factorys_secrets()
     {
         await using var compose = new ComposeFixture();

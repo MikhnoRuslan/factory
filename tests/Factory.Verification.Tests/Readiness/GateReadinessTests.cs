@@ -65,6 +65,57 @@ public sealed class GateReadinessTests
     }
 
     [Fact]
+    public void A_linter_failing_on_the_base_commit_warns_and_a_whole_repository_one_gets_a_fix_for_the_changed_files()
+    {
+        var failed = new GateResult(GateKind.Lint, GateStatus.Failed, "x", TimeSpan.FromSeconds(3), "Exit code 2",
+            [AcceptanceGates.ExitCodeFailure], [AcceptanceGates.ExitCodeFailure], [], [], Output: "Whitespace formatting", ExitCode: 2);
+
+        var scoped = GateReadiness.Gate(GateKind.Lint, new GateSettings(), "dotnet format Orders.slnx --verify-no-changes --include {changed}", failed, null, Checkout);
+        var whole = GateReadiness.Gate(GateKind.Lint, new GateSettings(), "dotnet format Orders.slnx --verify-no-changes", failed, null, Checkout);
+
+        Assert.Equal((ReadinessStatus.Warning, "lint_fails_on_base", null), (scoped.Status, scoped.Code, scoped.Fix));
+        Assert.Equal((ReadinessStatus.Warning, "lint_fails_on_base_whole"), (whole.Status, whole.Code));
+        Assert.Equal(new ReadinessFix("acceptance.tests.lint.command", "dotnet format Orders.slnx --verify-no-changes --include {changed}"), whole.Fix);
+
+        // Any other exit code is dotnet format's own error: the command is broken.
+        var broken = GateReadiness.Gate(GateKind.Lint, new GateSettings(), "dotnet format Orders.slnx --typo", failed with { ExitCode = 1 }, null, Checkout);
+        Assert.Equal((ReadinessStatus.Failed, "gate_broken"), (broken.Status, broken.Code));
+    }
+
+    [Fact]
+    public void A_mutation_gate_is_not_run_on_the_base_commit()
+    {
+        var skipped = new GateResult(GateKind.Mutation, GateStatus.Skipped, "dotnet stryker", TimeSpan.FromSeconds(2), "Not run", [], [], [], []);
+
+        var item = GateReadiness.Gate(GateKind.Mutation, new MutationGateSettings { MinScore = 50 }, "dotnet stryker", skipped, null, Checkout);
+
+        Assert.Equal((ReadinessStatus.Ok, "mutation_not_run"), (item.Status, item.Code));
+    }
+
+    [Fact]
+    public void The_check_lists_which_test_projects_the_integration_gate_runs()
+    {
+        var checkout = Directory.CreateTempSubdirectory("factory-readiness-tests-");
+        try
+        {
+            foreach (var name in new[] { "Orders.Tests", "Orders.IntegrationTests" })
+            {
+                Directory.CreateDirectory(Path.Combine(checkout.FullName, name));
+                File.WriteAllText(Path.Combine(checkout.FullName, name, name + ".csproj"), "<Project />");
+            }
+
+            var item = GateReadiness.TestProjectsItem(checkout.FullName);
+
+            Assert.Equal(("tests.projects", "test_projects_split"), (item!.Key, item.Code));
+            Assert.Equal(("Orders.Tests", "Orders.IntegrationTests"), (item.Params!["unit"], item.Params["integration"]));
+        }
+        finally
+        {
+            checkout.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void A_gate_not_run_because_the_build_failed_says_so()
     {
         var item = GateReadiness.Gate(GateKind.Unit, new GateSettings(), "dotnet test", null, "build failed", Checkout);

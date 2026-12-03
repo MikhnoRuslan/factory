@@ -38,13 +38,15 @@ export function readinessItems(profile: Profile, fixed: ReadonlySet<string>): Re
     items.push({ group: 'gates', key: 'gate.unit', status: 'ok', code: 'gate_passed', params: { command: 'dotnet test', summary: '412 passed', seconds: '51' } })
   }
   items.push(
-    { group: 'gates', key: 'gate.integration', status: 'ok', code: 'gate_passed', params: { command: 'dotnet test --filter Category=Integration', summary: '38 passed', seconds: '96' } },
+    { group: 'gates', key: 'tests.projects', status: 'ok', code: 'test_projects_split', params: { unit: 'Orders.Tests', integration: 'Orders.IntegrationTests' } },
+    { group: 'gates', key: 'gate.integration', status: 'ok', code: 'gate_passed', params: { command: 'dotnet test Orders.slnx --no-build {filter:FullyQualifiedName~Orders.IntegrationTests.}', summary: '38 passed', seconds: '96' } },
     id === 'docs-portal'
       ? {
           group: 'gates', key: 'gate.lint', status: 'failed', code: 'gate_broken', params: { command: 'npm run lint' },
           output: "npm ERR! Missing script: \"lint\"\nnpm ERR! To see a list of scripts, run:\nnpm ERR!   npm run",
         }
-      : { group: 'gates', key: 'gate.lint', status: 'ok', code: 'gate_passed', params: { command: 'dotnet format --verify-no-changes', summary: 'no changes', seconds: '22' } },
+      : { group: 'gates', key: 'gate.lint', status: 'ok', code: 'gate_passed', params: { command: 'dotnet format Orders.slnx --verify-no-changes --include {changed}', summary: 'no changes', seconds: '22' } },
+    { group: 'gates', key: 'gate.mutation', status: 'ok', code: 'mutation_not_run', params: { command: 'dotnet stryker --solution Orders.slnx --since:{base}' } },
     { group: 'security', key: 'gate.sast', status: 'ok', code: 'image_found', params: { image: 'semgrep/semgrep' } },
     { group: 'security', key: 'gate.secrets', status: 'ok', code: 'image_found', params: { image: 'zricethezav/gitleaks' } },
     { group: 'security', key: 'gate.sca', status: 'warning', code: 'image_missing', params: { image: 'ghcr.io/google/osv-scanner' } },

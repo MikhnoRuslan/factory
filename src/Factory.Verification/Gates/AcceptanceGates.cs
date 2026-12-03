@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Factory.Domain.Profiles;
 using Factory.Workspace;
 
@@ -35,13 +36,18 @@ public enum GateStatus
     NotConfigured,
 }
 
-/// <summary>Why the gates run: the first acceptance, a fix iteration, the last run before release, or the baseline on the base commit.</summary>
+/// <summary>
+/// Why the gates run: the first acceptance, a fix iteration, the last run before release, the baseline on the base
+/// commit, or the readiness check on it (T-035: no retries, the changed-files gates see the whole repository, and the
+/// mutation gate only checks that its tool starts).
+/// </summary>
 public enum GatePurpose
 {
     Acceptance,
     Fix,
     Release,
     Baseline,
+    Readiness,
 }
 
 /// <summary>What the gates need besides the worktree and its environment.</summary>
@@ -74,7 +80,8 @@ public sealed record GateResult(
     int? Threshold = null,
     IReadOnlyList<SurvivedMutant>? Escaped = null,
     string Output = "",
-    IReadOnlyList<SecurityFinding>? Findings = null);
+    IReadOnlyList<SecurityFinding>? Findings = null,
+    int? ExitCode = null);
 
 /// <summary>Failures on a base commit per gate: what a task is not blamed for.</summary>
 public sealed record Baseline(string Commit, IReadOnlyDictionary<GateKind, IReadOnlyList<string>> Failures, string? Error = null)
@@ -90,11 +97,19 @@ public sealed record Baseline(string Commit, IReadOnlyDictionary<GateKind, IRead
 /// <remarks>
 /// Commands come from the profile or from the repository's stack. In a command, <c>{results}</c> is the folder for
 /// its result files (TRX, JUnit XML, cobertura, Stryker's JSON), <c>{base}</c> the task's base commit and
-/// <c>{filter}</c> a <c>dotnet test --filter</c> option for the tests to run (empty when all run). They are also in
-/// <c>FACTORY_RESULTS_DIR</c>, <c>FACTORY_BASE_COMMIT</c> and <c>FACTORY_TEST_FILTER</c>.
+/// <c>{filter}</c> a <c>dotnet test --filter</c> option for the tests to run (empty when all run);
+/// <c>{filter:expression}</c> always keeps to that expression and narrows it further for a retry or a fix.
+/// <c>{changed}</c> is the files the task changed, quoted and separated by spaces (a gate with it is skipped when
+/// none changed, and on the base commit). They are also in <c>FACTORY_RESULTS_DIR</c>, <c>FACTORY_BASE_COMMIT</c>
+/// and <c>FACTORY_TEST_FILTER</c>.
 /// </remarks>
-public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvironment environment, WorkspaceManager workspaces)
+public sealed partial class AcceptanceGates(VerificationOptions options, AcceptanceEnvironment environment, WorkspaceManager workspaces)
 {
+    public const string ChangedPlaceholder = "{changed}";
+
+    /// <summary>What <see cref="ChangedPlaceholder"/> stands for in the readiness check: every file (a bare <c>.</c> matches none in <c>dotnet format --include</c>).</summary>
+    public const string EveryFile = "**/*";
+
     /// <summary>Stands for "the command failed and left no test results" in failure lists.</summary>
     public const string ExitCodeFailure = "(command failed)";
 
@@ -109,7 +124,7 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
 
     public async Task<IReadOnlyList<GateResult>> RunAsync(TaskWorkspace workspace, PreparedEnvironment prepared, TestGates settings, GateRun run, CancellationToken cancellationToken = default)
     {
-        var defaults = Defaults(workspace.Path);
+        var defaults = Defaults(workspace.Path, SplitsIntegration(settings));
         var results = new List<GateResult>();
         foreach (var kind in TestGates.Where(k => run.Only is null || run.Only.Contains(k)))
         {
@@ -140,11 +155,15 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
 
     /// <summary>
     /// Commands the repository's stack implies. .NET: <c>dotnet test</c> with TRX and cobertura (VSTest; a repository
-    /// on Microsoft.Testing.Platform sets its own), <c>dotnet format --verify-no-changes</c>, Stryker on the solution
-    /// (with its Microsoft.Testing.Platform runner when the repository's tests run there: VSTest finds no test host).
-    /// Node: the package's <c>test</c> and <c>lint</c> scripts. Integration and property tests have no default.
+    /// on Microsoft.Testing.Platform sets its own), split by <see cref="TestProjects"/> when the repository has
+    /// integration test projects (the unit gate leaves them out, the integration gate runs only them);
+    /// <c>dotnet format --verify-no-changes</c> on the changed files only (a base commit that is not formatted does
+    /// not fail every task); Stryker on the solution (with its Microsoft.Testing.Platform runner when the repository's
+    /// tests run there: VSTest finds no test host). Node: the package's <c>test</c> and <c>lint</c> scripts. Property
+    /// tests have no default. The split happens only when <paramref name="splitIntegration"/>: the integration gate is
+    /// on with the default command, so the tests the unit gate leaves out still run somewhere.
     /// </summary>
-    public static IReadOnlyDictionary<GateKind, string> Defaults(string repository)
+    public static IReadOnlyDictionary<GateKind, string> Defaults(string repository, bool splitIntegration = true)
     {
         var commands = new Dictionary<GateKind, string>();
         var testingPlatform = BuildCommands.UsesTestingPlatform(repository);
@@ -162,10 +181,16 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
         {
             if (!testingPlatform)
             {
-                commands[GateKind.Unit] = $"dotnet test {target} --no-build {{filter}} --logger trx --results-directory {{results}} --collect \"Code Coverage;Format=cobertura\"";
+                var split = splitIntegration ? TestProjects.Filters(TestProjects.Find(repository)) : null;
+                var unitFilter = split is { } filters ? "{filter:" + filters.Unit + "}" : "{filter}";
+                commands[GateKind.Unit] = $"dotnet test {target} --no-build {unitFilter} --logger trx --results-directory {{results}} --collect \"Code Coverage;Format=cobertura\"";
+                if (split is { } found)
+                {
+                    commands[GateKind.Integration] = $"dotnet test {target} --no-build {{filter:{found.Integration}}} --logger trx --results-directory {{results}}";
+                }
             }
 
-            commands[GateKind.Lint] = $"dotnet format {target} --verify-no-changes --no-restore";
+            commands[GateKind.Lint] = $"dotnet format {target} --verify-no-changes --no-restore --include {ChangedPlaceholder}";
             if (target.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) || target.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
             {
                 var runner = testingPlatform ? " --test-runner mtp" : "";
@@ -188,6 +213,9 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
 
         return commands;
     }
+
+    /// <summary>Whether the default unit command may leave the integration test projects to the integration gate.</summary>
+    public static bool SplitsIntegration(TestGates settings) => settings.Integration.Enabled && string.IsNullOrWhiteSpace(settings.Integration.Command);
 
     /// <summary>A <c>dotnet test --filter</c> expression for these tests, plus an extra expression (the profile's fix_filter).</summary>
     public static string? FilterExpression(IEnumerable<string> tests, string? extra = null)
@@ -237,17 +265,43 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
             }
         }
 
-        var first = await RunCommandAsync(workspace, prepared, kind, command, run, filter, "", cancellationToken);
+        // A gate on the changed files: none on the base commit, the whole repository for the readiness check.
+        string? changed = null;
+        if (command.Contains(ChangedPlaceholder, StringComparison.Ordinal))
+        {
+            if (run.Purpose == GatePurpose.Baseline)
+            {
+                return Result(kind, GateStatus.Skipped, command, TimeSpan.Zero, "Checks only the files a task changes: nothing to check on the base commit.");
+            }
+
+            if (run.Purpose == GatePurpose.Readiness)
+            {
+                changed = environment.Quote(EveryFile);
+            }
+            else
+            {
+                var files = (await ChangedLinesAsync(workspace, run.BaseCommit, cancellationToken)).Keys.Order(StringComparer.Ordinal).ToList();
+                if (files.Count == 0)
+                {
+                    return Result(kind, GateStatus.Skipped, command, TimeSpan.Zero, "No changed files.");
+                }
+
+                changed = string.Join(' ', files.Select(environment.Quote));
+            }
+        }
+
+        var first = await RunCommandAsync(workspace, prepared, kind, command, run, filter, changed, "", cancellationToken);
         // A command that timed out or did not start is the task's problem whatever the base commit did.
         var known = (run.Baseline?.For(kind) ?? []).Except([TimedOut, NotStarted], StringComparer.Ordinal).ToList();
         var newFailures = first.Failed.Except(known, StringComparer.Ordinal).ToList();
         var flaky = new List<string>();
 
         // One retry of what failed (ADR-0011). Without result files there is nothing to filter on: the whole command again.
-        if (newFailures.Count > 0 && run.Purpose != GatePurpose.Baseline)
+        // The base commit's own runs are not retried: their failures are only recorded.
+        if (newFailures.Count > 0 && run.Purpose is not (GatePurpose.Baseline or GatePurpose.Readiness))
         {
             var retryFilter = first.HasResults && kind != GateKind.Lint ? FilterExpression(newFailures) : filter;
-            var retry = await RunCommandAsync(workspace, prepared, kind, command, run, retryFilter, "-retry", cancellationToken);
+            var retry = await RunCommandAsync(workspace, prepared, kind, command, run, retryFilter, changed, "-retry", cancellationToken);
             // Flaky means the test ran again and passed: one missing from the retry (the filter did not match it,
             // it was skipped) still fails.
             var stillFailing = retry.HasResults && first.HasResults
@@ -267,7 +321,7 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
             summary = status == GateStatus.Passed ? (first.Failed.Count > 0 ? "Failed on the base commit too" : "Passed") : $"Exit code {first.ExitCode}";
         }
 
-        return new GateResult(kind, status, command, first.Duration, summary, first.Failed, newFailures, knownHere, flaky, Output: first.Output);
+        return new GateResult(kind, status, command, first.Duration, summary, first.Failed, newFailures, knownHere, flaky, Output: first.Output, ExitCode: first.ExitCode);
     }
 
     private async Task<GateResult> CoverageAsync(TaskWorkspace workspace, PreparedEnvironment prepared, CoverageGateSettings settings, GateRun run, CancellationToken cancellationToken)
@@ -283,7 +337,7 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
         string directory;
         if (!string.IsNullOrWhiteSpace(settings.Command))
         {
-            var ran = await RunCommandAsync(workspace, prepared, GateKind.Coverage, settings.Command, run, null, "", cancellationToken);
+            var ran = await RunCommandAsync(workspace, prepared, GateKind.Coverage, settings.Command, run, null, null, "", cancellationToken);
             output = ran.Output;
             directory = ResultsDirectory(workspace, GateKind.Coverage, "");
             if (ran.Failed.Contains(TimedOut) || ran.Failed.Contains(NotStarted))
@@ -342,7 +396,12 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
             return Result(GateKind.Mutation, GateStatus.NotConfigured, null, TimeSpan.Zero, "No command: set acceptance.tests.mutation.command in the profile.");
         }
 
-        var ran = await RunCommandAsync(workspace, prepared, GateKind.Mutation, command, run, null, "", cancellationToken);
+        if (run.Purpose == GatePurpose.Readiness)
+        {
+            return await MutationToolAsync(workspace, prepared, command, cancellationToken);
+        }
+
+        var ran = await RunCommandAsync(workspace, prepared, GateKind.Mutation, command, run, null, null, "", cancellationToken);
         if (ran.Failed.Contains(TimedOut) || ran.Failed.Contains(NotStarted))
         {
             return new GateResult(GateKind.Mutation, GateStatus.Failed, command, ran.Duration, $"The mutation command {ran.Failed[0]}.",
@@ -376,10 +435,31 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
             score, settings.MinScore, mutation.Escaped, ran.Output);
     }
 
+    /// <summary>
+    /// The readiness check's mutation gate: the base commit has no changed lines to mutate, so a full run would only
+    /// spend time (Stryker over a whole solution takes long). It checks that Stryker starts (<c>--help</c>: its
+    /// <c>--version</c> is the project version for its dashboard and wants a value), and skips other commands.
+    /// </summary>
+    private async Task<GateResult> MutationToolAsync(TaskWorkspace workspace, PreparedEnvironment prepared, string command, CancellationToken cancellationToken)
+    {
+        const string summary = "Not run on the base commit: it mutates only the lines a task changes.";
+        if (!StrykerCommand().IsMatch(command))
+        {
+            return Result(GateKind.Mutation, GateStatus.Skipped, command, TimeSpan.Zero, summary);
+        }
+
+        var ran = await environment.RunAsync(workspace, "dotnet stryker --help", new Dictionary<string, string?>(prepared.Variables), options.TestTimeout, cancellationToken);
+        return ran.Succeeded
+            ? Result(GateKind.Mutation, GateStatus.Skipped, command, ran.Duration, summary, ran.Output)
+            : new GateResult(GateKind.Mutation, GateStatus.Failed, command, ran.Duration, $"dotnet stryker --help failed (exit code {ran.ExitCode}): is Stryker installed as a dotnet tool?",
+                [ExitCodeFailure], [ExitCodeFailure], [], [], Output: ran.Output);
+    }
+
     private sealed record CommandResult(int? ExitCode, TimeSpan Duration, bool HasResults, int Total, IReadOnlyList<string> Failed, IReadOnlySet<string> Passed, string Output);
 
     private async Task<CommandResult> RunCommandAsync(
-        TaskWorkspace workspace, PreparedEnvironment prepared, GateKind kind, string command, GateRun run, string? filter, string suffix, CancellationToken cancellationToken)
+        TaskWorkspace workspace, PreparedEnvironment prepared, GateKind kind, string command, GateRun run, string? filter, string? changed, string suffix,
+        CancellationToken cancellationToken)
     {
         var results = ResultsDirectory(workspace, kind, suffix);
         if (Directory.Exists(results))
@@ -389,15 +469,19 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
 
         Directory.CreateDirectory(results);
         // Quoted for the shell, so nothing in a path or a test name is expanded.
-        var expanded = command
+        var combined = CombineFilters(BaseFilter(command), filter);
+        var expanded = FilterPlaceholder().Replace(command, match =>
+                CombineFilters(match.Groups["base"].Value.Trim() is { Length: > 0 } own ? own : null, filter) is { } expression
+                    ? "--filter " + environment.Quote(expression)
+                    : "")
             .Replace("{results}", environment.Quote(results), StringComparison.Ordinal)
             .Replace("{base}", run.BaseCommit, StringComparison.Ordinal)
-            .Replace("{filter}", filter is null ? "" : "--filter " + environment.Quote(filter), StringComparison.Ordinal);
+            .Replace(ChangedPlaceholder, changed ?? "", StringComparison.Ordinal);
         var variables = new Dictionary<string, string?>(prepared.Variables)
         {
             ["FACTORY_RESULTS_DIR"] = results,
             ["FACTORY_BASE_COMMIT"] = run.BaseCommit,
-            ["FACTORY_TEST_FILTER"] = filter ?? "",
+            ["FACTORY_TEST_FILTER"] = combined ?? "",
         };
         var timeout = kind switch
         {
@@ -427,6 +511,20 @@ public sealed class AcceptanceGates(VerificationOptions options, AcceptanceEnvir
 
         return new CommandResult(ran.ExitCode, ran.Duration, outcomes is not null, outcomes?.Count ?? 0, failed, passed, ran.Output);
     }
+
+    /// <summary>The expression of a <c>{filter:expression}</c> placeholder, which every run of the command keeps to.</summary>
+    public static string? BaseFilter(string command) =>
+        FilterPlaceholder().Match(command) is { Success: true } match && match.Groups["base"].Value.Trim() is { Length: > 0 } expression ? expression : null;
+
+    /// <summary>Both filters at once: the command's own and the tests of a retry or a fix.</summary>
+    public static string? CombineFilters(string? always, string? these) =>
+        always is null ? these : these is null ? always : $"({always})&({these})";
+
+    [GeneratedRegex(@"\{filter(?::(?<base>[^}]*))?\}")]
+    private static partial Regex FilterPlaceholder();
+
+    [GeneratedRegex(@"^\s*dotnet\s+stryker\b", RegexOptions.IgnoreCase)]
+    private static partial Regex StrykerCommand();
 
     private async Task<Dictionary<string, SortedSet<int>>> ChangedLinesAsync(TaskWorkspace workspace, string baseCommit, CancellationToken cancellationToken) =>
         DiffCoverage.ParseUnifiedDiff(await workspaces.DiffAsync(workspace, baseCommit, null, 0, cancellationToken));
