@@ -190,6 +190,7 @@ export function ProjectFilesTab({ projectId, profile }: { projectId: string; pro
               {t('settings.files.importFolder')}
             </button>
           </div>
+          <p className="muted" style={{ margin: 0, fontSize: 12 }}>{t('settings.files.importHint')}</p>
           {preview && <ImportPreview preview={preview.result} issueText={issueText} onApply={applyImport} onCancel={() => setPreview(null)} />}
         </div>
       </div>

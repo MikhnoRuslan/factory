@@ -195,6 +195,7 @@ export const settings: Messages<typeof en> = {
     serverPath: 'Папка на сервере',
     serverPathPlaceholder: '/srv/checkouts/orders-api',
     importFolder: 'Импорт папки',
+    importHint: 'Корень репозитория или его папка .claude/skills, .claude или .factory. Берутся .factory/, .claude/skills/ (хранятся как .factory/skills/), CLAUDE.md и AGENTS.md, остальное пропускается. Импорт заменяет все хранимые файлы; предпросмотр покажет, что изменится.',
     preview: {
       title: 'Предпросмотр импорта',
       hint: 'Что изменит импорт по сравнению с текущей версией. Импорт заменяет все хранимые файлы.',
@@ -206,7 +207,7 @@ export const settings: Messages<typeof en> = {
     },
     skills: {
       title: 'Скиллы',
-      empty: 'Скиллов нет. Скилл — папка в .factory/ с SKILL.md.',
+      empty: 'Скиллов нет. Скилл — папка с SKILL.md: импортируйте .claude/skills или .factory, затем отметьте шаги, которым нужен каждый скилл.',
       name: 'Скилл',
       steps: 'Шаги',
       size: 'Файлы',

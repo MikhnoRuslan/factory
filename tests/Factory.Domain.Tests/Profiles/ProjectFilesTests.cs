@@ -304,4 +304,33 @@ public sealed class ProjectFilesTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public void Folder_import_of_a_claude_skills_claude_or_factory_folder_reads_it_at_its_place_in_a_checkout()
+    {
+        var root = Directory.CreateTempSubdirectory("factory-files-").FullName;
+        try
+        {
+            var claude = Path.Combine(root, ".claude");
+            Directory.CreateDirectory(Path.Combine(claude, "skills", "review"));
+            File.WriteAllText(Path.Combine(claude, "skills", "review", "SKILL.md"), Skill);
+            File.WriteAllText(Path.Combine(claude, "CLAUDE.md"), "Rules.");
+            Directory.CreateDirectory(Path.Combine(root, ".factory", "prompts"));
+            File.WriteAllText(Path.Combine(root, ".factory", "prompts", "plan.md"), "Plan.");
+
+            string[] Paths(string folder) => [.. ProjectFilesImport.FromDirectory(folder).Select(e => e.Path).Order(StringComparer.Ordinal)];
+
+            Assert.Equal([".claude/skills/review/SKILL.md"], Paths(Path.Combine(claude, "skills")));
+            Assert.Equal([".claude/CLAUDE.md", ".claude/skills/review/SKILL.md"], Paths(claude));
+            Assert.Equal([".factory/prompts/plan.md"], Paths(Path.Combine(root, ".factory")));
+            // A checkout's root is read as one, whatever it is called.
+            Directory.CreateDirectory(Path.Combine(root, ".git"));
+            Assert.Equal([".claude/CLAUDE.md", ".claude/skills/review/SKILL.md", ".factory/prompts/plan.md"], Paths(root));
+            Assert.Equal([".factory/skills/review/SKILL.md"], ProjectFilesImport.Select(ProjectFilesImport.FromDirectory(Path.Combine(claude, "skills"))).Tree.Files.Select(f => f.Path));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }

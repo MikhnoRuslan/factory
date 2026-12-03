@@ -189,6 +189,7 @@ export const settings = {
     serverPath: 'Folder on the server',
     serverPathPlaceholder: '/srv/checkouts/orders-api',
     importFolder: 'Import folder',
+    importHint: 'A checkout’s root, or its .claude/skills, .claude or .factory folder. Taken are .factory/, .claude/skills/ (stored as .factory/skills/), CLAUDE.md and AGENTS.md; the rest is skipped. An import replaces all stored files; the preview shows what changes.',
     preview: {
       title: 'Import preview',
       hint: 'What the import changes against the current version. It replaces all stored files.',
@@ -200,7 +201,7 @@ export const settings = {
     },
     skills: {
       title: 'Skills',
-      empty: 'No skills. A skill is a folder under .factory/ with SKILL.md.',
+      empty: 'No skills. A skill is a folder with SKILL.md: import .claude/skills or .factory, then tick the steps that use each skill.',
       name: 'Skill',
       steps: 'Steps',
       size: 'Files',

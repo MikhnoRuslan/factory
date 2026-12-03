@@ -199,6 +199,12 @@ public static class ProjectFilesEndpoints
 
         var current = await CurrentTreeAsync(projectId, input.BaseVersion, files, cancellationToken);
         var result = ProjectFilesImport.Import(entries, current);
+        if (result.Tree.Files.Count == 0)
+        {
+            // Nothing the factory keeps (a folder without .factory/, .claude/skills/ or rule files): not an empty version.
+            throw ApiException.Invalid("files_import_nothing");
+        }
+
         var preview = new ImportPreviewDto([.. result.Changes.Select(ToDto)], [.. result.Issues.Select(ToDto)], Digest: result.Digest);
         if (!input.Apply)
         {
