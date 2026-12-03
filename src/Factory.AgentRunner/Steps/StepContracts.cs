@@ -440,6 +440,32 @@ public sealed partial class StepContracts(
             projectFiles.ForEach(s => prompt.Append(CultureInfo.InvariantCulture, $"- `{s}`\n"));
         }
 
+        if (context.Variables is { Count: > 0 } variables)
+        {
+            var mine = variables.Where(v => v.ForAgents).Select(v => $"`{v.Name}`").ToList();
+            var gatesOnly = variables.Where(v => !v.ForAgents).Select(v => $"`{v.Name}`").ToList();
+            prompt.Append(
+                """
+
+                ## Environment variables
+
+                The factory sets environment variables for this project's commands (restore, build, tests); the
+                project's configuration files may hold placeholders that these variables replace at run time. Leave such
+                placeholders as they are: do not put values into configuration files or code to make tests pass.
+
+                """);
+            if (mine.Count > 0)
+            {
+                prompt.Append(CultureInfo.InvariantCulture, $"Set in your session too: {string.Join(", ", mine)}.\n");
+            }
+
+            if (gatesOnly.Count > 0)
+            {
+                prompt.Append(CultureInfo.InvariantCulture,
+                    $"Set only when the factory runs the acceptance gates, not in your session: {string.Join(", ", gatesOnly)}. Tests that need them may fail when you run them; acceptance runs them with the values.\n");
+            }
+        }
+
         if (await ProjectInstructionsAsync(context, cancellationToken) is { } instructions)
         {
             prompt.Append("\n## Project instructions for this step\n\n").Append(instructions.Trim()).Append('\n');

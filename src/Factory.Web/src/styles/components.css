@@ -442,6 +442,16 @@ fieldset.release-grid:disabled { opacity: .55; }
 .readiness-card:not(.collapsed) .readiness-head .stage-head { border-bottom: none; }
 /* `.stack` sets display, which would show a folded body despite `hidden`. */
 .readiness-card > .card-body[hidden] { display: none; }
+/* ---------- Project variables (T-045) ---------- */
+.variables-table tbody tr { cursor: default; }
+.variables-table tbody tr:hover td { background: none; }
+.variables-table td { padding: 4px 8px; }
+.variables-table td:nth-child(1) .input { width: 260px; }
+.variables-table td:nth-child(2) { width: 100%; }
+.variables-table td:nth-child(2) .input { width: 100%; }
+.variables-fields { border: none; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.variables-add { flex-shrink: 0; white-space: nowrap; }
+.variables-warning { margin-left: 8px; font-size: 12px; color: var(--ex-orch); }
 .readiness-row { display: grid; grid-template-columns: 18px minmax(160px, 260px) 1fr auto; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 6px; font-size: 13px; }
 .readiness-row:hover { background: var(--surface-2); }
 .readiness-mark { font-weight: 700; text-align: center; }

@@ -140,7 +140,13 @@ public sealed partial class TestServices(VerificationOptions options, ILogger<Te
     /// Starts the services of <paramref name="settings"/> in the task's worktree and waits until they are ready.
     /// Leftovers of an earlier run of the same project are removed first. On failure nothing is left running.
     /// </summary>
-    public async Task<RunningServices> StartAsync(TaskWorkspace workspace, ServicesSettings settings, string project, CancellationToken cancellationToken = default)
+    public Task<RunningServices> StartAsync(TaskWorkspace workspace, ServicesSettings settings, string project, CancellationToken cancellationToken = default) =>
+        StartAsync(workspace, settings, project, null, cancellationToken);
+
+    /// <summary>The same, with the project's variables (T-045) there for <c>${...}</c> in the compose file.</summary>
+    public async Task<RunningServices> StartAsync(
+        TaskWorkspace workspace, ServicesSettings settings, string project, IReadOnlyDictionary<string, string>? projectVariables,
+        CancellationToken cancellationToken = default)
     {
         if (ProjectPattern().Match(project).Groups["project"].Value != project || !project.StartsWith(Prefix, StringComparison.Ordinal))
         {
@@ -178,7 +184,8 @@ public sealed partial class TestServices(VerificationOptions options, ILogger<Te
             // Variables of the project's .env next to its compose file, as compose would read them there.
             var envFile = Path.Combine(directory, ".env");
             string[] global = File.Exists(envFile) ? ["-p", project, "--env-file", envFile, "-f", copy] : ["-p", project, "-f", copy];
-            var up = await EngineAsync(workspace.Path, ["compose", .. global, "up", "-d", "--build"], options.ServicesUpTimeout, cancellationToken);
+            // The project's variables (T-045) are there for ${...} in the compose file.
+            var up = await EngineAsync(workspace.Path, ["compose", .. global, "up", "-d", "--build"], options.ServicesUpTimeout, cancellationToken, extra: projectVariables);
             if (up.Outcome.NotStarted || up.Outcome.TimedOut)
             {
                 throw new EnvironmentException($"compose up did not finish: {up.Text}");
@@ -503,9 +510,16 @@ public sealed partial class TestServices(VerificationOptions options, ILogger<Te
         return [.. result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
     }
 
-    private async Task<EngineResult> EngineAsync(string directory, string[] arguments, TimeSpan timeout, CancellationToken cancellationToken, bool check = true)
+    private async Task<EngineResult> EngineAsync(
+        string directory, string[] arguments, TimeSpan timeout, CancellationToken cancellationToken, bool check = true,
+        IReadOnlyDictionary<string, string>? extra = null)
     {
         var variables = FactorySecrets.Remove([]);
+        foreach (var (name, value) in extra ?? new Dictionary<string, string>())
+        {
+            variables[name] = value;
+        }
+
         foreach (var name in ComposeVariables)
         {
             variables[name] = null;

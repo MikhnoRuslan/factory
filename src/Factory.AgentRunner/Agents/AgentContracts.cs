@@ -26,7 +26,9 @@ public sealed record AgentRequest(
     TimeSpan Timeout,
     string RawLogPath,
     IReadOnlyList<SkillPackage>? Skills = null,
-    bool RulesOutsideRepo = false);
+    bool RulesOutsideRepo = false,
+    IReadOnlyDictionary<string, string>? Variables = null,
+    IReadOnlyList<string>? Secrets = null);
 
 public sealed record TokenUsage(long Input, long CacheRead, long CacheWrite, long Output)
 {

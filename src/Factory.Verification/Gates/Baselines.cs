@@ -1,8 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Factory.Data;
 using Factory.Domain;
 using Factory.Domain.Profiles;
+using Factory.Domain.Variables;
 using Factory.Workspace;
 
 namespace Factory.Verification.Gates;
@@ -12,12 +14,14 @@ public sealed record BaselineRun(Baseline Baseline, PreparationStatus Preparatio
 
 /// <summary>
 /// The baseline of a base commit (ADR-0011, PoC-4): the test gates on a clean worktree of that commit, so failures that
-/// were there before the task do not block it. Cached per commit and per the profile's environment and gate settings
-/// (another command gives other failures), in <c>&lt;DataDirectory&gt;/baselines/</c>. The same run on the default
+/// were there before the task do not block it. Cached per commit, per the profile's environment and gate settings
+/// and per the project's variables (another command or value gives other failures), in <c>&lt;DataDirectory&gt;/baselines/</c>. The same run on the default
 /// branch is the dry run of acceptance when a project is connected. A baseline whose environment could not be
 /// prepared is not cached.
 /// </summary>
-public sealed class Baselines(VerificationOptions options, WorkspaceManager workspaces, AcceptanceEnvironment environment, TestServices services, AcceptanceGates gates)
+public sealed class Baselines(
+    VerificationOptions options, WorkspaceManager workspaces, AcceptanceEnvironment environment, TestServices services, AcceptanceGates gates,
+    ProjectVariableRepository? projectVariables = null)
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
@@ -48,7 +52,10 @@ public sealed class Baselines(VerificationOptions options, WorkspaceManager work
         try
         {
             var workspace = await workspaces.EnsureBaseAsync(project.Id, project.RepoUrl, commit, cancellationToken) with { TaskId = taskId };
-            await using var prepared = await environment.PrepareAsync(workspace, profile.Environment, services.ProjectName(taskId, "baseline"), cancellationToken);
+            // Read once: the run and its cache key use the same variables, even when they change meanwhile.
+            var variables = await VariablesAsync(project.Id, cancellationToken);
+            await using var prepared = await environment.PrepareAsync(
+                workspace, profile.Environment, services.ProjectName(taskId, "baseline"), variables, cancellationToken);
             BaselineRun run;
             if (prepared.Status != PreparationStatus.Ready)
             {
@@ -65,7 +72,7 @@ public sealed class Baselines(VerificationOptions options, WorkspaceManager work
             // task tries again instead of being compared with nothing.
             if (run.Baseline.Error is null)
             {
-                await WriteAsync(project.Id, profile, run.Baseline, cancellationToken);
+                await WriteAsync(project.Id, profile, variables, run.Baseline, cancellationToken);
             }
 
             return run;
@@ -78,7 +85,7 @@ public sealed class Baselines(VerificationOptions options, WorkspaceManager work
 
     private async Task<Baseline?> ReadAsync(long projectId, string commit, FactoryProfile profile, CancellationToken cancellationToken)
     {
-        var path = CachePath(projectId, commit, profile);
+        var path = CachePath(projectId, commit, profile, await VariablesAsync(projectId, cancellationToken));
         if (path is null || !File.Exists(path))
         {
             return null;
@@ -100,9 +107,9 @@ public sealed class Baselines(VerificationOptions options, WorkspaceManager work
         }
     }
 
-    private async Task WriteAsync(long projectId, FactoryProfile profile, Baseline baseline, CancellationToken cancellationToken)
+    private async Task WriteAsync(long projectId, FactoryProfile profile, IReadOnlyList<ProjectVariable> variables, Baseline baseline, CancellationToken cancellationToken)
     {
-        var path = CachePath(projectId, baseline.Commit, profile);
+        var path = CachePath(projectId, baseline.Commit, profile, variables);
         if (path is null)
         {
             return;
@@ -115,18 +122,25 @@ public sealed class Baselines(VerificationOptions options, WorkspaceManager work
         File.Move(temporary, path, overwrite: true);
     }
 
-    /// <summary>One file per project, commit and settings; no cache without a data folder.</summary>
-    private string? CachePath(long projectId, string commit, FactoryProfile profile)
+    /// <summary>One file per project, commit, settings and variables; no cache without a data folder.</summary>
+    private string? CachePath(long projectId, string commit, FactoryProfile profile, IReadOnlyList<ProjectVariable> variables)
     {
         if (options.DataDirectory is null)
         {
             return null;
         }
 
-        var settings = JsonSerializer.Serialize(new { profile.Environment, profile.Acceptance.Tests });
+        // Without variables the key stays what it was before they existed: cached baselines remain valid. With them,
+        // a keyed digest: the file name says nothing about the values.
+        var settings = variables.Count == 0 || projectVariables is null
+            ? JsonSerializer.Serialize(new { profile.Environment, profile.Acceptance.Tests })
+            : JsonSerializer.Serialize(new { profile.Environment, profile.Acceptance.Tests, Variables = projectVariables.Fingerprint(variables) });
         var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(settings)))[..12];
         return Path.Combine(options.DataDirectory, "baselines", projectId.ToString(System.Globalization.CultureInfo.InvariantCulture), $"{commit}-{key}.json");
     }
+
+    private async Task<IReadOnlyList<ProjectVariable>> VariablesAsync(long projectId, CancellationToken cancellationToken) =>
+        projectVariables is null ? [] : await projectVariables.ValuesAsync(projectId, cancellationToken);
 
     private sealed record StoredBaseline(string Commit, Dictionary<string, List<string>> Failures, string? Error);
 }

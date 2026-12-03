@@ -2,6 +2,7 @@ using Factory.AgentRunner;
 using Factory.AgentRunner.Memory;
 using Factory.Api.Api;
 using Factory.Api.Startup;
+using Factory.Data;
 using Factory.Orchestrator;
 using Factory.Scm;
 using Factory.Scm.Intake;
@@ -32,6 +33,12 @@ builder.Services.AddOptions<FactoryOptions>().BindConfiguration(FactoryOptions.S
 builder.Services.AddSingleton<IValidateOptions<FactoryOptions>, FactoryOptionsValidator>();
 builder.Services.AddSingleton<IToolProbe, ProcessToolProbe>();
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(FactoryStartup.ResolveConnectionString(builder.Configuration)));
+
+// Project variables (T-045) are encrypted with Factory:Variables:Key, or a key file the factory keeps next to its data.
+builder.Services.AddSingleton(provider => VariableCipher.Create(
+    builder.Configuration.GetValue<string?>("Factory:Variables:Key"),
+    Path.Combine(provider.GetRequiredService<IOptions<FactoryOptions>>().Value.DataDirectory, "variables.key")));
+builder.Services.AddSingleton<ProjectVariableRepository>();
 
 builder.Services.AddFactoryOrchestrator();
 builder.Services.AddFactoryScm();

@@ -75,6 +75,7 @@ public static class FactoryApi
         api.MapProjectEndpoints();
         api.MapProfileEndpoints();
         api.MapProjectFilesEndpoints();
+        api.MapProjectVariablesEndpoints();
 
         api.MapTaskEndpoints();
         api.MapLimitEndpoints();

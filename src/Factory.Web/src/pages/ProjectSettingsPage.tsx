@@ -12,9 +12,10 @@ import { errorText, validationText } from '../i18n'
 import { StepsByStage } from './settings/StepsByStage'
 import { MemorySettingsCard } from './settings/MemorySettingsCard'
 import { ProjectFilesTab } from './settings/ProjectFilesTab'
+import { VariablesTab } from './settings/VariablesTab'
 import { currentSearchParams } from '../hooks/usePagination'
 
-const TABS = ['profile', 'files'] as const
+const TABS = ['profile', 'files', 'variables'] as const
 import { ReadinessCard } from './settings/ReadinessCard'
 import { DeleteProjectCard } from './settings/DeleteProjectCard'
 
@@ -29,11 +30,11 @@ export function ProjectSettingsPage() {
   const [errors, setErrors] = useState<ProfileValidationError[]>([])
   const [showDiff, setShowDiff] = useState(false)
   const [params, setParams] = useSearchParams()
-  // The tab is in the URL, so a link can open the project's skills and files directly.
-  const tab = params.get('tab') === 'files' ? 'files' : 'profile'
+  // The tab is in the URL, so a link can open the project's skills and files or its variables directly.
+  const tab = TABS.find((v) => v !== 'profile' && v === params.get('tab')) ?? 'profile'
   const setTab = (next: (typeof TABS)[number]) => {
     const search = currentSearchParams()
-    if (next === 'files') search.set('tab', 'files')
+    if (next !== 'profile') search.set('tab', next)
     else search.delete('tab')
     setParams(search)
   }
@@ -114,6 +115,8 @@ export function ProjectSettingsPage() {
       </div>
 
       {tab === 'files' && <ProjectFilesTab projectId={id} profile={server} />}
+      {/* Keyed: a draft of one project never reaches another's save. */}
+      {tab === 'variables' && <VariablesTab key={id} projectId={id} />}
 
       {tab === 'profile' && server.repoChange && (
         <div className="banner warn" style={{ marginBottom: 12 }}>

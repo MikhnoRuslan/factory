@@ -148,6 +148,12 @@ public sealed partial class GateReadiness(
             return items;
         }
 
+        if (security.Policies.ForbiddenPaths.Count == 0)
+        {
+            items.Add(new ReadinessItem(ReadinessGroup.Security, "gate.policies", ReadinessStatus.Ok, "paths_none"));
+            return items;
+        }
+
         var files = Files(context.Checkout);
         var unmatched = security.Policies.ForbiddenPaths.Where(p => !files.Any(f => SecurityScanners.Matches(f, p))).ToList();
         items.Add(unmatched.Count == 0
@@ -188,6 +194,16 @@ public sealed partial class GateReadiness(
             if (prepared.Services is not null)
             {
                 items.Add(new ReadinessItem(ReadinessGroup.Build, "services", ReadinessStatus.Ok, "services_ready"));
+            }
+
+            // The project's own variables (T-045): which ones the commands got, never their values; only when a command ran.
+            if (prepared.ProjectVariables.Count > 0 && prepared.Restore.Count + prepared.Build.Count > 0)
+            {
+                items.Add(new ReadinessItem(ReadinessGroup.Build, "variables", ReadinessStatus.Ok, "variables_set", new Dictionary<string, string>
+                {
+                    ["count"] = prepared.ProjectVariables.Count.ToString(CultureInfo.InvariantCulture),
+                    ["names"] = string.Join(", ", prepared.ProjectVariables),
+                }));
             }
 
             if (prepared.Status == PreparationStatus.Ready)
