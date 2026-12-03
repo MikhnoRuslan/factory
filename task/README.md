@@ -75,6 +75,9 @@
 | [T-027: Eval Harness и экран Evals](T-027-eval-harness.md) |  | T-026, T-019, T-022 | 🟢 done |
 | [T-028: Учёт лимитов подписок](T-028-subscription-limits.md) |  | T-007, T-005 | 🟢 done |
 | [T-037: Исправления по итогам eval-прогона 3](T-037-eval-run-3-fixes.md) |  | T-027, T-028, T-007, T-008 | ⚪ todo |
+| [T-038: Критик и судья учатся на решениях человека](T-038-critic-judge-learn-from-humans.md) |  | T-037, T-031, T-032 | ⚪ todo |
+| [T-039: Локальный проект — уже склонированный репозиторий](T-039-local-working-copy-project.md) |  | T-009, T-010, T-019, T-024, T-035 | ⚪ todo |
+| [T-040: Проверка готовности и гейты на большом .NET-репозитории](T-040-readiness-on-large-dotnet-repo.md) |  | T-015, T-016, T-035 | ⚪ todo |
 | [T-030: Развёртывание на сервере AWS](T-030-aws-deployment.md) |  | T-025 | ⚪ todo |
 
 ## Порядок работ для MVP
