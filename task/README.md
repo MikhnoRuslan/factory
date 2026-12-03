@@ -8,7 +8,7 @@
 
 Ручная задача → Refinement → Planning → утверждение плана → Implement → Write tests → Critic → приёмка → PR в GitHub, с live-статусом в UI.
 
-Задачи MVP отмечены в таблице. Bitbucket, Jira, Graph, security-гейты, настройки в UI, память проекта, авторизация, evals и AWS идут после MVP.
+Задачи MVP отмечены в таблице. Bitbucket, Jira, Graph, security-гейты, настройки в UI, память проекта, авторизация и evals идут после MVP.
 
 ## M0 — Фундамент
 
@@ -78,7 +78,6 @@
 | [T-038: Критик и судья учатся на решениях человека](T-038-critic-judge-learn-from-humans.md) |  | T-037, T-031, T-032 | ⚪ todo |
 | [T-039: Локальный проект — уже склонированный репозиторий](T-039-local-working-copy-project.md) |  | T-009, T-010, T-019, T-024, T-035 | ⚪ todo |
 | [T-040: Проверка готовности и гейты на большом .NET-репозитории](T-040-readiness-on-large-dotnet-repo.md) |  | T-015, T-016, T-035 | ⚪ todo |
-| [T-030: Развёртывание на сервере AWS](T-030-aws-deployment.md) |  | T-025 | ⚪ todo |
 
 ## Порядок работ для MVP
 
