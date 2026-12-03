@@ -140,15 +140,17 @@ function Row({ item, busy, onFix }: { item: ReadinessItem; busy: boolean; onFix:
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const { label, subject } = itemLabel(item.key)
+  const text = item.status === 'off' ? t('readiness.status.off') : itemText(item)
   return (
     <>
       <div className={`readiness-row ${item.status}`}>
         <span className="readiness-mark" aria-label={t(`readiness.status.${item.status}`)}>{MARK[item.status]}</span>
         <span className="readiness-name">
           {label}
-          {subject && <span className="mono faint"> {subject}</span>}
+          {/* A command the text already names (restore, build) is not repeated next to the label. */}
+          {subject && !text.includes(subject) && <span className="mono faint"> {subject}</span>}
         </span>
-        <span className="readiness-text">{item.status === 'off' ? t('readiness.status.off') : itemText(item)}</span>
+        <span className="readiness-text">{text}</span>
         <span className="readiness-actions">
           {item.output && (
             <button className="btn sm ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
