@@ -10,6 +10,7 @@ using Factory.Testing;
 using Factory.Workspace;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Factory.Api.Tests;
 
@@ -134,6 +135,56 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
         }, Ct);
 
         await AssertProblemAsync(response, HttpStatusCode.BadRequest, code);
+    }
+
+    [Fact]
+    public async Task Project_is_deleted_from_the_factory_once_its_tasks_ended()
+    {
+        var projectId = (await CreateProjectAsync()).GetProperty("id").GetString()!;
+        await PostJsonAsync($"/api/projects/{projectId}/memory", new
+        {
+            type = "command",
+            area = "Build",
+            text = "Build with `dotnet build`.",
+            scope = Array.Empty<string>(),
+            evidence = new[] { new { kind = "doc", @ref = "README.md" } },
+        });
+        var taskId = (await PostJsonAsync("/api/tasks", new { projectId, title = "Add retries", description = "" })).GetProperty("id").GetString()!;
+        await CompleteNextAsync(StepVerdict.Questions, """{"summary":"Retries","questions":[{"id":"q1","text":"Which queue?"}],"learnings":[],"memory_cited":[]}""");
+
+        var refused = await _client.DeleteAsync(new Uri($"/api/projects/{projectId}", UriKind.Relative), Ct);
+        await AssertProblemAsync(refused, HttpStatusCode.Conflict, "project_has_active_tasks");
+
+        // The orchestrator is off here: the task ends as a cancel would end it.
+        await using (var cancel = Service<NpgsqlDataSource>().CreateCommand(
+            "UPDATE tasks SET status = 'cancelled', outcome = 'cancelled', waiting_kind = NULL, waiting = NULL, finished_at = now() WHERE project_id = @p"))
+        {
+            cancel.Parameters.AddWithValue("p", long.Parse(projectId, CultureInfo.InvariantCulture));
+            await cancel.ExecuteNonQueryAsync(Ct);
+        }
+
+        // The readiness check asked for at connection may be running: the delete waits for it to end.
+        HttpResponseMessage deleted;
+        var until = DateTime.UtcNow.AddSeconds(60);
+        while (true)
+        {
+            deleted = await _client.DeleteAsync(new Uri($"/api/projects/{projectId}", UriKind.Relative), Ct);
+            if (deleted.StatusCode != HttpStatusCode.Conflict || DateTime.UtcNow > until)
+            {
+                break;
+            }
+
+            await Task.Delay(250, Ct);
+        }
+
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.Empty((await GetJsonAsync("/api/projects")).EnumerateArray());
+        await AssertProblemAsync(await _client.GetAsync(new Uri($"/api/tasks/{taskId}", UriKind.Relative), Ct), HttpStatusCode.NotFound, "task_unknown");
+        await AssertProblemAsync(await _client.DeleteAsync(new Uri($"/api/projects/{projectId}", UriKind.Relative), Ct), HttpStatusCode.NotFound, "project_unknown");
+        Assert.False(Directory.Exists(Service<WorkspaceManager>().RepositoryPath(long.Parse(projectId, CultureInfo.InvariantCulture))));
+
+        // The repository is free again: connecting it makes a new project.
+        Assert.NotEqual(projectId, (await CreateProjectAsync()).GetProperty("id").GetString());
     }
 
     [Fact]

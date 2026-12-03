@@ -95,23 +95,25 @@ public sealed class StepWorkspaces(WorkspaceManager workspaces, StepBroker broke
 
 /// <summary>
 /// Removes worktrees of tasks that ended (done, stopped, cancelled) or no longer exist; branches stay for the PR and
-/// for history. Runs on every machine that holds worktrees.
+/// for history. Also removes what is left of deleted projects (their clone and folders). Runs on every machine that
+/// holds worktrees.
 /// </summary>
-public sealed partial class WorkspaceJanitor(WorkspaceManager workspaces, TaskRepository tasks, ILogger<WorkspaceJanitor> logger) : BackgroundService
+public sealed partial class WorkspaceJanitor(
+    WorkspaceManager workspaces, TaskRepository tasks, ILogger<WorkspaceJanitor> logger, ProjectRepository? projects = null) : BackgroundService
 {
     public TimeSpan Interval { get; init; } = TimeSpan.FromMinutes(5);
 
     /// <summary>One sweep; returns how many worktrees were removed.</summary>
     public async Task<int> CleanAsync(CancellationToken cancellationToken)
     {
+        var removed = await CleanDeletedProjectsAsync(cancellationToken);
         var present = workspaces.ListWorktrees();
         if (present.Count == 0)
         {
-            return 0;
+            return removed;
         }
 
         var statuses = await tasks.GetStatusesAsync([.. present.Select(w => w.TaskId)], cancellationToken);
-        var removed = 0;
         foreach (var (projectId, taskId) in present)
         {
             var ended = !statuses.TryGetValue(taskId, out var status)
@@ -133,6 +135,41 @@ public sealed partial class WorkspaceJanitor(WorkspaceManager workspaces, TaskRe
             {
                 // A file held open (antivirus, an editor) must not stop the sweep; the next one retries.
                 LogRemoveFailed(e, taskId);
+            }
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// Folders of projects deleted from the factory: the delete removes them at once unless a worktree was still in use
+    /// or a file was held open. Counts the projects cleaned up.
+    /// </summary>
+    private async Task<int> CleanDeletedProjectsAsync(CancellationToken cancellationToken)
+    {
+        if (projects is null)
+        {
+            return 0;
+        }
+
+        var removed = 0;
+        foreach (var projectId in workspaces.ListProjectFolders())
+        {
+            if (await projects.GetAsync(projectId, cancellationToken) is not null)
+            {
+                continue;
+            }
+
+            try
+            {
+                if (await workspaces.RemoveProjectAsync(projectId, cancellationToken))
+                {
+                    removed++;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                LogProjectRemoveFailed(e, projectId);
             }
         }
 
@@ -165,6 +202,9 @@ public sealed partial class WorkspaceJanitor(WorkspaceManager workspaces, TaskRe
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not remove the worktree of task {TaskId}; will retry")]
     private partial void LogRemoveFailed(Exception exception, long taskId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not remove the folders of deleted project {ProjectId}; will retry")]
+    private partial void LogProjectRemoveFailed(Exception exception, long projectId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Worktree cleanup failed; will retry")]
     private partial void LogSweepFailed(Exception exception);

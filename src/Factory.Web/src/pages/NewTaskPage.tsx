@@ -45,10 +45,10 @@ export function NewTaskPage() {
           setBusy(true)
           try {
             const task = await api.createTask({ projectId: project, title, description })
-            toast(t('newTask.created', { id: taskKey(task) }))
+            toast.success(t('newTask.created', { id: taskKey(task) }))
             navigate(`/tasks/${task.id}`)
           } catch (err) {
-            toast(errorText(err))
+            toast.error(errorText(err))
           } finally {
             setBusy(false)
           }

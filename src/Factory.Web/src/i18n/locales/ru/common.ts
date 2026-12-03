@@ -2,7 +2,7 @@ import type { Messages } from '../../types'
 import type { common as en } from '../en/common'
 
 export const common: Messages<typeof en> = {
-  app: { name: 'Dark Factory', loading: 'Загрузка…', error: 'Ошибка: {{message}}', notFound: 'Страница не найдена.', steps: 'Шаги: {{list}}', backToDashboard: 'На дашборд' },
+  app: { name: 'Dark Factory', loading: 'Загрузка…', error: 'Ошибка: {{message}}', notFound: 'Страница не найдена.', steps: 'Шаги: {{list}}', close: 'Закрыть', backToDashboard: 'На дашборд' },
   nav: {
     navigation: 'Навигация',
     newTask: '+ Новая задача',
@@ -132,6 +132,8 @@ export const common: Messages<typeof en> = {
     project_name_reserved: 'Имя «{{name}}» зарезервировано',
     project_exists: 'Проект {{name}} уже есть',
     project_unknown: 'Неизвестный проект {{id}}',
+    project_has_active_tasks: 'У проекта есть незавершённые задачи ({{count}}): отмените их или дождитесь окончания',
+    project_check_running: 'Идёт проверка готовности проекта: попробуйте снова, когда она закончится',
     branch_missing: 'В репозитории нет ветки {{branch}}',
     factory_profile_missing: 'В репозитории нет .factory/ — выберите профиль по умолчанию',
     profile_invalid: 'В .factory/ репозитория ошибки: {{errors}}',

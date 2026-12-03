@@ -26,9 +26,9 @@ export function QuestionsForm({ task }: { task: Task }) {
         setBusy(true)
         try {
           await api.answerQuestions(task.id, answers, task.waiting?.stepId)
-          toast(t('human.answersSent'))
+          toast.success(t('human.answersSent'))
         } catch (err) {
-          toast(errorText(err))
+          toast.error(errorText(err))
         } finally {
           setBusy(false)
         }
@@ -92,7 +92,7 @@ export function PlanReview({ task }: { task: Task }) {
 
   const run = async (fn: () => Promise<void>, message: string) => {
     setBusy(true)
-    try { await fn(); toast(message) } catch (err) { toast(errorText(err)) } finally { setBusy(false) }
+    try { await fn(); toast.success(message) } catch (err) { toast.error(errorText(err)) } finally { setBusy(false) }
   }
 
   const drafts = plan.drafts ?? []

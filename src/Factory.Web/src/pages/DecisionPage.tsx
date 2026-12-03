@@ -45,10 +45,10 @@ export function DecisionPage() {
     setBusy(true)
     try {
       await api.resolveStop(task.id, action)
-      toast(message)
+      toast.success(message)
       navigate(`/tasks/${task.id}`)
     } catch (e) {
-      toast(errorText(e))
+      toast.error(errorText(e))
     } finally {
       setBusy(false)
     }

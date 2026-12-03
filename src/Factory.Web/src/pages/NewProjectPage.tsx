@@ -74,10 +74,10 @@ export function NewProjectPage() {
     try {
       const project = await api.createProject({ repoUrl: repo.repoUrl, name, color, defaultBranch: branch, profileSource, mergePolicy: merge, maxParallel })
       if (profileSource === 'default') {
-        toast(() => i18n.t('newProject.connectedDefault', { name: project.name }))
+        toast.success(() => i18n.t('newProject.connectedDefault', { name: project.name }))
         navigate(`/projects/${project.id}/settings`)
       } else {
-        toast(() => i18n.t('newProject.connectedImported', { name: project.name }))
+        toast.success(() => i18n.t('newProject.connectedImported', { name: project.name }))
         navigate(`/projects/${project.id}`)
       }
     } catch (e) {

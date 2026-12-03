@@ -89,7 +89,7 @@ export function EvalsPage() {
         <div className="actions">
           <button className="btn primary" disabled={running || starting} onClick={async () => {
             setStarting(true)
-            try { await api.startEvalRun(); toast(t('evals.started')) } catch (e) { toast(errorText(e)) } finally { setStarting(false) }
+            try { await api.startEvalRun(); toast.success(t('evals.started')) } catch (e) { toast.error(errorText(e)) } finally { setStarting(false) }
           }}>
             {running || starting ? t('evals.inProgress') : t('evals.start')}
           </button>
@@ -132,7 +132,7 @@ export function EvalsPage() {
                           <button className="btn ghost" disabled={stopping} onClick={async (e) => {
                             e.stopPropagation()
                             setStopping(true)
-                            try { await api.cancelEvalRun(r.id); toast(t('evals.stopped')) } catch (err) { toast(errorText(err)) } finally { setStopping(false) }
+                            try { await api.cancelEvalRun(r.id); toast.success(t('evals.stopped')) } catch (err) { toast.error(errorText(err)) } finally { setStopping(false) }
                           }}>{t('evals.stop')}</button>
                         </span>
                       )

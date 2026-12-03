@@ -708,6 +708,7 @@ export type LiveEvent =
   | { type: 'eval_updated'; runId: string }
   | { type: 'memory_updated'; projectId: ProjectId }
   | { type: 'project_checked'; projectId: ProjectId }
+  | { type: 'project_deleted'; projectId: ProjectId }
 
 // ---------- readiness check (T-035) ----------
 
@@ -783,6 +784,11 @@ export interface FactoryApi {
   /** Reads the repository through the SCM token configured on the server; throws when it is unreachable. */
   inspectRepository(repoUrl: string): Promise<RepositoryInfo>
   createProject(input: NewProjectInput): Promise<Project>
+  /**
+   * Removes the project from the factory only (tasks, memory, stored files, checks); its repository stays.
+   * `project_has_active_tasks` while a task is unfinished, `project_check_running` while its readiness check runs.
+   */
+  deleteProject(projectId: ProjectId): Promise<void>
   listTasks(): Promise<Task[]>
   getTask(id: TaskId): Promise<Task | undefined>
   getLogs(id: TaskId): Promise<LogLine[]>

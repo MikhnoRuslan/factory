@@ -1,6 +1,6 @@
 // Shared vocabulary: navigation, statuses, formatting, pagination and API errors.
 export const common = {
-  app: { name: 'Dark Factory', loading: 'Loading…', error: 'Error: {{message}}', notFound: 'Page not found.', steps: 'Steps: {{list}}', backToDashboard: 'Back to dashboard' },
+  app: { name: 'Dark Factory', loading: 'Loading…', error: 'Error: {{message}}', notFound: 'Page not found.', steps: 'Steps: {{list}}', backToDashboard: 'Back to dashboard', close: 'Close' },
   nav: {
     navigation: 'Navigation',
     newTask: '+ New task',
@@ -120,6 +120,8 @@ export const common = {
     project_name_reserved: 'The name “{{name}}” is reserved',
     project_exists: 'Project {{name}} already exists',
     project_unknown: 'Unknown project {{id}}',
+    project_has_active_tasks: 'The project has unfinished tasks ({{count}}): cancel them or wait until they end',
+    project_check_running: 'The readiness check of the project is running: try again when it ends',
     branch_missing: 'The repository has no branch {{branch}}',
     factory_profile_missing: 'The repository has no .factory/ — choose the default profile',
     profile_invalid: 'The repository’s .factory/ has errors: {{errors}}',

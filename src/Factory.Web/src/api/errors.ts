@@ -10,6 +10,8 @@ export type ApiErrorCode =
   | 'project_name_reserved'
   | 'project_exists'
   | 'project_unknown'
+  | 'project_has_active_tasks'
+  | 'project_check_running'
   | 'branch_missing'
   | 'factory_profile_missing'
   | 'profile_invalid'

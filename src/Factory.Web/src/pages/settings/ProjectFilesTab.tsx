@@ -54,7 +54,7 @@ export function ProjectFilesTab({ projectId, profile }: { projectId: string; pro
     try {
       await work()
     } catch (e) {
-      toast(errorText(e))
+      toast.error(errorText(e))
     }
   }
 
@@ -62,11 +62,11 @@ export function ProjectFilesTab({ projectId, profile }: { projectId: string; pro
   const saved = (result: FilesSaveResult, message: (n: number) => string) => {
     if (result.issues) {
       setRefused(result.issues)
-      toast(t('settings.files.issues.notSaved'))
+      toast.error(t('settings.files.issues.notSaved'))
       return false
     }
     setRefused([])
-    toast(message(result.version.number))
+    toast.success(message(result.version.number))
     reload()
     return true
   }
@@ -83,11 +83,11 @@ export function ProjectFilesTab({ projectId, profile }: { projectId: string; pro
     const result = await api.importFiles(projectId, { ...preview.input, apply: true, digest: preview.result.digest })
     if (!result.version) {
       setPreview({ input: preview.input, result })
-      toast(t('settings.files.preview.blocked'))
+      toast.error(t('settings.files.preview.blocked'))
       return
     }
     setPreview(null)
-    toast(t('settings.files.preview.applied', { n: result.version.number }))
+    toast.success(t('settings.files.preview.applied', { n: result.version.number }))
     reload()
   })
 
@@ -131,7 +131,7 @@ export function ProjectFilesTab({ projectId, profile }: { projectId: string; pro
 
   const setSource = (source: FilesSource) => attempt(async () => {
     await api.setFilesSource(projectId, source)
-    toast(t('settings.files.sourceSaved', { source: t(`settings.files.sources.${source}`) }))
+    toast.success(t('settings.files.sourceSaved', { source: t(`settings.files.sources.${source}`) }))
     filesQ.reload()
   })
 
@@ -199,10 +199,10 @@ export function ProjectFilesTab({ projectId, profile }: { projectId: string; pro
         onSteps={(skill, steps) => void attempt(async () => {
           const errors = await api.bindSkillSteps(projectId, { folder: skill.folder, steps, profileVersion: data.profileVersion })
           if (errors.length > 0) {
-            toast(validationText(errors[0]!))
+            toast.error(validationText(errors[0]!))
             return
           }
-          toast(t('settings.files.skills.bound', { name: skill.name, n: data.profileVersion + 1 }))
+          toast.success(t('settings.files.skills.bound', { name: skill.name, n: data.profileVersion + 1 }))
           filesQ.reload()
         })} />
 
