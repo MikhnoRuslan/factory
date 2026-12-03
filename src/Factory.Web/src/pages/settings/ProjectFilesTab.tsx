@@ -18,6 +18,8 @@ interface OpenFile {
   binary: boolean
   size: number
   text: string
+  /** The version the text was loaded from: a save goes on top of it, so a change made meanwhile is refused. */
+  version: number
 }
 
 /**
@@ -77,7 +79,8 @@ export function ProjectFilesTab({ projectId, profile }: { projectId: string; pro
 
   const applyImport = () => attempt(async () => {
     if (!preview) return
-    const result = await api.importFiles(projectId, { ...preview.input, apply: true })
+    // The preview's digest makes the apply store what the preview showed, or refuse when the source changed since.
+    const result = await api.importFiles(projectId, { ...preview.input, apply: true, digest: preview.result.digest })
     if (!result.version) {
       setPreview({ input: preview.input, result })
       toast(t('settings.files.preview.blocked'))
@@ -91,19 +94,20 @@ export function ProjectFilesTab({ projectId, profile }: { projectId: string; pro
   const openFile = (path: string) => attempt(async () => {
     const content = await api.getFileContent(projectId, path)
     const size = data.files.find((f) => f.path === path)?.size ?? 0
-    setOpen({ path, binary: content.binary, size, text: content.text ?? '' })
+    setOpen({ path, binary: content.binary, size, text: content.text ?? '', version: content.version })
   })
 
   const saveOpen = () => attempt(async () => {
     if (!open) return
-    if (saved(await api.saveFile(projectId, { path: open.path, baseVersion: base, text: open.text }), (n) => t('settings.files.list.saved', { n }))) setOpen(null)
+    if (saved(await api.saveFile(projectId, { path: open.path, baseVersion: open.version, text: open.text }), (n) => t('settings.files.list.saved', { n }))) setOpen(null)
   })
 
   const createText = () => attempt(async () => {
     const path = newPath.trim()
-    if (saved(await api.saveFile(projectId, { path, baseVersion: base, text: '' }), (n) => t('settings.files.list.saved', { n }))) {
+    const result = await api.saveFile(projectId, { path, baseVersion: base, text: '' })
+    if (saved(result, (n) => t('settings.files.list.saved', { n })) && result.version) {
       setNewPath('')
-      setOpen({ path, binary: false, size: 0, text: '' })
+      setOpen({ path, binary: false, size: 0, text: '', version: result.version.number })
     }
   })
 

@@ -52,7 +52,13 @@ public sealed record ReadinessItem(
 /// What a check is run on: the project, its current profile, a clean checkout of its default branch at
 /// <see cref="Commit"/>, and the name the check's test services take.
 /// </summary>
-public sealed record ReadinessContext(Project Project, FactoryProfile Profile, string Checkout, string Commit, string ServicesName);
+/// <param name="Files">
+/// The latest version of the files the factory stores for the project when it reads them from the factory (T-036);
+/// null when its skills, prompts and scripts come from the checkout.
+/// </param>
+public sealed record ReadinessContext(
+    Project Project, FactoryProfile Profile, string Checkout, string Commit, string ServicesName, Profiles.ProjectFileTree? Files = null);
+
 
 /// <summary>
 /// A part of the factory that says what it needs to work for a project (T-035). Each gate, step and gateway checks

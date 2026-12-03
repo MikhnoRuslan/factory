@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  checkFiles, diffFiles, fromBase64, fromText, isStoredPath, normalizePath, readZip, selectImport, skillFolders, textOf, toBase64, writeZip,
+  checkFiles, collisions, diffFiles, fromBase64, fromText, isStoredPath, normalizePath, readZip, selectImport, skillFolders, textOf, toBase64, writeZip,
 } from './projectFiles'
 
 const SKILL = '---\nname: review\ndescription: How we review.\n---\nRun `bash ${CLAUDE_SKILL_DIR}/scripts/check.sh`, see [rules](references/rules.md).\n'
@@ -86,4 +86,23 @@ describe('stored project files: diff and zip', () => {
   it('refuses what is not a zip archive', async () => {
     await expect(readZip(new TextEncoder().encode('not a zip'))).rejects.toThrow()
   })
+
+  it('stops reading an archive that holds more than the factory stores', async () => {
+    const big = writeZip([fromText('.factory/a.md', 'x'.repeat(21 * 1024 * 1024)), fromText('.factory/b.md', 'y'.repeat(21 * 1024 * 1024))])
+    await expect(readZip(big)).rejects.toThrow(/larger/)
+  })
+
+  it('finds a file where a folder is needed and paths that differ only in case', () => {
+    const found = collisions([
+      fromText('.factory/skills/x', 'a file'),
+      fromText('.factory/skills/x/SKILL.md', 'a skill'),
+      fromText('.factory/prompts/A.md', 'one'),
+      fromText('.factory/prompts/a.md', 'two'),
+      fromText('.factory/Notes/one.md', 'one'),
+      fromText('.factory/notes/two.md', 'two'),
+    ])
+    expect(found.map((i) => i.path).sort()).toEqual(['.factory/notes/two.md', '.factory/prompts/a.md', '.factory/skills/x'])
+    expect(found.every((i) => i.code === 'path_collision' && i.blocking)).toBe(true)
+  })
+
 })

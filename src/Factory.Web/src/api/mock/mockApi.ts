@@ -42,7 +42,8 @@ import { memorySeed } from './memorySeed'
 import { evalCaseStory } from './evalStory'
 import { filesSeed, type FilesStore } from './filesSeed'
 import {
-  checkFiles, diffFiles, folderFiles, frontMatter, fromBase64, isBinary, isStoredPath, normalizeFile, normalizePath, profilePath, readZip,
+  checkFiles, diffFiles, filesDigest, folderFiles, frontMatter, fromBase64, isBinary, isStoredPath, normalizeFile, normalizePath, profilePath, readZip,
+
   selectImport, skillFolders, skillName, textOf, toBase64, writeZip, SKILL_FILE, type StoredFile,
 } from '../../domain/projectFiles'
 import { readinessItems } from './readinessSeed'
@@ -77,8 +78,11 @@ export class MockFactoryApi implements FactoryApi {
   private readonly memoryEvents: MemoryEvent[]
   /** Per project: where its files come from and the versions the factory stores (T-036). */
   private readonly storedFiles: Record<string, FilesStore>
-  /** Per project: custom steps each skill folder is bound to (built-in steps keep theirs in the profile's step skills). */
-  private readonly customSkillSteps: Record<string, Record<string, string[]>> = {}
+  /**
+   * Per project: the steps each skill folder is bound to, by its full profile path (`skills[].path`), as the real
+   * profile keeps them; folders never bound here fall back on the seed's step skills (by name).
+   */
+  private readonly skillBindings: Record<string, Record<string, string[]>> = {}
   /** Per task: snapshots of the facts issued to its steps, the ids they cited, the ids it learned, dropped guesses. */
   private readonly receipts: Record<TaskId, { given: MemoryFact[]; cited: string[]; learned: string[]; dropped: string[] }>
   private memoryEventSeq: number
@@ -486,8 +490,12 @@ export class MockFactoryApi implements FactoryApi {
     const current = this.filesAt(projectId, input.baseVersion)
     const { files, issues } = selectImport(entries)
     issues.push(...checkFiles(files))
-    const preview: FilesImportPreview = { changes: diffFiles(current, files), issues }
+    // A file with a secret is listed without its diff, so the secret is not shown back.
+    const secrets = new Set(issues.filter((i) => i.code === 'secret_found').map((i) => i.path))
+    const changes = diffFiles(current, files).map((c) => (secrets.has(c.path) ? { path: c.path, change: c.change } : c))
+    const preview: FilesImportPreview = { changes, issues, digest: await filesDigest(files) }
     if (!input.apply || issues.some((i) => i.blocking)) return preview
+    if (input.digest !== undefined && input.digest !== preview.digest) throw new FactoryApiError('files_import_changed')
     const saved = this.saveFiles(projectId, files, 'import')
     return { ...preview, version: saved.version }
   }
@@ -518,12 +526,14 @@ export class MockFactoryApi implements FactoryApi {
     if (errors.length > 0) return errors
 
     const name = skillName(input.folder)
+    const bindings = (this.skillBindings[projectId] ??= {})
+    bindings[profilePath(input.folder)] = [...new Set(input.steps)]
+    // The step's skill list shows names; another folder with the same name keeps its own bindings.
     for (const step of profile.steps) {
       const others = (step.skills ?? []).filter((s) => !(s.source === 'project' && s.name === name))
-      step.skills = input.steps.includes(step.kind) ? [...others, { name, source: 'project' }] : others
+      const bound = Object.entries(bindings).some(([p, steps]) => skillName(p) === name && steps.includes(step.kind))
+      step.skills = bound ? [...others, { name, source: 'project' }] : others
     }
-    const bindings = (this.customSkillSteps[projectId] ??= {})
-    bindings[profilePath(input.folder)] = input.steps.filter((s) => custom.has(s))
     profile.version += 1
     this.emit({ type: 'profile_updated', projectId })
     return []
@@ -555,13 +565,14 @@ export class MockFactoryApi implements FactoryApi {
     return { version: clone(info) }
   }
 
-  /** Steps a skill folder is bound to: built-in ones from the profile's step skills, custom ones kept aside. */
+  /** Steps a skill folder is bound to, by its full path; a folder never bound in the mock takes the seed's by name. */
   private skillSteps(projectId: string, folder: string): string[] {
+    const bound = this.skillBindings[projectId]?.[profilePath(folder)]
+    if (bound) return [...bound]
     const name = skillName(folder)
-    const builtin = (this.profiles[projectId]?.steps ?? [])
+    return (this.profiles[projectId]?.steps ?? [])
       .filter((s) => s.skills?.some((k) => k.source === 'project' && k.name === name))
       .map((s) => s.kind as string)
-    return [...builtin, ...(this.customSkillSteps[projectId]?.[profilePath(folder)] ?? [])]
   }
 
   /** The stored file version an agent step of the project works with, when it reads its files from the factory. */

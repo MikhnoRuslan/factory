@@ -73,7 +73,38 @@ describe('MockFactoryApi: stored project files (T-036)', () => {
     expect(judge?.skills).toContainEqual({ name: 'coding-standard', source: 'project' })
   })
 
+  it('keeps the bindings of two skill folders with one name apart, by their full paths', async () => {
+    const a = api()
+    const zip = toBase64(writeZip([
+      fromText('.factory/skills/review/SKILL.md', '---\nname: review\ndescription: How we review.\n---\n'),
+      fromText('.factory/team/review/SKILL.md', '---\nname: review\ndescription: How the team reviews.\n---\n'),
+    ]))
+    await a.importFiles('docs-portal', { baseVersion: 0, apply: true, zip })
+    const profileVersion = (await a.getProjectFiles('docs-portal')).profileVersion
+    await a.bindSkillSteps('docs-portal', { folder: '.factory/skills/review', steps: ['implement'], profileVersion })
+    await a.bindSkillSteps('docs-portal', { folder: '.factory/team/review', steps: ['critic'], profileVersion: profileVersion + 1 })
+
+    const skills = (await a.getProjectFiles('docs-portal')).skills
+    expect(skills.find((s) => s.folder === '.factory/skills/review')?.steps).toEqual(['implement'])
+    expect(skills.find((s) => s.folder === '.factory/team/review')?.steps).toEqual(['critic'])
+  })
+
+  it('shows no diff of a file with a secret and refuses an apply whose files changed since the preview', async () => {
+    const a = api()
+    const secret = toBase64(writeZip([fromText('.factory/hooks/deploy.sh', 'TOKEN=ghp_0123456789abcdefghijklmnopqrstuvwxyzAB\n')]))
+    const preview = await a.importFiles('docs-portal', { baseVersion: 0, apply: false, zip: secret })
+    expect(preview.changes).toEqual([{ path: '.factory/hooks/deploy.sh', change: 'added' }])
+
+    const zip = toBase64(writeZip([fromText('AGENTS.md', 'Rules.')]))
+    const first = await a.importFiles('docs-portal', { baseVersion: 0, apply: false, zip })
+    expect(first.digest).toMatch(/^[0-9a-f]{64}$/)
+    await expect(a.importFiles('docs-portal', { baseVersion: 0, apply: true, zip, digest: '0'.repeat(64) }))
+      .rejects.toMatchObject({ code: 'files_import_changed' })
+    expect((await a.importFiles('docs-portal', { baseVersion: 0, apply: true, zip, digest: first.digest })).version?.number).toBe(1)
+  })
+
   it('records the file version on agent steps of a project that reads from the factory', async () => {
+
     const a = api()
     // docs-portal reads from the repository until switched; then its steps record the version (0: none stored yet).
     expect((await a.getProjectFiles('docs-portal')).source).toBe('repo')

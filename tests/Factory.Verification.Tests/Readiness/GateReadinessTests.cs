@@ -1,3 +1,4 @@
+using Factory.Domain;
 using Factory.Domain.Profiles;
 using Factory.Domain.Readiness;
 using Factory.Verification.Gates;
@@ -69,6 +70,34 @@ public sealed class GateReadinessTests
         var item = GateReadiness.Gate(GateKind.Unit, new GateSettings(), "dotnet test", null, "build failed", Checkout);
 
         Assert.Equal("not_run_build_failed", item.Code);
+    }
+
+    [Fact]
+    public void A_project_on_the_factory_source_is_checked_against_its_stored_files()
+    {
+        var profile = ProfileLoader.FromYaml(
+            "version: 1\nskills:\n  - { path: skills/retries, steps: [implement] }\n  - { path: skills/gone, steps: [implement] }\n"
+            + "custom_steps:\n  - { name: docs, after: implement, kind: agent, model: sonnet-5.5, prompt: prompts/docs.md }\n").Profile!;
+        var stored = new ProjectFileTree([
+            ProjectFile.FromText(".factory/skills/retries/SKILL.md", "---\nname: retries\n---\n"),
+            ProjectFile.FromText(".factory/prompts/docs.md", "Write docs."),
+        ]);
+        var project = new Project(1, "orders-api", "#5e6ad2", Scm.GitHub, "https://example.test/acme/orders-api.git", "main", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
+        var context = new ReadinessContext(project, profile, Path.Combine(Checkout, Guid.NewGuid().ToString("N")), "abc", "readiness", stored);
+
+        var items = GateReadiness.ProfileFiles(context).ToDictionary(i => i.Key, i => i.Code);
+
+        Assert.Equal("file_found", items["skill:skills/retries"]);
+        Assert.Equal("file_missing", items["skill:skills/gone"]);
+        Assert.Equal("file_found", items["prompt:prompts/docs.md"]);
+    }
+
+    [Fact]
+    public void Stored_scripts_without_a_shebang_need_no_interpreter()
+    {
+        var stored = new ProjectFileTree([ProjectFile.FromText(".factory/skills/retries/run.txt", "plain text", executable: true)]);
+
+        Assert.Empty(GateReadiness.Interpreters(stored));
     }
 
     [Theory]

@@ -242,7 +242,7 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
             // Rules the factory stores (T-036) replace the worktree's AGENTS.md for this session only.
             if (request.RulesOutsideRepo && request.RulesFilePath is { } rules && File.Exists(rules))
             {
-                rulesOverride = AgentRules.WriteCodexOverride(request.WorkDir, rules);
+                rulesOverride = await AgentRules.WriteCodexOverrideAsync(request.WorkDir, rules, cancellationToken);
             }
 
             await using var raw = RawLog.Open(request.RawLogPath);

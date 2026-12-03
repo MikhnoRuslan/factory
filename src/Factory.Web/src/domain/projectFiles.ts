@@ -111,7 +111,64 @@ export function checkFiles(files: StoredFile[]): FileIssue[] {
   }
   const bytes = files.reduce((sum, f) => sum + f.content.length, 0)
   if (files.length > MAX_FILES || bytes > MAX_BYTES) issues.push({ path: '', code: 'files_too_large', blocking: true, params: { files: MAX_FILES, bytes: MAX_BYTES } })
+  issues.push(...collisions(files))
   return issues
+}
+
+/**
+ * Paths that cannot be laid out together on disk: a file where another file needs a folder (`a` and `a/b`), or paths
+ * that differ only in case (one file on Windows and macOS). Mirrors `ProjectFiles.Collisions`.
+ */
+export function collisions(files: StoredFile[]): FileIssue[] {
+  const paths = files.map((f) => f.path).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const folders = new Map<string, string>()
+  for (const path of paths) {
+    const parts = path.split('/')
+    for (let i = 1; i < parts.length; i++) {
+      const key = parts.slice(0, i).join('/').toLowerCase()
+      if (!folders.has(key)) folders.set(key, path)
+    }
+  }
+  const issues: FileIssue[] = []
+  const seen = new Map<string, string>()
+  for (const path of paths) {
+    const key = path.toLowerCase()
+    const inside = folders.get(key)
+    const first = seen.get(key)
+    if (inside !== undefined) issues.push({ path, code: 'path_collision', blocking: true, params: { other: inside } })
+    else if (first !== undefined) issues.push({ path, code: 'path_collision', blocking: true, params: { other: first } })
+    else seen.set(key, path)
+  }
+  const folderCase = new Map<string, string>()
+  for (const path of paths) {
+    const parts = path.split('/')
+    for (let i = 1; i < parts.length; i++) {
+      const folder = parts.slice(0, i).join('/')
+      const first = folderCase.get(folder.toLowerCase())
+      if (first !== undefined && first !== folder) {
+        issues.push({ path, code: 'path_collision', blocking: true, params: { other: first } })
+        break
+      }
+      if (first === undefined) folderCase.set(folder.toLowerCase(), folder)
+    }
+  }
+  return issues
+}
+
+/** A hash of the files an import would store (paths, executable flags, bytes), for the apply that follows its preview. */
+export async function filesDigest(files: StoredFile[]): Promise<string> {
+  const parts: Uint8Array[] = []
+  for (const file of [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
+    parts.push(encoder.encode(`${file.path}\0${file.executable ? 1 : 0}\0${file.content.length}\0`), file.content)
+  }
+  const all = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0))
+  let at = 0
+  for (const part of parts) {
+    all.set(part, at)
+    at += part.length
+  }
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', all))
+  return [...hash].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 export function checkSkill(files: StoredFile[], folder: string): FileIssue[] {
@@ -352,7 +409,11 @@ function concat(chunks: Uint8Array[]): Uint8Array {
   return out
 }
 
-/** The files of a zip archive (stored or deflated). Throws when it is not one. */
+/** Entries and bytes an archive may hold, counted while reading (twice what a version stores), as on the server. */
+export const MAX_ZIP_ENTRIES = 2 * MAX_FILES
+export const MAX_ZIP_BYTES = 2 * MAX_BYTES
+
+/** The files of a zip archive (stored or deflated). Throws when it is not one, or when it holds too much. */
 export async function readZip(zip: Uint8Array): Promise<StoredFile[]> {
   const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength)
   let eocd = -1
@@ -364,8 +425,10 @@ export async function readZip(zip: Uint8Array): Promise<StoredFile[]> {
   }
   if (eocd < 0) throw new Error('not a zip archive')
   const count = view.getUint16(eocd + 10, true)
+  if (count > MAX_ZIP_ENTRIES) throw new Error('the archive holds more files than the factory stores')
   let at = view.getUint32(eocd + 16, true)
   const files: StoredFile[] = []
+  let total = 0
   for (let n = 0; n < count; n++) {
     if (view.getUint32(at, true) !== 0x02014b50) throw new Error('broken zip archive')
     const method = view.getUint16(at + 10, true)
@@ -380,14 +443,36 @@ export async function readZip(zip: Uint8Array): Promise<StoredFile[]> {
     if (path.endsWith('/') || path.endsWith('\\')) continue
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true)
     const data = zip.subarray(start, start + compressed)
-    const content = method === 0 ? data.slice() : method === 8 ? await inflate(data) : undefined
+    const content = method === 0 ? data.slice() : method === 8 ? await inflate(data, MAX_ZIP_BYTES - total) : undefined
     if (!content) throw new Error(`unsupported zip compression ${method}`)
+    total += content.length
+    if (total > MAX_ZIP_BYTES) throw new Error('the archive is larger than the factory stores')
     files.push({ path, content, executable: (mode & 0o111) !== 0 })
   }
   return files
 }
 
-async function inflate(data: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
-  return new Uint8Array(await new Response(stream).arrayBuffer())
+/** Inflates raw deflate data, stopping as soon as it gives more than `limit` bytes (a zip bomb stops early). */
+async function inflate(data: Uint8Array, limit: number): Promise<Uint8Array> {
+  const reader = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.length
+    if (size > limit) {
+      await reader.cancel()
+      throw new Error('the archive is larger than the factory stores')
+    }
+    chunks.push(value)
+  }
+  const out = new Uint8Array(size)
+  let at = 0
+  for (const chunk of chunks) {
+    out.set(chunk, at)
+    at += chunk.length
+  }
+  return out
 }
+

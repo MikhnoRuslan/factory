@@ -23,7 +23,7 @@ public sealed partial class GateReadiness(
     {
         var items = new List<ReadinessItem>();
         items.AddRange(ProfileFiles(context));
-        items.AddRange(Interpreters(context.Checkout));
+        items.AddRange(context.Files is { } stored ? Interpreters(stored) : Interpreters(context.Checkout));
         items.AddRange(await SecurityAsync(context, cancellationToken));
         items.AddRange(await BuildAndGatesAsync(context, cancellationToken));
         return items;
@@ -32,6 +32,7 @@ public sealed partial class GateReadiness(
     /// <summary>
     /// The skills and prompt files the profile names exist under <c>.factory/</c>, where the steps read them: a skill is
     /// a folder or a file, a prompt that looks like a file name (<c>prompts/x.md</c>) a file; other prompts are inline.
+    /// A project on the factory source (T-036) is checked against its latest stored version, not the checkout.
     /// </summary>
     public static IEnumerable<ReadinessItem> ProfileFiles(ReadinessContext context)
     {
@@ -40,17 +41,45 @@ public sealed partial class GateReadiness(
             .Concat(context.Profile.CustomSteps.Where(s => s.Enabled && s.Prompt is not null && PromptFile().IsMatch(s.Prompt)).Select(s => (Kind: "prompt", Path: s.Prompt!)));
         foreach (var (kind, path) in named)
         {
-            var full = Path.GetFullPath(Path.Combine(root, path.TrimStart('/')));
-            var inside = full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-            var found = inside && (File.Exists(full) || (kind == "skill" && Directory.Exists(full)));
+            bool found;
+            if (context.Files is { } stored)
+            {
+                var storedPath = ProjectFiles.NormalizePath(ProjectFiles.FactoryFolder + path.Trim('/'));
+                found = storedPath is not null && (stored.Get(storedPath) is not null || (kind == "skill" && stored.HasFolder(storedPath)));
+            }
+            else
+            {
+                var full = Path.GetFullPath(Path.Combine(root, path.TrimStart('/')));
+                var inside = full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                found = inside && (File.Exists(full) || (kind == "skill" && Directory.Exists(full)));
+            }
+
             yield return new ReadinessItem(ReadinessGroup.Profile, $"{kind}:{path}", found ? ReadinessStatus.Ok : ReadinessStatus.Failed,
                 found ? "file_found" : "file_missing", new Dictionary<string, string> { ["path"] = path });
         }
     }
 
+    /// <summary>Every stored script (T-036) has the interpreter its shebang names.</summary>
+    public static IEnumerable<ReadinessItem> Interpreters(ProjectFileTree stored)
+    {
+        var scripts = stored.Files
+            .Where(f => !f.IsBinary)
+            .Select(f => (f.Path, Interpreter: Executables.Interpreter(f.Text().Split('\n')[0].TrimEnd('\r'))))
+            .Where(s => s.Interpreter is not null)
+            .ToList();
+        var missing = scripts.Where(s => Executables.Find(s.Interpreter!) is null)
+            .Select(s => new ReadinessItem(ReadinessGroup.Profile, "script:" + s.Path, ReadinessStatus.Failed, "interpreter_missing",
+                new Dictionary<string, string> { ["path"] = s.Path, ["interpreter"] = s.Interpreter! }))
+            .ToList();
+        return scripts.Count == 0 ? [] : missing.Count > 0 ? missing
+            : [new ReadinessItem(ReadinessGroup.Profile, "scripts", ReadinessStatus.Ok, "interpreters_found",
+                new Dictionary<string, string> { ["count"] = scripts.Count.ToString(CultureInfo.InvariantCulture) })];
+    }
+
     /// <summary>Every script under the factory's and the agents' folders has the interpreter its shebang names.</summary>
     public static IEnumerable<ReadinessItem> Interpreters(string checkout)
     {
+
         var scripts = 0;
         var missing = new List<ReadinessItem>();
         foreach (var folder in ScriptFolders.Select(f => Path.Combine(checkout, f)).Where(Directory.Exists))

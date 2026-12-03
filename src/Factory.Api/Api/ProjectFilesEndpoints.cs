@@ -29,10 +29,15 @@ public sealed record FileChangeDto(string Path, string Change, string? Diff = nu
 /// <summary>A new or changed file, as text or as bytes (<c>Base64</c>), on top of <c>BaseVersion</c> (0: none yet).</summary>
 public sealed record SaveFileInput(string Path, int BaseVersion, string? Text = null, string? Base64 = null, bool? Executable = null);
 
-/// <summary>An import from a zip archive (<c>Zip</c>, Base64) or a folder on the server; <c>Apply</c> false only previews it.</summary>
-public sealed record ImportFilesInput(int BaseVersion, bool Apply, string? Zip = null, string? ServerPath = null);
+/// <summary>
+/// An import from a zip archive (<c>Zip</c>, Base64) or a folder on the server; <c>Apply</c> false only previews it.
+/// An apply that carries the preview's <c>Digest</c> is refused when the source gives other files now.
+/// </summary>
+public sealed record ImportFilesInput(int BaseVersion, bool Apply, string? Zip = null, string? ServerPath = null, string? Digest = null);
 
-public sealed record ImportPreviewDto(IReadOnlyList<FileChangeDto> Changes, IReadOnlyList<FileIssueDto> Issues, FilesVersionDto? Version = null);
+/// <summary>What an import would change; <c>Digest</c> names the files it read, for the apply that follows.</summary>
+public sealed record ImportPreviewDto(
+    IReadOnlyList<FileChangeDto> Changes, IReadOnlyList<FileIssueDto> Issues, FilesVersionDto? Version = null, string? Digest = null);
 
 public sealed record FilesSourceInput(string Source);
 
@@ -179,6 +184,10 @@ public static class ProjectFilesEndpoints
                 throw ApiException.Invalid("files_import_empty");
             }
         }
+        catch (ImportLinkException e)
+        {
+            throw ApiException.Invalid("files_path_link", new Dictionary<string, object> { ["path"] = e.Path });
+        }
         catch (Exception e) when (e is FormatException or InvalidDataException)
         {
             throw ApiException.Invalid("files_archive_invalid");
@@ -190,11 +199,17 @@ public static class ProjectFilesEndpoints
 
         var current = await CurrentTreeAsync(projectId, input.BaseVersion, files, cancellationToken);
         var result = ProjectFilesImport.Import(entries, current);
-        var preview = new ImportPreviewDto([.. result.Changes.Select(ToDto)], [.. result.Issues.Select(ToDto)]);
+        var preview = new ImportPreviewDto([.. result.Changes.Select(ToDto)], [.. result.Issues.Select(ToDto)], Digest: result.Digest);
         if (!input.Apply)
         {
             return Results.Ok(preview);
         }
+
+        if (input.Digest is { } digest && digest != result.Digest)
+        {
+            throw ApiException.Conflict("files_import_changed");
+        }
+
 
         if (!result.IsValid)
         {

@@ -168,6 +168,9 @@ export const common: Messages<typeof en> = {
     files_import_empty: 'Выберите zip-архив или укажите папку на сервере',
     files_archive_invalid: 'Это не zip-архив, или он больше, чем хранит фабрика',
     files_path_missing: 'На сервере нет папки {{path}}',
+    files_path_link: '{{path}} — ссылка: импорт не идёт по ссылкам',
+    files_import_changed: 'Файлы изменились после предпросмотра: посмотрите импорт заново',
+
     files_source_invalid: 'Неизвестный источник файлов {{source}}',
 
   },

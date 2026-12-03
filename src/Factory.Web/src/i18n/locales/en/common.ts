@@ -156,6 +156,9 @@ export const common = {
     files_import_empty: 'Choose a zip archive or enter a folder on the server',
     files_archive_invalid: 'Not a zip archive, or larger than the factory stores',
     files_path_missing: 'The server has no folder {{path}}',
+    files_path_link: '{{path}} is a link: the import does not follow links',
+    files_import_changed: 'The files changed since the preview: preview the import again',
+
     files_source_invalid: 'Unknown file source {{source}}',
   },
   validation: {

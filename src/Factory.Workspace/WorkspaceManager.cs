@@ -214,9 +214,15 @@ public sealed partial class WorkspaceManager
     /// </summary>
     public async Task<string> CommitAsync(TaskWorkspace workspace, string message, CancellationToken cancellationToken = default)
     {
-        // The factory's own files are never committed, even if a repository tracks or un-ignores the folder.
+        // The factory's own files are never committed, even if a repository tracks or un-ignores them: the run folder,
+        // Codex's step skills and the rules override (T-036) a crashed session may have left. An override the project
+        // tracks itself is the project's file (the factory never writes over one), so its changes are committed.
         await _git.RunAsync(workspace.Path, ["add", "--all"], cancellationToken);
-        await _git.RunAsync(workspace.Path, ["reset", "--quiet", "--", RunFolder], cancellationToken);
+        var trackedOverride = await _git.RunAsync(workspace.Path, ["ls-tree", "--name-only", "HEAD", "--", CodexRulesOverride], cancellationToken);
+        string[] owned = trackedOverride.Length == 0
+            ? [RunFolder, $":(glob){SkillFolders}/**", CodexRulesOverride]
+            : [RunFolder, $":(glob){SkillFolders}/**"];
+        await _git.RunAsync(workspace.Path, ["reset", "--quiet", "--", .. owned], cancellationToken);
         await _git.RunAsync(workspace.Path,
         [
             "-c", $"user.name={_options.AuthorName}", "-c", $"user.email={_options.AuthorEmail}",

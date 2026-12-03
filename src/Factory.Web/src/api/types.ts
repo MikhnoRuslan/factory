@@ -617,6 +617,7 @@ export type FileIssueCode =
   | 'skill_too_many_files'
   | 'skill_too_large'
   | 'files_too_large'
+  | 'path_collision'
   | 'secret_found'
 
 /** A problem in stored files; blocking ones keep a version from being saved, the others are warnings. */
@@ -666,20 +667,29 @@ export interface SaveFileInput {
   executable?: boolean
 }
 
-/** A zip archive (Base64) or a folder on the server; without `apply` it is only previewed. */
+/**
+ * A zip archive (Base64) or a folder on the server; without `apply` it is only previewed. An apply that carries the
+ * preview's `digest` is refused (`files_import_changed`) when the source gives other files now.
+ */
 export interface FilesImportInput {
   baseVersion: number
   apply: boolean
   zip?: string
   serverPath?: string
+  digest?: string
 }
 
-/** What an import changes and what is wrong with it; `version` when it was applied. */
+/**
+ * What an import changes and what is wrong with it; `version` when it was applied. `digest` names the files it read.
+ * Files with a secret come without a diff.
+ */
 export interface FilesImportPreview {
   changes: FileChange[]
   issues: FileIssue[]
   version?: FilesVersion
+  digest?: string
 }
+
 
 /** A saved version, or the blocking issues that kept it from being saved. */
 export type FilesSaveResult = { version: FilesVersion; issues?: undefined } | { version?: undefined; issues: FileIssue[] }

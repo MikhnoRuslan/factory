@@ -337,16 +337,27 @@ public sealed partial class StepContracts(
     };
 
     /// <summary>
-    /// A project's <c>SKILL.md</c> with only its name and description in the front matter: other keys (hooks,
-    /// allowed tools, a model) would change what the step's session may do, which only the factory decides.
+    /// A project's <c>SKILL.md</c> with only its name, description and <c>allowed-tools</c> in the front matter: other
+    /// keys (hooks, a model) would change what the step's session may do, which only the factory decides. Allowed tools
+    /// only pre-approve tools the step already has.
     /// </summary>
     public static string ProjectSkillText(string name, string text)
     {
         var lines = text.ReplaceLineEndings("\n").Split('\n');
         var description = "";
         var body = text;
+        var allowedTools = "";
         if (lines.Length > 1 && lines[0].Trim() == "---" && Array.FindIndex(lines, 1, l => l.Trim() == "---") is var end and > 0)
         {
+            // allowed-tools is kept: Claude pre-approves those tools while the skill is active (only within the step's
+            // own --tools), and the Agent Skills format lets Codex read the same field.
+            var tools = Array.FindIndex(lines, 1, end - 1, l => l.StartsWith("allowed-tools:", StringComparison.Ordinal));
+            if (tools > 0)
+            {
+                allowedTools = string.Join('\n', lines.Skip(tools).Take(end - tools)
+                    .TakeWhile((l, i) => i == 0 || l.StartsWith(' ') || l.StartsWith('\t') || l.StartsWith("- ", StringComparison.Ordinal))) + "\n";
+            }
+
             var start = Array.FindIndex(lines, 1, end - 1, l => l.StartsWith("description:", StringComparison.Ordinal));
             if (start > 0)
             {
@@ -363,7 +374,7 @@ public sealed partial class StepContracts(
             description = $"The project's rules for this step ({name}).";
         }
 
-        return $"---\nname: {name}\ndescription: {JsonSerializer.Serialize(description)}\n---\n{body.TrimStart('\n')}";
+        return $"---\nname: {name}\ndescription: {JsonSerializer.Serialize(description)}\n{allowedTools}---\n{body.TrimStart('\n')}";
     }
 
     /// <summary>The project's skill folders bound to the step, inside <c>.factory/</c>.</summary>

@@ -106,7 +106,7 @@ public sealed class StoredFilesTests : IDisposable
     }
 
     [Fact]
-    public void Stored_rules_go_to_the_run_folder_and_codex_gets_them_as_an_override_it_removes()
+    public async Task Stored_rules_go_to_the_run_folder_and_codex_gets_them_as_an_override_it_removes()
     {
         var rules = AgentRules.Prepare(Context(Files))!;
 
@@ -114,14 +114,14 @@ public sealed class StoredFilesTests : IDisposable
         Assert.Equal("Agent rules.\n\nClaude rules.\n", File.ReadAllText(rules));
         Assert.Null(AgentRules.Prepare(Context(ProjectFileTree.Empty)));
 
-        var written = AgentRules.WriteCodexOverride(_workDir, rules);
+        var written = await AgentRules.WriteCodexOverrideAsync(_workDir, rules, TestContext.Current.CancellationToken);
         Assert.Equal(Path.Combine(_workDir, WorkspaceManager.CodexRulesOverride), written);
         Assert.Contains("Agent rules.", File.ReadAllText(written), StringComparison.Ordinal);
 
         // A stale override of the factory's is replaced; the project's own is never touched.
-        AgentRules.WriteCodexOverride(_workDir, rules);
+        await AgentRules.WriteCodexOverrideAsync(_workDir, rules, TestContext.Current.CancellationToken);
         File.WriteAllText(written, "the project's");
-        Assert.Throws<InvalidOperationException>(() => AgentRules.WriteCodexOverride(_workDir, rules));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => AgentRules.WriteCodexOverrideAsync(_workDir, rules, TestContext.Current.CancellationToken));
         Assert.Equal("the project's", File.ReadAllText(written));
     }
 

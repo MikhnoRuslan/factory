@@ -220,6 +220,8 @@ export const settings = {
         skill_too_many_files: 'more than {{max}} files in one skill',
         skill_too_large: 'the skill is larger than {{max}} bytes',
         files_too_large: 'more than {{files}} files or {{bytes}} bytes in all',
+        path_collision: 'clashes with {{other}}: a file and a folder of one name, or names that differ only in case',
+
         secret_found: 'looks like a secret ({{kind}}): secrets do not belong in these files',
       },
     },

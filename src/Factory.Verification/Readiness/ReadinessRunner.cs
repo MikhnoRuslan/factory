@@ -22,7 +22,8 @@ public sealed partial class ReadinessRunner(
     TestServices services,
     VerificationOptions options,
     IEnumerable<IReadinessCheck> parts,
-    ILogger<ReadinessRunner> logger)
+    ILogger<ReadinessRunner> logger,
+    ProjectFilesRepository? projectFiles = null)
 {
     /// <summary>Runs the oldest asked-for check; false when none waits.</summary>
     public async Task<bool> RunPendingAsync(CancellationToken cancellationToken = default)
@@ -51,7 +52,8 @@ public sealed partial class ReadinessRunner(
                 try
                 {
                     var checkout = await workspaces.EnsureBaseAsync(project.Id, project.RepoUrl, commit, cancellationToken);
-                    var context = new ReadinessContext(project, profile, checkout.Path, commit, services.ProjectName(project.Id, "readiness"));
+                    var context = new ReadinessContext(
+                        project, profile, checkout.Path, commit, services.ProjectName(project.Id, "readiness"), await StoredFilesAsync(project.Id, cancellationToken));
                     foreach (var part in parts.OrderBy(p => p.Order))
                     {
                         try
@@ -83,6 +85,19 @@ public sealed partial class ReadinessRunner(
         }
 
         return true;
+    }
+
+    /// <summary>The latest stored files of a project on the factory source (T-036); null when it reads its checkout.</summary>
+    private async Task<ProjectFileTree?> StoredFilesAsync(long projectId, CancellationToken cancellationToken)
+    {
+        if (projectFiles is null || await projectFiles.GetSourceAsync(projectId, cancellationToken) != FilesSource.Factory)
+        {
+            return null;
+        }
+
+        return await projectFiles.GetVersionAsync(projectId, cancellationToken: cancellationToken) is { } version
+            ? await projectFiles.GetFilesAsync(projectId, version.Version, cancellationToken)
+            : ProjectFileTree.Empty;
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Checked project {ProjectId}: {Verdict}")]
@@ -160,7 +175,9 @@ public static class ReadinessServiceCollectionExtensions
         services.TryAddSingleton<ProjectCheckRepository>();
         services.TryAddSingleton<ProjectRepository>();
         services.TryAddSingleton<ProfileRepository>();
+        services.TryAddSingleton<ProjectFilesRepository>();
         services.AddSingleton<IReadinessCheck, GateReadiness>();
+
         services.AddSingleton<ReadinessRunner>();
         services.AddHostedService<ReadinessWorker>();
         return services;

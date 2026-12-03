@@ -149,6 +149,7 @@ public static partial class ProjectFiles
     public const string SkillTooManyFiles = "skill_too_many_files";
     public const string SkillTooLarge = "skill_too_large";
     public const string TooLarge = "files_too_large";
+    public const string PathCollision = "path_collision";
     public const string SecretFound = ProfileErrorCodes.SecretFound;
 
     /// <summary>
@@ -277,8 +278,59 @@ public static partial class ProjectFiles
             issues.Add(new("", TooLarge, true, new Dictionary<string, object> { ["files"] = MaxFiles, ["bytes"] = MaxBytes }));
         }
 
+        issues.AddRange(Collisions(tree));
         return issues;
     }
+
+    /// <summary>
+    /// Paths that cannot be laid out together on disk: a file where another file needs a folder (<c>a</c> and
+    /// <c>a/b</c>), or two paths that differ only in case (one file on Windows and macOS).
+    /// </summary>
+    public static IEnumerable<ProjectFileIssue> Collisions(ProjectFileTree tree)
+    {
+        var paths = tree.Files.Select(f => f.Path).Order(StringComparer.Ordinal).ToList();
+        var folders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths)
+        {
+            var parts = path.Split('/');
+            for (var i = 1; i < parts.Length; i++)
+            {
+                folders.TryAdd(string.Join('/', parts[..i]), path);
+            }
+        }
+
+        var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths)
+        {
+            if (folders.TryGetValue(path, out var inside))
+            {
+                yield return new ProjectFileIssue(path, PathCollision, true, new Dictionary<string, object> { ["other"] = inside });
+            }
+            else if (!seen.TryAdd(path, path))
+            {
+                yield return new ProjectFileIssue(path, PathCollision, true, new Dictionary<string, object> { ["other"] = seen[path] });
+            }
+        }
+
+        // Folders that differ only in case (a/x and A/y) are one folder on such a disk too.
+        var folderCase = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths)
+        {
+            var parts = path.Split('/');
+            for (var i = 1; i < parts.Length; i++)
+            {
+                var folder = string.Join('/', parts[..i]);
+                if (folderCase.TryGetValue(folder, out var first) && !string.Equals(first, folder, StringComparison.Ordinal))
+                {
+                    yield return new ProjectFileIssue(path, PathCollision, true, new Dictionary<string, object> { ["other"] = first });
+                    break;
+                }
+
+                folderCase.TryAdd(folder, folder);
+            }
+        }
+    }
+
 
     /// <summary>
     /// A skill is a folder that is laid out anywhere (a Claude plugin, Codex's skill folder): its links stay inside it,

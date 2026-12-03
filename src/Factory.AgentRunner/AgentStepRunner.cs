@@ -483,8 +483,9 @@ public sealed class AgentStepRunner(
     }
 
     /// <summary>
-    /// The project's stored files when it reads them from the factory (T-036): the latest version, recorded on the step
-    /// run so runs can be compared. Null (and nothing recorded) when the files come from the repository.
+    /// The project's stored files when it reads them from the factory (T-036): the latest version, pinned on the step
+    /// run so runs can be compared and a rerun of the step (Planning resuming its drafts) keeps the same files. Null
+    /// (and nothing recorded) when the files come from the repository.
     /// </summary>
     private async Task<StoredFiles?> StoredFilesAsync(ClaimedStep claim, long projectId, CancellationToken cancellationToken)
     {
@@ -493,12 +494,10 @@ public sealed class AgentStepRunner(
             return null;
         }
 
-        var version = await projectFiles.GetVersionAsync(projectId, cancellationToken: cancellationToken);
-        var stored = version is null
-            ? new StoredFiles(0, ProjectFileTree.Empty)
-            : new StoredFiles(version.Version, await projectFiles.GetFilesAsync(projectId, version.Version, cancellationToken));
-        await projectFiles.SetStepFilesVersionAsync(claim.StepRunId, stored.Version, cancellationToken);
-        return stored;
+        var latest = await projectFiles.GetVersionAsync(projectId, cancellationToken: cancellationToken);
+        var pinned = await projectFiles.PinStepFilesVersionAsync(claim.StepRunId, latest?.Version ?? 0, cancellationToken);
+        return new StoredFiles(pinned, pinned == 0 ? ProjectFileTree.Empty : await projectFiles.GetFilesAsync(projectId, pinned, cancellationToken));
+
     }
 
     /// <summary>Implement, Write tests and agent custom steps change code; the others only read it.</summary>

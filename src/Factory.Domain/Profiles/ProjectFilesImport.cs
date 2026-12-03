@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 
 namespace Factory.Domain.Profiles;
 
@@ -9,6 +10,18 @@ public sealed record ImportEntry(string Path, byte[] Content, bool Executable = 
 public sealed record ProjectFilesImportResult(ProjectFileTree Tree, IReadOnlyList<ProjectFileIssue> Issues, IReadOnlyList<ProjectFileChange> Changes)
 {
     public bool IsValid => Issues.All(i => !i.Blocking);
+
+    /// <summary>
+    /// What the import would store, as a hash: an apply that carries the preview's digest is refused when the source
+    /// gave other files meanwhile (a folder on the server changed between the preview and the apply).
+    /// </summary>
+    public string Digest => ProjectFilesImport.Digest(Tree);
+}
+
+/// <summary>A folder import met a symbolic link or junction on the way to its files: nothing is read through one.</summary>
+public sealed class ImportLinkException(string path) : IOException($"'{path}' is a link; the import does not follow links.")
+{
+    public string Path { get; } = path;
 }
 
 /// <summary>
@@ -19,14 +32,36 @@ public sealed record ProjectFilesImportResult(ProjectFileTree Tree, IReadOnlyLis
 /// </summary>
 public static class ProjectFilesImport
 {
+    /// <summary>
+    /// The most entries an archive or a folder may hold, and their bytes (twice what a version stores), counted while
+    /// reading: what is left out (other folders, <c>factory.yaml</c>) still has to fit, so a bomb stops early.
+    /// </summary>
+    public const int MaxEntries = 2 * ProjectFiles.MaxFiles;
+
     private const string ClaudeSkills = ".claude/skills/";
+
     private const string ClaudeFolderRules = ".claude/" + ProjectFiles.ClaudeMd;
 
     public static ProjectFilesImportResult Import(IEnumerable<ImportEntry> entries, ProjectFileTree current)
     {
         var (tree, issues) = Select(entries);
         issues.AddRange(ProjectFiles.Check(tree));
-        return new ProjectFilesImportResult(tree, issues, ProjectFiles.Diff(current, tree));
+        var secrets = issues.Where(i => i.Code == ProjectFiles.SecretFound && i.Path is not null).Select(i => i.Path!).ToHashSet(StringComparer.Ordinal);
+        var changes = ProjectFiles.Diff(current, tree).Select(c => secrets.Contains(c.Path) ? c with { Diff = null } : c).ToList();
+        return new ProjectFilesImportResult(tree, issues, changes);
+    }
+
+    /// <summary>A hash of the files a version holds: paths, executable flags and bytes, in path order.</summary>
+    public static string Digest(ProjectFileTree tree)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var file in tree.Files.OrderBy(f => f.Path, StringComparer.Ordinal))
+        {
+            hash.AppendData(System.Text.Encoding.UTF8.GetBytes($"{file.Path}\0{(file.Executable ? 1 : 0)}\0{file.Content.Length}\0"));
+            hash.AppendData(file.Content);
+        }
+
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
     /// <summary>The entries the factory keeps, under their stored paths and normalized.</summary>
@@ -133,13 +168,18 @@ public static class ProjectFilesImport
     public static IReadOnlyList<ImportEntry> FromZip(Stream zip)
     {
         using var archive = new ZipArchive(zip, ZipArchiveMode.Read, leaveOpen: true);
+        if (archive.Entries.Count > MaxEntries)
+        {
+            throw new InvalidDataException("The archive holds more files than the factory stores.");
+        }
+
         var entries = new List<ImportEntry>();
         long total = 0;
+        var chunk = new byte[81920];
         foreach (var entry in archive.Entries.Where(e => !e.FullName.EndsWith('/') && !e.FullName.EndsWith('\\')))
         {
             using var stream = entry.Open();
             using var buffer = new MemoryStream();
-            var chunk = new byte[81920];
             int read;
             while ((read = stream.Read(chunk)) > 0)
             {
@@ -189,16 +229,16 @@ public static class ProjectFilesImport
             throw new DirectoryNotFoundException(root);
         }
 
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System,
-            IgnoreInaccessible = true,
-        };
         var entries = new List<ImportEntry>();
         long total = 0;
         void Add(string path)
         {
+            RefuseLinks(root, path);
+            if (entries.Count >= MaxEntries)
+            {
+                throw new InvalidDataException("The folder holds more files than the factory stores.");
+            }
+
             var info = new FileInfo(path);
             total += info.Length;
             if (total > 2 * ProjectFiles.MaxBytes)
@@ -210,27 +250,68 @@ public static class ProjectFilesImport
             entries.Add(new ImportEntry(Path.GetRelativePath(root, path).Replace('\\', '/'), File.ReadAllBytes(path), executable));
         }
 
+        RefuseLinks(root, root);
         foreach (var folder in new[] { ".factory", Path.Combine(".claude", "skills") })
         {
             var full = Path.Combine(root, folder);
-            if (Directory.Exists(full) && !new DirectoryInfo(full).Attributes.HasFlag(FileAttributes.ReparsePoint))
+            if (Directory.Exists(full))
             {
-                foreach (var file in Directory.EnumerateFiles(full, "*", options))
-                {
-                    Add(file);
-                }
+                RefuseLinks(root, full);
+                Walk(full);
             }
         }
 
         foreach (var file in new[] { ProjectFiles.AgentsMd, ProjectFiles.ClaudeMd, Path.Combine(".claude", ProjectFiles.ClaudeMd) })
         {
             var full = Path.Combine(root, file);
-            if (File.Exists(full) && !File.GetAttributes(full).HasFlag(FileAttributes.ReparsePoint))
+            if (File.Exists(full))
             {
                 Add(full);
             }
         }
 
         return entries;
+
+        // Walked by hand, not enumerated recursively: a link anywhere inside the taken folders refuses the import
+        // instead of being skipped silently or followed.
+        void Walk(string folder)
+        {
+            foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos())
+            {
+                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                {
+                    throw new ImportLinkException(Path.GetRelativePath(root, entry.FullName).Replace('\\', '/'));
+                }
+
+                if (entry is DirectoryInfo directory)
+                {
+                    Walk(directory.FullName);
+                }
+                else if (!entry.Attributes.HasFlag(FileAttributes.System))
+                {
+                    Add(entry.FullName);
+                }
+            }
+        }
     }
+
+    /// <summary>Refuses a path when it, or any folder from <paramref name="root"/> down to it, is a link or junction.</summary>
+    private static void RefuseLinks(string root, string path)
+    {
+        var full = Path.GetFullPath(path);
+        var top = Path.GetFullPath(root);
+        for (var current = full; current is not null; current = Path.GetDirectoryName(current))
+        {
+            if ((File.Exists(current) || Directory.Exists(current)) && File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+            {
+                throw new ImportLinkException(current == top ? "." : Path.GetRelativePath(top, current).Replace('\\', '/'));
+            }
+
+            if (string.Equals(current.TrimEnd(Path.DirectorySeparatorChar), top.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+    }
+
 }

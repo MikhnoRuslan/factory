@@ -146,14 +146,22 @@ public sealed class ProjectFilesRepository(NpgsqlDataSource dataSource)
         return new ProjectFilesVersion(projectId, basedOn + 1, origin, tree.Count, tree.Bytes, DateTimeOffset.UtcNow);
     }
 
-    /// <summary>Records the file version a step works with (null: the repository's).</summary>
-    public async Task SetStepFilesVersionAsync(long stepRunId, int? version, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Pins the file version a step works with and returns the pinned one: the first run of the step records
+    /// <paramref name="version"/>, a later run of the same step (a lost lease, Planning resuming its drafts) keeps
+    /// what the first one used, so one step never mixes two versions.
+    /// </summary>
+    public async Task<int> PinStepFilesVersionAsync(long stepRunId, int version, CancellationToken cancellationToken = default)
     {
-        await using var command = dataSource.CreateCommand("UPDATE step_runs SET files_version = @version WHERE id = @id");
+        await using var command = dataSource.CreateCommand(
+            "UPDATE step_runs SET files_version = COALESCE(files_version, @version) WHERE id = @id RETURNING files_version");
         command.Parameters.AddWithValue("id", stepRunId);
-        command.Parameters.Add(new NpgsqlParameter("version", NpgsqlDbType.Integer) { Value = (object?)version ?? DBNull.Value });
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        command.Parameters.AddWithValue("version", version);
+        return await command.ExecuteScalarAsync(cancellationToken) is int pinned
+            ? pinned
+            : throw new InvalidOperationException($"Step run {stepRunId} is gone.");
     }
+
 
     private static ProjectFilesVersion ReadVersion(NpgsqlDataReader reader) => new(
         reader.GetInt64(0),

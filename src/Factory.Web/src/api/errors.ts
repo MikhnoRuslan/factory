@@ -45,7 +45,10 @@ export type ApiErrorCode =
   | 'files_import_empty'
   | 'files_archive_invalid'
   | 'files_path_missing'
+  | 'files_path_link'
+  | 'files_import_changed'
   | 'files_source_invalid'
+
 
 export type ErrorParams = Record<string, string | number>
 

@@ -39,16 +39,44 @@ public static class AgentRules
         return path;
     }
 
-    /// <summary>Writes Codex's override of the worktree's rules and returns its path; a file the project keeps there is refused.</summary>
-    public static string WriteCodexOverride(string workDir, string rulesFile)
+    /// <summary>
+    /// Writes Codex's override of the worktree's rules and returns its path. Refused: a link at that path (it would be
+    /// written through), an override the repository tracks, and a file of the project's own there. A stale override
+    /// of the factory's (its first line is <see cref="OverrideMarker"/>) is removed first; the new one is created
+    /// exclusively, so nothing that appears in between is overwritten.
+    /// </summary>
+    public static async Task<string> WriteCodexOverrideAsync(string workDir, string rulesFile, CancellationToken cancellationToken = default)
     {
         var path = Path.Combine(workDir, WorkspaceManager.CodexRulesOverride);
-        if (File.Exists(path) && File.ReadLines(path).FirstOrDefault() != OverrideMarker)
+        var info = new FileInfo(path);
+        if (info.Exists || info.LinkTarget is not null || Directory.Exists(path))
         {
-            throw new InvalidOperationException($"'{WorkspaceManager.CodexRulesOverride}' belongs to the project; the factory does not replace it.");
+            if (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.LinkTarget is not null || Directory.Exists(path)
+                || File.ReadLines(path).FirstOrDefault() != OverrideMarker)
+            {
+                throw ProjectOwned();
+            }
+
+            File.Delete(path);
         }
 
-        File.WriteAllText(path, OverrideMarker + "\n\n" + File.ReadAllText(rulesFile));
+        var tracked = await new GitRunner().TryRunAsync(
+            workDir, ["ls-files", "--error-unmatch", "--", WorkspaceManager.CodexRulesOverride], cancellationToken);
+        if (tracked.ExitCode == 0)
+        {
+            throw ProjectOwned();
+        }
+
+        var text = OverrideMarker + "\n\n" + await File.ReadAllTextAsync(rulesFile, cancellationToken);
+        await using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        await using (var writer = new StreamWriter(stream))
+        {
+            await writer.WriteAsync(text.AsMemory(), cancellationToken);
+        }
+
         return path;
     }
+
+    private static InvalidOperationException ProjectOwned() =>
+        new($"'{WorkspaceManager.CodexRulesOverride}' belongs to the project; the factory does not replace it.");
 }

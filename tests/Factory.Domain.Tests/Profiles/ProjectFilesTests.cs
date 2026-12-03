@@ -213,4 +213,95 @@ public sealed class ProjectFilesTests
     [InlineData(".claude/settings.json", false)]
     public void Only_profile_files_and_agent_rules_are_stored(string path, bool stored) =>
         Assert.Equal(stored, ProjectFiles.IsStoredPath(path));
+
+    [Fact]
+    public void A_file_where_a_folder_is_needed_and_paths_differing_in_case_block_a_version()
+    {
+        var tree = Tree(
+            (".factory/skills/x", "a file"),
+            (".factory/skills/x/SKILL.md", "a skill"),
+            (".factory/prompts/A.md", "one"),
+            (".factory/prompts/a.md", "two"),
+            (".factory/Notes/one.md", "one"),
+            (".factory/notes/two.md", "two"));
+
+        var found = ProjectFiles.Collisions(tree).ToList();
+
+        Assert.Equal([".factory/notes/two.md", ".factory/prompts/a.md", ".factory/skills/x"], found.Select(i => i.Path).Order(StringComparer.Ordinal));
+        Assert.All(found, i => Assert.True(i is { Code: ProjectFiles.PathCollision, Blocking: true }));
+        Assert.Contains(ProjectFiles.Check(tree), i => i.Code == ProjectFiles.PathCollision);
+    }
+
+    [Fact]
+    public void Import_preview_shows_no_diff_of_a_file_with_a_secret()
+    {
+        var result = ProjectFilesImport.Import(
+            [Text(".factory/hooks/deploy.sh", "TOKEN=ghp_0123456789abcdefghijklmnopqrstuvwxyzAB\n"), Text("AGENTS.md", "Rules.\n")], ProjectFileTree.Empty);
+
+        Assert.Null(result.Changes.Single(c => c.Path == ".factory/hooks/deploy.sh").Diff);
+        Assert.NotNull(result.Changes.Single(c => c.Path == "AGENTS.md").Diff);
+    }
+
+    [Fact]
+    public void Digest_names_the_files_an_import_would_store()
+    {
+        var one = ProjectFilesImport.Import([Text("AGENTS.md", "Rules.\n")], ProjectFileTree.Empty);
+        var same = ProjectFilesImport.Import([Text("AGENTS.md", "Rules.\n")], ProjectFileTree.Empty);
+        var other = ProjectFilesImport.Import([Text("AGENTS.md", "Other rules.\n")], ProjectFileTree.Empty);
+
+        Assert.Matches("^[0-9a-f]{64}$", one.Digest);
+        Assert.Equal(one.Digest, same.Digest);
+        Assert.NotEqual(one.Digest, other.Digest);
+    }
+
+    [Fact]
+    public void Archive_with_more_entries_than_the_factory_reads_is_refused()
+    {
+        using var buffer = new MemoryStream();
+        using (var archive = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            for (var i = 0; i <= ProjectFilesImport.MaxEntries; i++)
+            {
+                archive.CreateEntry($".factory/f{i}.md");
+            }
+        }
+
+        buffer.Position = 0;
+        Assert.Throws<InvalidDataException>(() => ProjectFilesImport.FromZip(buffer));
+    }
+
+    [Fact]
+    public void Folder_import_reads_the_taken_folders_and_refuses_a_link_inside_them()
+    {
+        var root = Directory.CreateTempSubdirectory("factory-files-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, ".factory", "skills", "a"));
+            File.WriteAllText(Path.Combine(root, ".factory", "skills", "a", "SKILL.md"), Skill);
+            File.WriteAllText(Path.Combine(root, "AGENTS.md"), "Rules.");
+            Assert.Equal([".factory/skills/a/SKILL.md", "AGENTS.md"], ProjectFilesImport.FromDirectory(root).Select(e => e.Path).Order(StringComparer.Ordinal));
+
+            try
+            {
+                Directory.CreateSymbolicLink(Path.Combine(root, ".factory", "outside"), Path.GetTempPath());
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return; // creating links needs a privilege Windows does not always give
+            }
+
+            var refused = Assert.Throws<ImportLinkException>(() => ProjectFilesImport.FromDirectory(root));
+            Assert.Equal(".factory/outside", refused.Path);
+        }
+        finally
+        {
+            var link = Path.Combine(root, ".factory", "outside");
+            if (new DirectoryInfo(link).LinkTarget is not null)
+            {
+                Directory.Delete(link); // the link only, never what it points to
+            }
+
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }

@@ -230,6 +230,8 @@ export const settings: Messages<typeof en> = {
         skill_too_many_files: 'больше {{max}} файлов в одном скилле',
         skill_too_large: 'скилл больше {{max}} байт',
         files_too_large: 'всего больше {{files}} файлов или {{bytes}} байт',
+        path_collision: 'конфликтует с {{other}}: файл и папка с одним именем или имена, которые отличаются только регистром',
+
         secret_found: 'похоже на секрет ({{kind}}): секретам здесь не место',
       },
     },
