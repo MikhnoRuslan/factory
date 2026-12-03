@@ -19,6 +19,8 @@ export const readiness: Messages<typeof en> = {
   stale: 'Профиль изменился после этой проверки (v{{checked}} → v{{current}}): проверьте снова.',
   showOutput: 'Вывод',
   hideOutput: 'Скрыть вывод',
+  groupRunning: 'проверяется…',
+  groupWaiting: 'ждёт',
   fix: 'Исправить',
   fixHint: 'Запишет {{path}} в профиль новой версией и проверит снова',
   fixed: 'Исправление сохранено новой версией профиля; проверяем снова',

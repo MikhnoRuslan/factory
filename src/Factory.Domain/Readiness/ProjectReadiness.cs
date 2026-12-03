@@ -56,8 +56,21 @@ public sealed record ReadinessItem(
 /// The latest version of the files the factory stores for the project when it reads them from the factory (T-036);
 /// null when its skills, prompts and scripts come from the checkout.
 /// </param>
+/// <param name="Progress">
+/// Tells the screen how far the check got: the group a part starts checking now and the items it found so far (null:
+/// nobody follows the check).
+/// </param>
 public sealed record ReadinessContext(
-    Project Project, FactoryProfile Profile, string Checkout, string Commit, string ServicesName, Profiles.ProjectFileTree? Files = null);
+    Project Project, FactoryProfile Profile, string Checkout, string Commit, string ServicesName, Profiles.ProjectFileTree? Files = null,
+    Func<ReadinessGroup, IReadOnlyList<ReadinessItem>, CancellationToken, Task>? Progress = null)
+{
+    /// <summary>The part starts checking <paramref name="group"/>, having found <paramref name="found"/> so far.</summary>
+    public Task CheckingAsync(ReadinessGroup group, IReadOnlyList<ReadinessItem> found, CancellationToken cancellationToken) =>
+        Progress?.Invoke(group, found, cancellationToken) ?? Task.CompletedTask;
+}
+
+/// <summary>A running check (T-035): the group it checks now, the groups it finished, and the items found so far.</summary>
+public sealed record ReadinessProgress(ReadinessGroup? Running, IReadOnlyList<ReadinessGroup> Checked, IReadOnlyList<ReadinessItem> Items);
 
 
 /// <summary>
@@ -69,6 +82,9 @@ public interface IReadinessCheck
 {
     /// <summary>The order the checks run in: quick ones (access, tools) before the full run of the gates.</summary>
     int Order { get; }
+
+    /// <summary>The group the part checks first: the screen shows it as being checked until the part says otherwise.</summary>
+    ReadinessGroup FirstGroup { get; }
 
     Task<IReadOnlyList<ReadinessItem>> CheckAsync(ReadinessContext context, CancellationToken cancellationToken = default);
 }

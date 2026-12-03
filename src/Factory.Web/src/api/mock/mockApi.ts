@@ -6,6 +6,7 @@ import type {
   FactoryApi,
   FileChange,
   FileContent,
+  ReadinessGroup,
   FilesImportInput,
   FilesImportPreview,
   FilesSaveResult,
@@ -662,7 +663,7 @@ export class MockFactoryApi implements FactoryApi {
 
   /**
    * A check already asked for or running is not asked for again: it reads the profile when it finishes. Like the API,
-   * the previous items stay until the new ones replace them.
+   * a new check starts from nothing and fills in group by group in the order the parts run.
    */
   private startCheck(projectId: string) {
     const check = this.checks[projectId]
@@ -670,10 +671,30 @@ export class MockFactoryApi implements FactoryApi {
     const now = this.now()
     this.checks[projectId] = {
       ...this.checkView(projectId), status: 'running', verdict: null, stale: false, error: null,
-      requestedAt: now, startedAt: now, finishedAt: null,
+      requestedAt: now, startedAt: now, finishedAt: null, items: [], running: CHECK_ORDER[0], checked: [],
     }
     this.emit({ type: 'project_checked', projectId })
-    this.later(() => this.finishCheck(projectId, this.now()))
+    this.advanceCheck(projectId, 0)
+  }
+
+  /** The check finishes the group at `index` after a while and goes on with the next, then ends. */
+  private advanceCheck(projectId: string, index: number) {
+    this.later(() => {
+      const check = this.checks[projectId]
+      const profile = this.profiles[projectId]
+      if (check?.status !== 'running' || !profile) return
+      if (index + 1 >= CHECK_ORDER.length) {
+        this.finishCheck(projectId, this.now())
+        return
+      }
+      const group = CHECK_ORDER[index]!
+      const found = readinessItems(profile, this.fixedItems[projectId] ?? new Set()).filter((i) => i.group === group)
+      this.checks[projectId] = {
+        ...check, items: [...check.items, ...found], running: CHECK_ORDER[index + 1], checked: [...(check.checked ?? []), group],
+      }
+      this.emit({ type: 'project_checked', projectId })
+      this.advanceCheck(projectId, index + 1)
+    }, this.agentDelay / CHECK_ORDER.length)
   }
 
   private finishCheck(projectId: string, at: number) {
@@ -1327,6 +1348,9 @@ export class MockFactoryApi implements FactoryApi {
 }
 
 const DAY_MS = 24 * 60 * 60_000
+/** The groups in the order the API's check parts run them (access, agents, then the gates' part). */
+const CHECK_ORDER: readonly ReadinessGroup[] = ['access', 'agents', 'profile', 'security', 'build', 'gates']
+
 const FACT_PREFIX: Record<string, string> = { 'orders-api': 'MF', 'billing-service': 'MB', 'docs-portal': 'MD' }
 
 /** A learning a step or a human produced, before the curator decides what to do with it. */

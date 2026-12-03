@@ -55,6 +55,22 @@ public sealed class ReadinessEndpointsTests
     }
 
     [Fact]
+    public void A_running_check_shows_what_it_found_so_far_instead_of_the_previous_report()
+    {
+        var previous = new ReadinessItem(ReadinessGroup.Gates, "gate.unit", ReadinessStatus.Failed, "gate_broken");
+        var fetched = new ReadinessItem(ReadinessGroup.Access, "scm.fetch", ReadinessStatus.Ok, "fetched");
+        var progress = new ReadinessProgress(ReadinessGroup.Agents, [ReadinessGroup.Access], [fetched]);
+
+        var running = ReadinessEndpoints.ToDto(4, 3, Check(ProjectCheckStatus.Running, 3, [previous]) with { ProgressJson = ReadinessJson.Write(progress) });
+        var requested = ReadinessEndpoints.ToDto(4, 3, Check(ProjectCheckStatus.Requested, 3, [previous]));
+
+        Assert.Equal(("agents", "scm.fetch"), (running.Running, Assert.Single(running.Items).Key));
+        Assert.Equal(["access"], running.Checked!);
+        Assert.Empty(requested.Items);
+        Assert.Null(requested.Running);
+    }
+
+    [Fact]
     public void A_check_that_could_not_run_fails()
     {
         var dto = ReadinessEndpoints.ToDto(4, 3, Check(ProjectCheckStatus.Failed, 3, error: "fetch failed"));

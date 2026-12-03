@@ -17,6 +17,8 @@ public sealed class AgentReadiness(AgentOptions options, SubscriptionLimits limi
 
     public int Order => 20;
 
+    public ReadinessGroup FirstGroup => ReadinessGroup.Agents;
+
     public async Task<IReadOnlyList<ReadinessItem>> CheckAsync(ReadinessContext context, CancellationToken cancellationToken = default)
     {
         var executors = Executors(context.Profile);
@@ -41,7 +43,7 @@ public sealed class AgentReadiness(AgentOptions options, SubscriptionLimits limi
             var snapshot = await limits.GetAsync(cancellationToken);
             items.Add(snapshot.Claude.Windows.Count > 0
                 ? new ReadinessItem(ReadinessGroup.Agents, "agent.claude.limits", ReadinessStatus.Ok, "limits_read",
-                    new Dictionary<string, string> { ["budget"] = snapshot.Claude.Budget.ToString().ToLowerInvariant() })
+                    new Dictionary<string, string> { ["budget"] = DbValues.LimitStatus.ToDb(snapshot.Claude.Budget.Status) })
                 : new ReadinessItem(ReadinessGroup.Agents, "agent.claude.limits", ReadinessStatus.Warning, "limits_unread"));
         }
 

@@ -45,19 +45,28 @@ public sealed partial class ReadinessRunner(
             var profile = ProfileLoader.FromJson(current.ProfileJson).Profile
                 ?? throw new InvalidOperationException($"Stored profile {current.Version} of project {project.Id} is invalid.");
 
-            commit = await workspaces.ResolveBaseAsync(project.Id, project.RepoUrl, project.DefaultBranch, cancellationToken);
             var items = new List<ReadinessItem>();
+            var progress = new Progress(checks, project.Id, items, logger);
+            var ordered = parts.OrderBy(p => p.Order).ToList();
+            // Fetching and checking out the base is the first part's work as the screen sees it: a slow clone shows there.
+            if (ordered.Count > 0)
+            {
+                await progress.ReportAsync(ordered[0].FirstGroup, [], cancellationToken);
+            }
+            commit = await workspaces.ResolveBaseAsync(project.Id, project.RepoUrl, project.DefaultBranch, cancellationToken);
             await using (await workspaces.LockBaseAsync(project.Id, commit, options.BaselineLockTimeout, cancellationToken))
             {
                 try
                 {
                     var checkout = await workspaces.EnsureBaseAsync(project.Id, project.RepoUrl, commit, cancellationToken);
                     var context = new ReadinessContext(
-                        project, profile, checkout.Path, commit, services.ProjectName(project.Id, "readiness"), await StoredFilesAsync(project.Id, cancellationToken));
-                    foreach (var part in parts.OrderBy(p => p.Order))
+                        project, profile, checkout.Path, commit, services.ProjectName(project.Id, "readiness"), await StoredFilesAsync(project.Id, cancellationToken),
+                        progress.ReportAsync);
+                    foreach (var part in ordered)
                     {
                         try
                         {
+                            await progress.ReportAsync(part.FirstGroup, [], cancellationToken);
                             items.AddRange(await part.CheckAsync(context, cancellationToken));
                         }
                         catch (Exception e) when (e is not OperationCanceledException)
@@ -99,6 +108,37 @@ public sealed partial class ReadinessRunner(
             ? await projectFiles.GetFilesAsync(projectId, version.Version, cancellationToken)
             : ProjectFileTree.Empty;
     }
+
+    /// <summary>
+    /// What the screen sees of a running check: the items of the parts that ended plus what the running part found, the
+    /// group it checks now and the groups it left. Not being able to write it does not stop the check.
+    /// </summary>
+    private sealed class Progress(ProjectCheckRepository checks, long projectId, List<ReadinessItem> ended, ILogger logger)
+    {
+        private readonly List<ReadinessGroup> _checked = [];
+        private ReadinessGroup? _running;
+
+        public async Task ReportAsync(ReadinessGroup group, IReadOnlyList<ReadinessItem> found, CancellationToken cancellationToken)
+        {
+            if (_running is { } previous && previous != group && !_checked.Contains(previous))
+            {
+                _checked.Add(previous);
+            }
+
+            _running = group;
+            try
+            {
+                await checks.ProgressAsync(projectId, ReadinessJson.Write(new ReadinessProgress(group, [.. _checked], [.. ended, .. found])), cancellationToken);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                LogProgressFailed(logger, e, projectId);
+            }
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not record how far the readiness check of project {ProjectId} got")]
+    private static partial void LogProgressFailed(ILogger logger, Exception exception, long projectId);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Checked project {ProjectId}: {Verdict}")]
     private partial void LogChecked(long projectId, ReadinessStatus verdict);
