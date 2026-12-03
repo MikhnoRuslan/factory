@@ -473,8 +473,11 @@ export interface EvalRun {
   id: string
   datasetVersion: string
   startedAt: number
-  /** `failed`: the run could not go on; `cancelled`: a person stopped it. Their cases so far are shown, but neither is ever the baseline. */
-  status: 'running' | 'done' | 'failed' | 'cancelled'
+  /**
+   * `paused`: a person paused it, it goes on when resumed (and holds the place of a new run meanwhile); `failed`: the run
+   * could not go on; `cancelled`: a person stopped it. Their cases so far are shown, but neither is ever the baseline.
+   */
+  status: 'running' | 'paused' | 'done' | 'failed' | 'cancelled'
   config: string
   /** The cases that ended so far; a running run has fewer than {@link total}. */
   cases: EvalCaseResult[]
@@ -482,7 +485,7 @@ export interface EvalRun {
   total?: number
   /** Why the run could not go on. */
   error?: string | null
-  /** The case a running run is on, with its task. */
+  /** The case a running or paused run is on, with its task. */
   current?: { caseId: string; taskId: string } | null
 }
 
@@ -847,8 +850,12 @@ export interface FactoryApi {
 
   listEvalRuns(): Promise<EvalRun[]>
   startEvalRun(): Promise<EvalRun>
-  /** Stops a running run: no further case starts and the task of the case going on is cancelled. */
+  /** Stops a running or paused run: no further case starts and the task of the case going on is cancelled. */
   cancelEvalRun(id: string): Promise<void>
+  /** Pauses a running run: no further case starts and the task of the case going on stops after its current step. */
+  pauseEvalRun(id: string): Promise<void>
+  /** Resumes a paused run from the case it was on. */
+  resumeEvalRun(id: string): Promise<void>
   /** The story of one case of a run: its task's steps and what the measurement saw. */
   getEvalCaseStory(runId: string, caseId: string): Promise<EvalCaseStory>
   getDailyStats(days: number): Promise<DailyStat[]>

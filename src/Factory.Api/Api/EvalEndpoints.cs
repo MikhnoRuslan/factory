@@ -42,6 +42,8 @@ public static class EvalEndpoints
             (await evals.ListAsync(Runs, ct)).Select(ToDto).ToList());
         api.MapPost("/evals", StartAsync);
         api.MapPost("/evals/{id}/cancel", CancelAsync);
+        api.MapPost("/evals/{id}/pause", PauseAsync);
+        api.MapPost("/evals/{id}/resume", ResumeAsync);
         api.MapGet("/evals/{id}/cases/{caseId}", EvalStoryViews.StoryAsync);
     }
 
@@ -54,6 +56,30 @@ public static class EvalEndpoints
         }
 
         throw await evals.StatusAsync(runId, cancellationToken) is null ? ApiException.NotFound("eval_unknown", id) : ApiException.Conflict("eval_not_running");
+    }
+
+    /// <summary>204 once paused; 409 <c>eval_not_running</c> when the run is not running.</summary>
+    private static async Task<IResult> PauseAsync(string id, ClaimsPrincipal user, EvalHarness harness, EvalRepository evals, CancellationToken cancellationToken)
+    {
+        var runId = TaskViews.ParseId(id, "eval_unknown");
+        if (await harness.PauseRunAsync(runId, Access.ActorOf(user), cancellationToken))
+        {
+            return Results.NoContent();
+        }
+
+        throw await evals.StatusAsync(runId, cancellationToken) is null ? ApiException.NotFound("eval_unknown", id) : ApiException.Conflict("eval_not_running");
+    }
+
+    /// <summary>204 once resumed; 409 <c>eval_not_paused</c> when the run is not paused.</summary>
+    private static async Task<IResult> ResumeAsync(string id, EvalHarness harness, EvalRepository evals, CancellationToken cancellationToken)
+    {
+        var runId = TaskViews.ParseId(id, "eval_unknown");
+        if (await harness.ResumeRunAsync(runId, cancellationToken))
+        {
+            return Results.NoContent();
+        }
+
+        throw await evals.StatusAsync(runId, cancellationToken) is null ? ApiException.NotFound("eval_unknown", id) : ApiException.Conflict("eval_not_paused");
     }
 
     private static async Task<IResult> StartAsync(EvalHarness harness, EvalRepository evals, CancellationToken cancellationToken)
@@ -86,7 +112,7 @@ public static class EvalEndpoints
         run.Error,
         run.Cases.Count,
         [.. run.Cases.Where(c => c.Status is EvalCaseStatus.Done or EvalCaseStatus.Error).Select(ToDto)],
-        run.Status == EvalRunStatus.Running && run.Cases.FirstOrDefault(c => c.Status == EvalCaseStatus.Running && c.TaskId is not null) is { } current
+        run.Status is EvalRunStatus.Running or EvalRunStatus.Paused && run.Cases.FirstOrDefault(c => c.Status == EvalCaseStatus.Running && c.TaskId is not null) is { } current
             ? new EvalCurrentCaseDto(current.CaseId, TaskViews.Id(current.TaskId!.Value))
             : null);
 
