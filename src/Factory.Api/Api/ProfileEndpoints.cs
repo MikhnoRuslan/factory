@@ -57,14 +57,18 @@ public static class ProfileEndpoints
     }
 
     /// <summary>Imports the change the repository has; 409 when there is none that can be imported.</summary>
-    private static async Task<IResult> ImportAsync(string id, ProfileRepository profiles, LiveEvents live, CancellationToken cancellationToken)
+    private static async Task<IResult> ImportAsync(
+        string id, ProfileRepository profiles, ProjectCheckRepository checks, LiveEvents live, CancellationToken cancellationToken)
     {
         var (projectId, _, _) = await CurrentAsync(id, profiles, cancellationToken);
         if (await profiles.GetRepoChangeAsync(projectId, cancellationToken) is not { CanImport: true } change
-            || await profiles.ImportRepoChangeAsync(projectId, change.RepoCommit, cancellationToken) is null)
+            || await profiles.ImportRepoChangeAsync(projectId, change.RepoCommit, cancellationToken) is not { } imported)
         {
             throw ApiException.Conflict("invalid_state", new Dictionary<string, object> { ["id"] = id });
         }
+
+        // An imported profile may bring other commands and steps: it is checked again (T-035).
+        await checks.RequestAsync(projectId, imported.Version, cancellationToken);
 
         await live.ProfileUpdatedAsync(projectId, cancellationToken);
         return Results.NoContent();

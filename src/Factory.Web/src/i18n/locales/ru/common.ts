@@ -154,6 +154,8 @@ export const common: Messages<typeof en> = {
     eval_not_running: 'Прогон evals уже закончился',
     eval_unknown: 'Нет прогона evals {{id}}',
     eval_case_unknown: 'В прогоне нет кейса {{id}}',
+    readiness_fix_unknown: 'В последней проверке нет исправления для {{key}}: запустите проверку ещё раз',
+    readiness_fix_invalid: 'С исправлением профиль не проходит проверку: {{errors}}',
     eval_dataset_missing: 'Датасет evals недоступен: {{reason}}',
     fact_unknown: 'Неизвестный факт {{id}}',
     fact_invalid_state: 'Факт {{id}} изменился — обновите страницу',

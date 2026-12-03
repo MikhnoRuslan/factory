@@ -9,6 +9,7 @@ using Factory.Scm.Publishing;
 using Factory.Verification;
 using Factory.Verification.Acceptance;
 using Factory.Verification.Evals;
+using Factory.Verification.Readiness;
 using Factory.Workspace;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
@@ -95,6 +96,9 @@ builder.Services.AddFactoryEvals(
         };
     },
     new EvalWorkerOptions { Enabled = builder.Configuration.GetValue("Factory:Evals:Enabled", true) });
+
+// Readiness check of a project (T-035): the SCM, agent runner and gates add their parts.
+builder.Services.AddFactoryReadiness(new ReadinessWorkerOptions { Enabled = builder.Configuration.GetValue("Factory:Readiness:Enabled", true) });
 
 // Polls only projects whose profile lists github in tasks.sources; webhooks cannot reach a local factory (ADR-0012).
 builder.Services.AddFactoryGitHubIntake(new GitHubIntakeOptions

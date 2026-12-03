@@ -32,6 +32,8 @@ export type ApiErrorCode =
   | 'eval_not_running'
   | 'eval_unknown'
   | 'eval_case_unknown'
+  | 'readiness_fix_unknown'
+  | 'readiness_fix_invalid'
   | 'fact_unknown'
   | 'fact_invalid_state'
   | 'fact_invalid'

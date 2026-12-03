@@ -100,6 +100,7 @@ public static class ScmServiceCollectionExtensions
         services.AddSingleton<IScmProvider, LocalScmProvider>();
         services.AddSingleton<IGitCredentials, ScmGitCredentials>();
         services.AddSingleton<ScmGateway>();
+        services.AddSingleton<Domain.Readiness.IReadinessCheck, ScmReadiness>();
         return services;
     }
 }

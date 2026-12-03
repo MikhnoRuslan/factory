@@ -20,6 +20,7 @@ import type {
   Profile,
   ProfileValidationError,
   Project,
+  ProjectCheck,
   StepKind,
   StepRun,
   StopAction,
@@ -29,6 +30,8 @@ import type {
 import { defaultProfile, seed } from './seed'
 import { memorySeed } from './memorySeed'
 import { evalCaseStory } from './evalStory'
+import { readinessItems } from './readinessSeed'
+import { readinessVerdict } from '../../domain/readiness'
 import { projectNameError } from '../../domain/project'
 import { FACT_MAX, validateMemoryFact, validateProfile } from '../../domain/validation'
 import { FactoryApiError } from '../errors'
@@ -51,6 +54,9 @@ export class MockFactoryApi implements FactoryApi {
   private readonly logs: Record<string, LogLine[]>
   private readonly acceptance: Record<string, AcceptanceReport>
   private readonly profiles: Record<string, Profile>
+  /** The latest readiness check per project (T-035), and the items whose fix was applied. */
+  private readonly checks: Record<string, ProjectCheck> = {}
+  private readonly fixedItems: Record<string, Set<string>> = {}
   private readonly evalRuns: EvalRun[]
   private readonly facts: MemoryFact[]
   private readonly memoryEvents: MemoryEvent[]
@@ -84,6 +90,8 @@ export class MockFactoryApi implements FactoryApi {
     this.acceptance = data.acceptanceReports
     this.profiles = data.profiles
     this.evalRuns = data.evalRuns
+    // Every seeded project was checked an hour ago, against its current profile.
+    for (const project of this.projects) this.finishCheck(project.id, this.now() - 3_600_000)
     const memory = memorySeed(this.now())
     this.facts = memory.facts
     this.memoryEvents = memory.events
@@ -198,6 +206,8 @@ export class MockFactoryApi implements FactoryApi {
     this.projects.push(project)
     this.profiles[id] = profile
     this.emit({ type: 'profile_updated', projectId: id })
+    // A new project is checked at once (T-035).
+    this.startCheck(id)
     return clone(project)
   }
 
@@ -357,10 +367,80 @@ export class MockFactoryApi implements FactoryApi {
     p.repoChange = undefined
     p.version += 1
     this.emit({ type: 'profile_updated', projectId })
+    this.startCheck(projectId)
   }
 
   async exportProfileYaml(projectId: string) {
     return toYaml(await this.getProfile(projectId))
+  }
+
+  // ---------- readiness check (T-035) ----------
+  async getProjectCheck(projectId: string): Promise<ProjectCheck> {
+    this.requireProject(projectId)
+    return clone(this.checkView(projectId))
+  }
+
+  async runProjectCheck(projectId: string): Promise<ProjectCheck> {
+    this.requireProject(projectId)
+    this.startCheck(projectId)
+    return clone(this.checkView(projectId))
+  }
+
+  /** Like the API: the fix becomes a new profile version, and the project is checked again. */
+  async applyReadinessFix(projectId: string, key: string): Promise<ProjectCheck> {
+    this.requireProject(projectId)
+    const profile = this.profiles[projectId]
+    // Only a finished check of this very profile: an older report's fix could undo a newer edit.
+    const check = this.checks[projectId]
+    const usable = check?.status === 'done' && check.profileVersion === profile?.version
+    if (!profile || !usable || !check.items.some((i) => i.key === key && i.fix)) throw new FactoryApiError('readiness_fix_unknown', { key })
+    ;(this.fixedItems[projectId] ??= new Set()).add(key)
+    profile.version += 1
+    this.emit({ type: 'profile_updated', projectId })
+    this.startCheck(projectId)
+    return clone(this.checkView(projectId))
+  }
+
+  /** The stored check with what changed since: the profile's version now, and whether the check is older. */
+  private checkView(projectId: string): ProjectCheck {
+    const currentVersion = this.profiles[projectId]?.version ?? 1
+    const check = this.checks[projectId]
+    if (!check) {
+      return {
+        projectId, status: 'none', verdict: null, stale: false, profileVersion: null, currentVersion, commit: null, error: null,
+        requestedAt: null, startedAt: null, finishedAt: null, items: [],
+      }
+    }
+    const ended = check.status === 'done' || check.status === 'failed'
+    return { ...check, currentVersion, stale: ended && check.profileVersion !== currentVersion }
+  }
+
+  /**
+   * A check already asked for or running is not asked for again: it reads the profile when it finishes. Like the API,
+   * the previous items stay until the new ones replace them.
+   */
+  private startCheck(projectId: string) {
+    const check = this.checks[projectId]
+    if (check && (check.status === 'requested' || check.status === 'running')) return
+    const now = this.now()
+    this.checks[projectId] = {
+      ...this.checkView(projectId), status: 'running', verdict: null, stale: false, error: null,
+      requestedAt: now, startedAt: now, finishedAt: null,
+    }
+    this.emit({ type: 'project_checked', projectId })
+    this.later(() => this.finishCheck(projectId, this.now()))
+  }
+
+  private finishCheck(projectId: string, at: number) {
+    const profile = this.profiles[projectId]
+    if (!profile) return
+    const items = readinessItems(profile, this.fixedItems[projectId] ?? new Set())
+    this.checks[projectId] = {
+      projectId, status: 'done', verdict: readinessVerdict(items), stale: false, profileVersion: profile.version,
+      currentVersion: profile.version, commit: '4f2a9c1e07b3', error: null,
+      requestedAt: at - 240_000, startedAt: at - 240_000, finishedAt: at, items,
+    }
+    this.emit({ type: 'project_checked', projectId })
   }
 
   // ---------- memory (ADR-0018) ----------
