@@ -47,6 +47,7 @@ export type ApiErrorCode =
   | 'file_path_invalid'
   | 'file_content_invalid'
   | 'files_import_empty'
+  | 'files_import_nothing'
   | 'files_archive_invalid'
   | 'files_path_missing'
   | 'files_path_link'

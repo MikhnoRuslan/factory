@@ -159,6 +159,7 @@ export const common = {
     file_path_invalid: '“{{path}}”: the factory keeps files under .factory/ (except factory.yaml), AGENTS.md and CLAUDE.md',
     file_content_invalid: 'The file content could not be read',
     files_import_empty: 'Choose a zip archive or enter a folder on the server',
+    files_import_nothing: 'Nothing to import: no .factory/, .claude/skills/, CLAUDE.md or AGENTS.md there',
     files_archive_invalid: 'Not a zip archive, or larger than the factory stores',
     files_path_missing: 'The server has no folder {{path}}',
     files_path_link: '{{path}} is a link: the import does not follow links',

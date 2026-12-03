@@ -534,6 +534,7 @@ export class MockFactoryApi implements FactoryApi {
     }
     const current = this.filesAt(projectId, input.baseVersion)
     const { files, issues } = selectImport(entries)
+    if (files.length === 0) throw new FactoryApiError('files_import_nothing')
     issues.push(...checkFiles(files))
     // A file with a secret is listed without its diff, so the secret is not shown back.
     const secrets = new Set(issues.filter((i) => i.code === 'secret_found').map((i) => i.path))

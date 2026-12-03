@@ -218,8 +218,9 @@ public static class ProjectFilesImport
     }
 
     /// <summary>
-    /// The files the factory keeps from a folder on the server (a checkout where <c>.factory/</c> was copied by hand).
-    /// Links are skipped: an import must not read files from outside the folder.
+    /// The files the factory keeps from a folder on the server: a checkout's root, or one of the folders taken from it
+    /// (<c>.factory</c>, <c>.claude</c> or <c>.claude/skills</c>), which is read as if it sat at its place in a
+    /// checkout. Links refuse the import: it must not read files from outside the folder.
     /// </summary>
     /// <exception cref="DirectoryNotFoundException">The folder does not exist.</exception>
     public static IReadOnlyList<ImportEntry> FromDirectory(string root)
@@ -228,6 +229,10 @@ public static class ProjectFilesImport
         {
             throw new DirectoryNotFoundException(root);
         }
+
+        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        RefuseLinks(root, root);
+        var prefix = FolderPrefix(root);
 
         var entries = new List<ImportEntry>();
         long total = 0;
@@ -247,11 +252,21 @@ public static class ProjectFilesImport
             }
 
             var executable = !OperatingSystem.IsWindows() && (info.UnixFileMode & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
-            entries.Add(new ImportEntry(Path.GetRelativePath(root, path).Replace('\\', '/'), File.ReadAllBytes(path), executable));
+            entries.Add(new ImportEntry(prefix + Path.GetRelativePath(root, path).Replace('\\', '/'), File.ReadAllBytes(path), executable));
         }
 
-        RefuseLinks(root, root);
-        foreach (var folder in new[] { ".factory", Path.Combine(".claude", "skills") })
+        if (prefix is ".factory/" or ".claude/skills/")
+        {
+            Walk(root);
+            return entries;
+        }
+
+        // A checkout's root takes its folders and rule files; .claude itself takes its skills and its CLAUDE.md.
+        var folders = prefix.Length == 0 ? new[] { ".factory", Path.Combine(".claude", "skills") } : ["skills"];
+        var rules = prefix.Length == 0
+            ? new[] { ProjectFiles.AgentsMd, ProjectFiles.ClaudeMd, Path.Combine(".claude", ProjectFiles.ClaudeMd) }
+            : [ProjectFiles.ClaudeMd];
+        foreach (var folder in folders)
         {
             var full = Path.Combine(root, folder);
             if (Directory.Exists(full))
@@ -261,7 +276,7 @@ public static class ProjectFilesImport
             }
         }
 
-        foreach (var file in new[] { ProjectFiles.AgentsMd, ProjectFiles.ClaudeMd, Path.Combine(".claude", ProjectFiles.ClaudeMd) })
+        foreach (var file in rules)
         {
             var full = Path.Combine(root, file);
             if (File.Exists(full))
@@ -293,6 +308,34 @@ public static class ProjectFilesImport
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Where a folder sits in a checkout, told by its name: <c>.factory/</c>, <c>.claude/</c>, <c>.claude/skills/</c>, or
+    /// the root (empty). A folder with <c>.git</c> is a checkout's root whatever its name.
+    /// </summary>
+    private static string FolderPrefix(string root)
+    {
+        if (Directory.Exists(Path.Combine(root, ".git")) || File.Exists(Path.Combine(root, ".git")))
+        {
+            return "";
+        }
+
+        var name = Path.GetFileName(root);
+        if (string.Equals(name, ".factory", StringComparison.OrdinalIgnoreCase))
+        {
+            return ".factory/";
+        }
+
+        if (string.Equals(name, ".claude", StringComparison.OrdinalIgnoreCase))
+        {
+            return ".claude/";
+        }
+
+        var parent = Path.GetFileName(Path.GetDirectoryName(root) ?? "");
+        return string.Equals(name, "skills", StringComparison.OrdinalIgnoreCase) && string.Equals(parent, ".claude", StringComparison.OrdinalIgnoreCase)
+            ? ".claude/skills/"
+            : "";
     }
 
     /// <summary>Refuses a path when it, or any folder from <paramref name="root"/> down to it, is a link or junction.</summary>
