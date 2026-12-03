@@ -33,6 +33,15 @@ export type ApiErrorCode =
   | 'fact_unknown'
   | 'fact_invalid_state'
   | 'fact_invalid'
+  | 'files_outdated'
+  | 'files_version_unknown'
+  | 'file_unknown'
+  | 'file_path_invalid'
+  | 'file_content_invalid'
+  | 'files_import_empty'
+  | 'files_archive_invalid'
+  | 'files_path_missing'
+  | 'files_source_invalid'
 
 export type ErrorParams = Record<string, string | number>
 

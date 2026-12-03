@@ -17,7 +17,14 @@ using Npgsql;
 namespace Factory.AgentRunner;
 
 /// <summary>Everything a step contract needs to build the agent's task (T-008).</summary>
-public sealed record StepContext(ClaimedStep Claim, FactoryTask Task, Project Project, FactoryProfile Profile, TaskWorkspace Workspace);
+/// <param name="Files">
+/// The project's stored files when it reads them from the factory (T-036); null when they come from the worktree.
+/// </param>
+public sealed record StepContext(
+    ClaimedStep Claim, FactoryTask Task, Project Project, FactoryProfile Profile, TaskWorkspace Workspace, StoredFiles? Files = null);
+
+/// <summary>The version of a project's stored files a step works with.</summary>
+public sealed record StoredFiles(int Version, ProjectFileTree Tree);
 
 /// <summary>The agent's task for one step: the prompt (through stdin) and the JSON Schema of its answer, without <c>$schema</c>.</summary>
 /// <param name="Skills">The step's skills, loaded natively for its session: the factory's own, then the project's.</param>
@@ -84,7 +91,8 @@ public sealed class AgentStepRunner(
     AgentRunRepository runs,
     WorkspaceManager git,
     AgentRunnerOptions options,
-    StepMemory? memory = null)
+    StepMemory? memory = null,
+    ProjectFilesRepository? projectFiles = null)
 {
     private readonly Dictionary<Executor, IAgentBackend> _backends = backends.ToDictionary(b => b.Executor);
 
@@ -112,7 +120,7 @@ public sealed class AgentStepRunner(
                 return await FailAsync(claim, worker, $"no agent backend for {spec.Executor} with model '{spec.Model}'", cancellationToken);
             }
 
-            var context = new StepContext(claim, task, project, profile, prepared.Workspace);
+            var context = new StepContext(claim, task, project, profile, prepared.Workspace, await StoredFilesAsync(claim, task.ProjectId, cancellationToken));
             var invocation = await contracts.BuildAsync(context, cancellationToken);
             if (claim.Step == StepRef.Planning && profile.Steps.Planning.HasSecondPlan)
             {
@@ -120,10 +128,11 @@ public sealed class AgentStepRunner(
             }
 
             var access = WritesCode(claim.Step, profile) ? AgentAccess.Write : AgentAccess.ReadOnly;
-            var rules = Path.Combine(prepared.Workspace.Path, "AGENTS.md");
+            var rules = AgentRules.Prepare(context);
             var request = new AgentRequest(
                 prepared.Workspace.Path, invocation.Prompt, spec.Model, spec.Effort is { } effort ? DbValues.Effort.ToDb(effort) : null,
-                invocation.SchemaJson, access, File.Exists(rules) ? rules : null, Timeout(claim.Step, profile), RawLogPath(claim, ""), invocation.Skills);
+                invocation.SchemaJson, access, rules, Timeout(claim.Step, profile), RawLogPath(claim, ""), invocation.Skills,
+                RulesOutsideRepo: context.Files is not null);
 
             var (result, output) = await RunAgentAsync(backend, claim, request, invocation, lost.Token);
             if (lost.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -322,10 +331,11 @@ public sealed class AgentStepRunner(
         var claim = context.Claim;
         var settings = context.Profile.Steps.Planning;
         var timeout = Timeout(claim.Step, context.Profile);
-        var rules = Path.Combine(context.Workspace.Path, "AGENTS.md");
+        var rules = AgentRules.Prepare(context);
         AgentRequest Request(string model, Effort? effort, StepInvocation from, string suffix) => new(
             context.Workspace.Path, from.Prompt, model, effort is { } e ? DbValues.Effort.ToDb(e) : null, from.SchemaJson, AgentAccess.ReadOnly,
-            File.Exists(rules) ? rules : null, timeout, RawLogPath(claim, suffix), from.Skills);
+            rules, timeout, RawLogPath(claim, suffix), from.Skills, RulesOutsideRepo: context.Files is not null);
+
 
         (PlanAuthor Author, string Model, Effort? Effort)[] authors =
         [
@@ -470,6 +480,25 @@ public sealed class AgentStepRunner(
             ?? throw new InvalidOperationException($"Project {projectId} has no profile version {version}.");
         return ProfileLoader.FromJson(stored.ProfileJson).Profile
             ?? throw new InvalidOperationException($"Stored profile {version} of project {projectId} is invalid.");
+    }
+
+    /// <summary>
+    /// The project's stored files when it reads them from the factory (T-036): the latest version, recorded on the step
+    /// run so runs can be compared. Null (and nothing recorded) when the files come from the repository.
+    /// </summary>
+    private async Task<StoredFiles?> StoredFilesAsync(ClaimedStep claim, long projectId, CancellationToken cancellationToken)
+    {
+        if (projectFiles is null || await projectFiles.GetSourceAsync(projectId, cancellationToken) != FilesSource.Factory)
+        {
+            return null;
+        }
+
+        var version = await projectFiles.GetVersionAsync(projectId, cancellationToken: cancellationToken);
+        var stored = version is null
+            ? new StoredFiles(0, ProjectFileTree.Empty)
+            : new StoredFiles(version.Version, await projectFiles.GetFilesAsync(projectId, version.Version, cancellationToken));
+        await projectFiles.SetStepFilesVersionAsync(claim.StepRunId, stored.Version, cancellationToken);
+        return stored;
     }
 
     /// <summary>Implement, Write tests and agent custom steps change code; the others only read it.</summary>

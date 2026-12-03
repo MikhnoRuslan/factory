@@ -257,8 +257,8 @@ public sealed partial class StepContracts(
 
     /// <summary>
     /// The skills loaded natively for the step (ADR-0014): the factory's built-in ones, then the project's skills bound
-    /// to the step that are in the skill format (a folder with <c>SKILL.md</c>). Other project skills stay files the
-    /// prompt points at.
+    /// to the step that are in the skill format (a folder with <c>SKILL.md</c>), from the worktree or from the factory's
+    /// stored files (T-036). Other project skills stay files the prompt points at.
     /// </summary>
     public static IReadOnlyList<SkillPackage> Skills(StepContext context) =>
         Skills(context, BuiltinSkills.For(context.Claim.Step, context.Claim.Fix is not null));
@@ -266,28 +266,65 @@ public sealed partial class StepContracts(
     private static List<SkillPackage> Skills(StepContext context, IReadOnlyList<SkillPackage> builtin)
     {
         var skills = builtin.ToList();
-        foreach (var folder in ProjectSkillFolders(context).Where(f => File.Exists(Path.Combine(f, "SKILL.md"))))
+        foreach (var (folderName, files) in ProjectSkillPackages(context))
         {
-            // Links are skipped, files and folders alike: a skill must not carry files from outside the worktree.
-            var files = Directory.EnumerateFiles(folder, "*", SkillFiles)
-                .Where(f => new FileInfo(f).Length <= MaxSkillFileBytes)
-                .ToDictionary(f => Path.GetRelativePath(folder, f).Replace('\\', '/'), File.ReadAllText);
-            if (!files.TryGetValue("SKILL.md", out var main))
+            if (!files.TryGetValue("SKILL.md", out var main) || main.IsBinary)
             {
                 continue;
             }
 
             // A project skill named like the factory's keeps both: the project's is the one that wins where they differ.
-            var name = SkillName().Replace(Path.GetFileName(folder).ToLowerInvariant(), "-").Trim('-');
+            var name = SkillName().Replace(folderName.ToLowerInvariant(), "-").Trim('-');
             name = skills.Any(s => s.Name == name) ? $"project-{name}" : name;
             if (name.Length > 0 && skills.All(s => s.Name != name))
             {
-                files["SKILL.md"] = ProjectSkillText(name, main);
+                files["SKILL.md"] = SkillFile.FromText(ProjectSkillText(name, main.Text));
                 skills.Add(new SkillPackage(name, files));
             }
         }
 
         return skills;
+    }
+
+    /// <summary>The project's skill folders bound to the step that have a <c>SKILL.md</c>: folder name and files.</summary>
+    private static IEnumerable<(string FolderName, Dictionary<string, SkillFile> Files)> ProjectSkillPackages(StepContext context)
+    {
+        if (context.Files is { } stored)
+        {
+            foreach (var skill in BoundSkills(context))
+            {
+                var folder = ProjectFiles.FactoryFolder + skill.Path.Trim('/');
+                if (stored.Tree.Get($"{folder}/{ProjectFiles.SkillFile}") is not null)
+                {
+                    yield return (ProjectFiles.SkillName(folder), stored.Tree.Folder(folder)
+                        .ToDictionary(f => f.Key, f => new SkillFile(f.Value.Content, f.Value.Executable), StringComparer.Ordinal));
+                }
+            }
+
+            yield break;
+        }
+
+        foreach (var folder in ProjectSkillFolders(context).Where(f => File.Exists(Path.Combine(f, "SKILL.md"))))
+        {
+            // Links are skipped, files and folders alike: a skill must not carry files from outside the worktree.
+            yield return (Path.GetFileName(folder), Directory.EnumerateFiles(folder, "*", SkillFiles)
+                .Where(f => new FileInfo(f).Length <= MaxSkillFileBytes)
+                .ToDictionary(
+                    f => Path.GetRelativePath(folder, f).Replace('\\', '/'),
+                    f =>
+                    {
+                        var bytes = File.ReadAllBytes(f);
+                        return new SkillFile(bytes, ProjectFiles.IsScript(f, bytes));
+                    },
+                    StringComparer.Ordinal));
+        }
+    }
+
+    private static IEnumerable<SkillBinding> BoundSkills(StepContext context)
+    {
+        var step = context.Claim.Step;
+        var key = step.IsCustom ? step.CustomId! : step.ToKey();
+        return context.Profile.Skills.Where(s => s.Steps.Contains(key));
     }
 
     private const long MaxSkillFileBytes = 256 * 1024;
@@ -381,11 +418,11 @@ public sealed partial class StepContracts(
             }
         }
 
-        var key = step.IsCustom ? step.CustomId! : step.ToKey();
-        var projectFiles = context.Profile.Skills
-            .Where(s => s.Steps.Contains(key) && FactoryPath(context.Workspace, s.Path) is { } path && !File.Exists(Path.Combine(path, "SKILL.md")))
-            .Select(s => $".factory/{s.Path.TrimStart('/')}")
-            .ToList();
+        var projectFiles = context.Files is null
+            ? [.. BoundSkills(context)
+                .Where(s => FactoryPath(context.Workspace, s.Path) is { } path && !File.Exists(Path.Combine(path, "SKILL.md")))
+                .Select(s => $".factory/{s.Path.TrimStart('/')}")]
+            : await WriteStoredSkillFilesAsync(context, cancellationToken);
         if (projectFiles.Count > 0)
         {
             prompt.Append("\n## Project skills\n\nRead these before you start and apply them; where they differ from the skills of this step, the project's win:\n\n");
@@ -437,10 +474,57 @@ public sealed partial class StepContracts(
             file = $"prompts/{step.ToKey()}.md";
         }
 
+        if (context.Files is { } stored)
+        {
+            return ProjectFiles.NormalizePath(ProjectFiles.FactoryFolder + file) is { } storedPath ? stored.Tree.Text(storedPath) : null;
+        }
+
         return FactoryPath(context.Workspace, file) is { } path && File.Exists(path)
             ? await File.ReadAllTextAsync(path, cancellationToken)
             : null;
     }
+
+    /// <summary>Where the stored project skills that are plain files (no <c>SKILL.md</c>) go for the agent to read.</summary>
+    public const string StoredSkillsFolder = WorkspaceManager.RunFolder + "/project";
+
+    /// <summary>
+    /// Stored project skills of the step that are plain files or folders without <c>SKILL.md</c>: written into the run
+    /// folder (never committed) and listed for the prompt by the path the agent reads.
+    /// </summary>
+    private static async Task<List<string>> WriteStoredSkillFilesAsync(StepContext context, CancellationToken cancellationToken)
+    {
+        var tree = context.Files!.Tree;
+        var listed = new List<string>();
+        foreach (var skill in BoundSkills(context))
+        {
+            var relative = skill.Path.Trim('/');
+            if (ProjectFiles.NormalizePath(ProjectFiles.FactoryFolder + relative) is not { } stored
+                || tree.Get($"{stored}/{ProjectFiles.SkillFile}") is not null)
+            {
+                continue;
+            }
+
+            var files = tree.Get(stored) is { } single
+                ? new Dictionary<string, ProjectFile> { [""] = single }
+                : tree.Folder(stored).ToDictionary(f => "/" + f.Key, f => f.Value);
+            if (files.Count == 0)
+            {
+                continue;
+            }
+
+            foreach (var (suffix, file) in files)
+            {
+                var path = Path.Combine(context.Workspace.Path, StoredSkillsFolder, (relative + suffix).Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                await File.WriteAllBytesAsync(path, file.Content, cancellationToken);
+            }
+
+            listed.Add($"{StoredSkillsFolder}/{relative}");
+        }
+
+        return listed;
+    }
+
 
     /// <summary>
     /// A path from the profile inside the worktree's <c>.factory/</c>, or null when it leaves the folder — by

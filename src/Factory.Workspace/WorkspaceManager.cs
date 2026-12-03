@@ -352,11 +352,18 @@ public sealed partial class WorkspaceManager
     /// <summary>The factory's Codex skill folders of a step (T-033): written for one session, never committed.</summary>
     public const string SkillFolders = ".agents/skills/factory-*";
 
+    /// <summary>
+    /// Agent rules the factory stores for a project (T-036), given to Codex for one session as the file it prefers to
+    /// <c>AGENTS.md</c>; never committed.
+    /// </summary>
+    public const string CodexRulesOverride = "AGENTS.override.md";
+
     private static async Task EnsureExcludedAsync(string repository, CancellationToken cancellationToken)
     {
         var exclude = Path.Combine(repository, "info", "exclude");
         var existing = File.Exists(exclude) ? await File.ReadAllLinesAsync(exclude, cancellationToken) : [];
-        var missing = new[] { $"/{RunFolder}/", $"/{SkillFolders}/" }.Where(l => !existing.Contains(l)).ToList();
+        var missing = new[] { $"/{RunFolder}/", $"/{SkillFolders}/", $"/{CodexRulesOverride}" }.Where(l => !existing.Contains(l)).ToList();
+
         if (missing.Count == 0)
         {
             return;

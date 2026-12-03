@@ -79,6 +79,8 @@ export interface StepRun {
   finishedAt?: number
   tokens: number
   verdict?: string
+  /** The version of the project's stored files the step worked with (T-036); absent when it read the repository's. */
+  filesVersion?: number
 }
 
 export type WaitingKind = 'answers' | 'plan_approval' | 'stop' | 'pr_review'
@@ -564,6 +566,130 @@ export interface NewTaskInput {
   description: string
 }
 
+// ---------- files the factory stores for a project (T-036) ----------
+
+/** Where a project's skills, prompts, hooks and agent rules come from; the two never merge. */
+export type FilesSource = 'repo' | 'factory'
+
+/** One immutable version of the stored files. */
+export interface FilesVersion {
+  number: number
+  origin: 'import' | 'ui'
+  createdAt: number
+  files: number
+  bytes: number
+}
+
+export interface FileEntry {
+  /** From the repository root: `.factory/skills/review/SKILL.md`, `AGENTS.md`, `CLAUDE.md`. */
+  path: string
+  size: number
+  executable: boolean
+  binary: boolean
+}
+
+/** A skill folder (one with `SKILL.md`) of the version, and the steps the profile binds it to. */
+export interface FilesSkill {
+  name: string
+  folder: string
+  /** The profile's `skills[].path`, relative to `.factory/`. */
+  profilePath: string
+  steps: string[]
+  files: number
+  bytes: number
+  /** Its front matter has `allowed-tools`, which Codex does not apply. */
+  allowedTools: boolean
+}
+
+export type FileIssueCode =
+  | 'path_invalid'
+  | 'profile_skipped'
+  | 'skill_conflict'
+  | 'rules_duplicate'
+  | 'skill_front_matter'
+  | 'skill_name_missing'
+  | 'skill_description_missing'
+  | 'skill_allowed_tools'
+  | 'skill_link_outside'
+  | 'skill_link_missing'
+  | 'skill_hard_path'
+  | 'skill_arguments'
+  | 'skill_too_many_files'
+  | 'skill_too_large'
+  | 'files_too_large'
+  | 'secret_found'
+
+/** A problem in stored files; blocking ones keep a version from being saved, the others are warnings. */
+export interface FileIssue {
+  path: string
+  code: FileIssueCode
+  blocking: boolean
+  params?: Record<string, string | number>
+  line?: number
+}
+
+export interface ProjectFiles {
+  projectId: ProjectId
+  source: FilesSource
+  /** The profile version skill bindings are saved on top of. */
+  profileVersion: number
+  /** Absent while the factory stores no files for the project. */
+  version?: FilesVersion
+  files: FileEntry[]
+  skills: FilesSkill[]
+  issues: FileIssue[]
+}
+
+/** `text` for text files, `base64` for binary ones. */
+export interface FileContent {
+  path: string
+  version: number
+  executable: boolean
+  binary: boolean
+  text?: string
+  base64?: string
+}
+
+export interface FileChange {
+  path: string
+  change: 'added' | 'removed' | 'modified'
+  /** A unified diff for text files that are not too large. */
+  diff?: string
+}
+
+/** A new or changed file on top of `baseVersion` (0 while there is none), as text or as bytes. */
+export interface SaveFileInput {
+  path: string
+  baseVersion: number
+  text?: string
+  base64?: string
+  executable?: boolean
+}
+
+/** A zip archive (Base64) or a folder on the server; without `apply` it is only previewed. */
+export interface FilesImportInput {
+  baseVersion: number
+  apply: boolean
+  zip?: string
+  serverPath?: string
+}
+
+/** What an import changes and what is wrong with it; `version` when it was applied. */
+export interface FilesImportPreview {
+  changes: FileChange[]
+  issues: FileIssue[]
+  version?: FilesVersion
+}
+
+/** A saved version, or the blocking issues that kept it from being saved. */
+export type FilesSaveResult = { version: FilesVersion; issues?: undefined } | { version?: undefined; issues: FileIssue[] }
+
+export interface SkillStepsInput {
+  folder: string
+  steps: string[]
+  profileVersion: number
+}
+
 export type LiveEvent =
   | { type: 'task_updated'; taskId: TaskId }
   | { type: 'log_line'; taskId: TaskId; line: LogLine }
@@ -580,6 +706,7 @@ export type ValidationCode =
   | 'name_format'
   | 'name_unique'
   | 'unknown_step'
+  | 'human_gate'
   | 'after_outside_stage'
   | 'gate_mandatory'
   | 'prompt_required'
@@ -622,6 +749,23 @@ export interface FactoryApi {
   saveProfile(profile: Profile): Promise<ProfileValidationError[]>
   importProfileFromRepo(projectId: ProjectId): Promise<void>
   exportProfileYaml(projectId: ProjectId): Promise<string>
+
+  /** Files the factory stores for the project (T-036): the current version, or an older one. */
+  getProjectFiles(projectId: ProjectId, version?: number): Promise<ProjectFiles>
+  listFilesVersions(projectId: ProjectId): Promise<FilesVersion[]>
+  /** What a version changed against the one before it. */
+  getFilesChanges(projectId: ProjectId, version: number): Promise<FileChange[]>
+  getFileContent(projectId: ProjectId, path: string, version?: number): Promise<FileContent>
+  saveFile(projectId: ProjectId, input: SaveFileInput): Promise<FilesSaveResult>
+  /** Removes a file, or a folder with all its files (a whole skill). */
+  deleteFile(projectId: ProjectId, path: string, baseVersion: number): Promise<FilesSaveResult>
+  /** Previews or applies an import; an import with blocking issues comes back without `version`. */
+  importFiles(projectId: ProjectId, input: FilesImportInput): Promise<FilesImportPreview>
+  exportFilesZip(projectId: ProjectId, version?: number): Promise<Blob>
+  setFilesSource(projectId: ProjectId, source: FilesSource): Promise<void>
+  /** Binds a skill folder to steps in the profile; no steps unbinds it. Field errors come back as a list. */
+  bindSkillSteps(projectId: ProjectId, input: SkillStepsInput): Promise<ProfileValidationError[]>
+
 
   listMemory(projectId: ProjectId): Promise<MemoryFact[]>
   listMemoryEvents(projectId: ProjectId): Promise<MemoryEvent[]>
