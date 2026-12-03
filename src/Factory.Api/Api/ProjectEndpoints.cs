@@ -10,7 +10,10 @@ using Npgsql;
 
 namespace Factory.Api.Api;
 
-/// <summary>Projects (T-021): list, inspect a repository before connecting it, connect it with its profile (ADR-0009).</summary>
+/// <summary>
+/// Projects (T-021): list, inspect a repository before connecting it, connect it with its profile (ADR-0009), delete it
+/// from the factory (the repository stays as it is).
+/// </summary>
 public static partial class ProjectEndpoints
 {
     private static readonly HashSet<string> Reserved = ["new", "settings"];
@@ -20,7 +23,45 @@ public static partial class ProjectEndpoints
         api.MapGet("/projects", ListAsync);
         api.MapPost("/projects/inspect", InspectAsync);
         api.MapPost("/projects", CreateAsync);
+        api.MapDelete("/projects/{id}", DeleteAsync);
     }
+
+    /// <summary>
+    /// 204 once the project is gone from the factory: its data, then its clone and worktrees on this machine. 409
+    /// <c>project_has_active_tasks</c> while a task is not finished, <c>project_check_running</c> while its readiness check runs.
+    /// </summary>
+    private static async Task<IResult> DeleteAsync(
+        string id, ProjectRepository projects, WorkspaceManager git, LiveEvents live, ILoggerFactory loggers, CancellationToken cancellationToken)
+    {
+        var projectId = TaskViews.ParseId(id, "project_unknown");
+        var deletion = await projects.DeleteAsync(projectId, cancellationToken);
+        switch (deletion.Outcome)
+        {
+            case ProjectDeleteOutcome.NotFound:
+                throw ApiException.NotFound("project_unknown", id);
+            case ProjectDeleteOutcome.ActiveTasks:
+                throw ApiException.Conflict("project_has_active_tasks", new Dictionary<string, object> { ["count"] = deletion.ActiveTasks });
+            case ProjectDeleteOutcome.CheckRunning:
+                throw ApiException.Conflict("project_check_running");
+        }
+
+        // The data is gone already, so a client that leaves does not stop the cleanup. What stays (a worktree still in
+        // use, a file held open on Windows) is removed by WorkspaceJanitor later; ids of later projects never match it.
+        try
+        {
+            await git.RemoveProjectAsync(projectId, CancellationToken.None);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or TimeoutException)
+        {
+            LogFoldersLeft(loggers.CreateLogger(typeof(ProjectEndpoints).FullName!), projectId, e);
+        }
+
+        await live.SendAsync(new LiveEventDto("project_deleted", ProjectId: id), cancellationToken);
+        return Results.NoContent();
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Project {ProjectId} was deleted, but its folders on this machine were not; the janitor retries")]
+    private static partial void LogFoldersLeft(ILogger logger, long projectId, Exception exception);
 
     private static async Task<IReadOnlyList<ProjectDto>> ListAsync(ProjectRepository projects, ProfileRepository profiles, CancellationToken cancellationToken)
     {

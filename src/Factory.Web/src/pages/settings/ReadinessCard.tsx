@@ -53,9 +53,9 @@ export function ReadinessCard({ projectId }: { projectId: string }) {
     setBusy(true)
     try {
       await fn()
-      toast(done)
+      toast.success(done)
     } catch (e) {
-      toast(errorText(e))
+      toast.error(errorText(e))
     } finally {
       setBusy(false)
     }

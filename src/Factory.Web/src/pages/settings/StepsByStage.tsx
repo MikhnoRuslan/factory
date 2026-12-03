@@ -54,7 +54,7 @@ export function StepsByStage({ profile, errorFor, reviewerErrors, update }: { pr
   const remove = (index: number) => {
     const step = profile.customSteps[index]
     update((p) => { p.customSteps.splice(index, 1) })
-    if (step) toast(() => i18n.t('settings.custom.removed', { name: step.name || i18n.t('settings.custom.unnamed') }))
+    if (step) toast.success(() => i18n.t('settings.custom.removed', { name: step.name || i18n.t('settings.custom.unnamed') }))
   }
 
   return (
@@ -71,7 +71,7 @@ export function StepsByStage({ profile, errorFor, reviewerErrors, update }: { pr
             update((p) => { p.customSteps.push(step) })
             stages.expand(step.stage)
             setAdding(false)
-            toast(() => i18n.t('settings.custom.added', { name: step.name, stage: i18n.t(`settings.stages.${step.stage}.title`) }))
+            toast.success(() => i18n.t('settings.custom.added', { name: step.name, stage: i18n.t(`settings.stages.${step.stage}.title`) }))
           }} />
       )}
 

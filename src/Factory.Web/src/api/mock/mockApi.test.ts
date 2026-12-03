@@ -604,3 +604,30 @@ describe('MockFactoryApi: conflicts stay honest (review round 2)', () => {
     expect(saved.evidence).toEqual([{ kind: 'doc', ref: 'docs/caching.md' }, { kind: 'human', ref: 'edited by hand' }])
   })
 })
+
+describe('MockFactoryApi: deleting a project', () => {
+  it('refuses while a task of the project is unfinished', async () => {
+    const a = api()
+    await expect(a.deleteProject('orders-api')).rejects.toMatchObject({ code: 'project_has_active_tasks' })
+    await expect(a.deleteProject('nope')).rejects.toMatchObject({ code: 'project_unknown' })
+  })
+
+  it('removes the project and what the factory keeps about it, then frees its repository', async () => {
+    const a = api()
+    const project = await a.createProject({
+      repoUrl: 'https://github.com/acme/crm', name: 'crm', color: '#1e9bb8', defaultBranch: 'main', profileSource: 'default', mergePolicy: 'pr_only', maxParallel: 1,
+    })
+    await expect(a.deleteProject(project.id)).rejects.toMatchObject({ code: 'project_check_running' })
+    await flush()
+    const events: string[] = []
+    a.subscribe((e) => events.push(e.type))
+
+    await a.deleteProject(project.id)
+
+    expect((await a.listProjects()).map((p) => p.id)).not.toContain('crm')
+    await expect(a.getProfile('crm')).rejects.toMatchObject({ code: 'project_unknown' })
+    expect(events).toContain('project_deleted')
+    expect((await a.inspectRepository('https://github.com/acme/crm')).name).toBe('crm')
+    a.dispose()
+  })
+})

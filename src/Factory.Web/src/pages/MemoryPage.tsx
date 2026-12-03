@@ -93,13 +93,13 @@ export function MemoryPage() {
       a.download = 'memory.md'
       a.click()
       URL.revokeObjectURL(url)
-    } catch (e) { toast(errorText(e)) }
+    } catch (e) { toast.error(errorText(e)) }
   }
   const lint = async () => {
     try {
       const r = await api.lintMemory(id)
-      toast(() => t('memory.lintDone', { checked: r.checked, count: r.flagged }))
-    } catch (e) { toast(errorText(e)) }
+      toast.success(() => t('memory.lintDone', { checked: r.checked, count: r.flagged }))
+    } catch (e) { toast.error(errorText(e)) }
   }
 
   return (
@@ -127,7 +127,7 @@ export function MemoryPage() {
           onSave={async (input) => {
             const fact = await api.addMemoryFact(id, input)
             setAdding(false)
-            toast(() => t('memory.done.added', { id: fact.id }))
+            toast.success(() => t('memory.done.added', { id: fact.id }))
             // Show the new fact where it landed.
             // Open exactly the new fact, wherever pagination would have put it.
             setParams(() => {
@@ -188,8 +188,8 @@ function FactCard({ fact, facts, areas, now, projectId }: { fact: MemoryFact; fa
   const review = async (action: MemoryReviewAction) => {
     try {
       await api.reviewMemoryFact(fact.id, action)
-      toast(() => t(`memory.done.${action}`, { id: fact.id, fact: other }))
-    } catch (e) { toast(errorText(e)) }
+      toast.success(() => t(`memory.done.${action}`, { id: fact.id, fact: other }))
+    } catch (e) { toast.error(errorText(e)) }
   }
 
   if (editing) {
@@ -202,7 +202,7 @@ function FactCard({ fact, facts, areas, now, projectId }: { fact: MemoryFact; fa
         onSave={async (input) => {
           await api.updateMemoryFact(fact.id, input)
           setEditing(false)
-          toast(() => t('memory.done.saved', { id: fact.id }))
+          toast.success(() => t('memory.done.saved', { id: fact.id }))
         }}
       />
     )

@@ -235,6 +235,34 @@ export class MockFactoryApi implements FactoryApi {
     return clone(project)
   }
 
+  /** Like the API: everything the factory keeps about the project goes; refused while a task or the check runs. */
+  async deleteProject(projectId: string): Promise<void> {
+    this.requireProject(projectId)
+    const active = this.tasks.filter((t) => t.projectId === projectId && !['done', 'stopped', 'cancelled'].includes(t.status)).length
+    if (active > 0) throw new FactoryApiError('project_has_active_tasks', { count: active })
+    if (this.checks[projectId]?.status === 'running') throw new FactoryApiError('project_check_running')
+    const removeWhere = <T,>(list: T[], gone: (item: T) => boolean) => {
+      for (let i = list.length - 1; i >= 0; i--) if (gone(list[i]!)) list.splice(i, 1)
+    }
+    for (const task of this.tasks.filter((t) => t.projectId === projectId)) {
+      delete this.logs[task.id]
+      delete this.acceptance[task.id]
+      delete this.receipts[task.id]
+      this.pendingOnResume.delete(task.id)
+    }
+    removeWhere(this.tasks, (t) => t.projectId === projectId)
+    removeWhere(this.facts, (f) => f.projectId === projectId)
+    removeWhere(this.memoryEvents, (e) => e.projectId === projectId)
+    removeWhere(this.projects, (p) => p.id === projectId)
+    delete this.profiles[projectId]
+    delete this.checks[projectId]
+    delete this.fixedItems[projectId]
+    delete this.storedFiles[projectId]
+    delete this.skillBindings[projectId]
+    delete this.curateSeq[projectId]
+    this.emit({ type: 'project_deleted', projectId })
+  }
+
   // ---------- commands ----------
   async createTask(input: NewTaskInput): Promise<Task> {
     if (!this.projects.some((p) => p.id === input.projectId)) throw new FactoryApiError('project_unknown', { id: input.projectId })

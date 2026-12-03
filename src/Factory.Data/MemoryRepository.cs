@@ -74,7 +74,7 @@ public sealed class MemoryRepository(NpgsqlDataSource dataSource)
     /// <summary>Channel of <c>pg_notify</c> sent once per transaction that logged a memory event: <c>{"project_id"}</c>.</summary>
     public const string Channel = "memory";
 
-    private const int LockSpace = 1835363181;
+    internal const int LockSpace = 1835363181;
 
     private const string Columns =
         """

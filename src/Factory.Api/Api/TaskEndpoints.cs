@@ -8,6 +8,7 @@ using Factory.Domain;
 using Factory.Domain.Profiles;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Npgsql;
 
 namespace Factory.Api.Api;
 
@@ -156,7 +157,17 @@ public static class TaskEndpoints
             throw ApiException.Invalid("title_required");
         }
 
-        var (task, _) = await tasks.AddAsync(new NewTask(projectId, TaskSource.Manual, null, input.Title.Trim(), input.Description?.Trim() ?? "", Access.ActorOf(user)), cancellationToken);
+        FactoryTask task;
+        try
+        {
+            (task, _) = await tasks.AddAsync(new NewTask(projectId, TaskSource.Manual, null, input.Title.Trim(), input.Description?.Trim() ?? "", Access.ActorOf(user)), cancellationToken);
+        }
+        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+        {
+            // The project was deleted after the check above.
+            throw ApiException.NotFound("project_unknown", input.ProjectId);
+        }
+
         await engine.AdmitAllAsync(cancellationToken);
         task = await tasks.GetAsync(task.Id, cancellationToken) ?? task;
         return Results.Created($"/api/tasks/{task.Id}", await views.ViewAsync(task, (await queue.LoadAsync(cancellationToken))(task.ProjectId), cancellationToken));

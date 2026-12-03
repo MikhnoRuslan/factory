@@ -210,7 +210,16 @@ button { font: inherit; }
 .chart-tooltip .tt-row { display: flex; justify-content: space-between; gap: 12px; }
 
 /* ---------- Toast ---------- */
-.toast { position: fixed; bottom: 16px; right: 16px; padding: 10px 14px; border-radius: 8px; background: var(--text); color: var(--bg); font-size: 12px; z-index: 50; box-shadow: 0 4px 16px rgba(0,0,0,.2); }
+.toasts { position: fixed; bottom: 16px; right: 16px; z-index: 50; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: min(420px, calc(100vw - 32px)); }
+.toast { display: flex; align-items: flex-start; gap: 10px; padding: 10px 10px 10px 14px; border-radius: 8px; color: #fff; font-size: 12px; line-height: 1.45; box-shadow: 0 4px 16px rgba(0,0,0,.2); }
+.toast.success { background: var(--st-done); }
+.toast.error { background: var(--st-failed); }
+.toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast-close { border: 0; background: none; color: inherit; opacity: .8; font-size: 15px; line-height: 1; padding: 0 2px; cursor: pointer; }
+.toast-close:hover { opacity: 1; }
+.danger-zone { border-color: var(--st-failed-soft); }
+.danger-zone .card-head { color: var(--st-failed); }
+.danger-actions { display: flex; gap: 8px; }
 
 /* ---------- Search popover ---------- */
 .search-input { border: none; background: none; color: var(--text); font: inherit; outline: none; width: 100%; }

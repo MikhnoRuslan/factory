@@ -8,6 +8,15 @@ export const settings = {
   save: 'Save',
   saved: 'Profile saved',
   saveFailed: 'There are errors — the profile was not saved',
+  delete: {
+    title: 'Delete project',
+    description: 'Removes the project from the factory: profile versions, tasks with their logs and reports, memory, stored files and readiness checks. The repository, its branches and pull requests are not touched. Unfinished tasks must be cancelled first.',
+    start: 'Delete project…',
+    confirmLabel: 'Type {{name}} to confirm',
+    cancel: 'Cancel',
+    confirm: 'Delete for good',
+    done: 'Project {{name}} deleted',
+  },
   repoChange: {
     title: 'factory.yaml changed in the repository',
     description: 'The factory profile and the repository file differ.',

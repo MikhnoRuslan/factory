@@ -16,6 +16,7 @@ import { currentSearchParams } from '../hooks/usePagination'
 
 const TABS = ['profile', 'files'] as const
 import { ReadinessCard } from './settings/ReadinessCard'
+import { DeleteProjectCard } from './settings/DeleteProjectCard'
 
 export function ProjectSettingsPage() {
   const { t } = useTranslation()
@@ -66,17 +67,17 @@ export function ProjectSettingsPage() {
       result = await api.saveProfile(submitted)
     } catch (e) {
       // A newer version was saved meanwhile (profile_outdated): the message says to reload; the edits stay.
-      toast(errorText(e))
+      toast.error(errorText(e))
       return
     }
 
     setErrors(result)
     if (result.length === 0) {
-      toast(t('settings.saved'))
+      toast.success(t('settings.saved'))
       // Edits made while the save was in flight are not in it: they stay as the draft.
       setDraft((d) => (d === submitted ? null : d))
     } else {
-      toast(t('settings.saveFailed'))
+      toast.error(t('settings.saveFailed'))
     }
   }
 
@@ -123,7 +124,10 @@ export function ProjectSettingsPage() {
           </div>
           <div className="actions">
             <button className="btn" onClick={() => setShowDiff((v) => !v)}>{showDiff ? t('settings.repoChange.hideDiff') : t('settings.repoChange.showDiff')}</button>
-            <button className="btn primary" onClick={async () => { await api.importProfileFromRepo(id); setDraft(null); setShowDiff(false); toast(t('settings.repoChange.imported')) }}>{t('settings.repoChange.import')}</button>
+            <button className="btn primary" onClick={async () => {
+              try { await api.importProfileFromRepo(id) } catch (e) { toast.error(errorText(e)); return }
+              setDraft(null); setShowDiff(false); toast.success(t('settings.repoChange.imported'))
+            }}>{t('settings.repoChange.import')}</button>
           </div>
         </div>
       )}
@@ -155,6 +159,8 @@ export function ProjectSettingsPage() {
           <MemorySettingsCard projectId={id} settings={current.memory} budgetError={errorFor('memory.budgetTokens')} update={update} />
         </div>
       </div>}
+
+      {tab === 'profile' && <div style={{ marginTop: 12 }}><DeleteProjectCard projectId={id} name={projectName} /></div>}
 
     </main>
   )

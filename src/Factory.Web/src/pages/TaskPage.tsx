@@ -39,7 +39,7 @@ export function TaskPage() {
   const limits = profileQ.data?.thresholds
   const logs = (logsQ.data ?? []).filter((l) => !selectedStep || l.stepId === selectedStep)
   const act = async (fn: () => Promise<void>, message: string) => {
-    try { await fn(); toast(message) } catch (e) { toast(errorText(e)) }
+    try { await fn(); toast.success(message) } catch (e) { toast.error(errorText(e)) }
   }
 
   return (

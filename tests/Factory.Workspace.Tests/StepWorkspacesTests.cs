@@ -151,6 +151,34 @@ public sealed class StepWorkspacesTests(PostgresFixture postgres) : IAsyncLifeti
     }
 
     [Fact]
+    public async Task Deleted_project_keeps_a_worktree_in_use_until_the_janitor_finds_it_free()
+    {
+        var id = await StartedTaskAsync();
+        var claim = (await _broker.ClaimAsync("w1", All, Ct))!;
+        var working = (await _steps.PrepareAsync(claim, "w1", Ct))!;
+        await using (var cancel = _db.CreateCommand($"UPDATE tasks SET status = 'cancelled', outcome = 'cancelled', finished_at = now() WHERE id = {id}"))
+        {
+            await cancel.ExecuteNonQueryAsync(Ct);
+        }
+
+        var projects = new ProjectRepository(_db);
+        Assert.Equal(ProjectDeleteOutcome.Deleted, (await projects.DeleteAsync(_projectId, Ct)).Outcome);
+
+        Assert.False(await _git.Manager.RemoveProjectAsync(_projectId, Ct));
+        Assert.True(Directory.Exists(working.Workspace.Path));
+        Assert.True(Directory.Exists(_git.Manager.RepositoryPath(_projectId)));
+        Assert.Equal([_projectId], _git.Manager.ListProjectFolders());
+
+        await working.DisposeAsync();
+        var janitor = new WorkspaceJanitor(_git.Manager, _tasks, NullLogger<WorkspaceJanitor>.Instance, projects);
+        await janitor.CleanAsync(Ct);
+
+        Assert.False(Directory.Exists(working.Workspace.Path));
+        Assert.False(Directory.Exists(_git.Manager.RepositoryPath(_projectId)));
+        Assert.Empty(_git.Manager.ListProjectFolders());
+    }
+
+    [Fact]
     public async Task Base_commit_stays_the_first_one_stored()
     {
         var id = await StartedTaskAsync();

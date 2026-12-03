@@ -71,6 +71,10 @@ export class HttpFactoryApi implements FactoryApi {
     return this.send<Project>('POST', '/projects', input)
   }
 
+  deleteProject(projectId: ProjectId) {
+    return this.request<void>('DELETE', `/projects/${encodeURIComponent(projectId)}`)
+  }
+
   listTasks() {
     return this.get<Task[]>('/tasks')
   }

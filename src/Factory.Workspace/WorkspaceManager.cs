@@ -288,6 +288,78 @@ public sealed partial class WorkspaceManager
         return true;
     }
 
+    /// <summary>
+    /// Deletes what this machine keeps for a deleted project: its worktrees (tasks and readiness bases) and the factory's
+    /// clone of its repository. The remote repository is not touched. A worktree someone still works in (the agent of a
+    /// cancelled task holds its task lock) stays, and so does the clone it needs: false then, and
+    /// <see cref="WorkspaceJanitor"/> finishes later.
+    /// </summary>
+    public async Task<bool> RemoveProjectAsync(long projectId, CancellationToken cancellationToken = default)
+    {
+        var worktrees = Path.Combine(_root, "worktrees", Id(projectId));
+        var busy = false;
+        if (Directory.Exists(worktrees))
+        {
+            foreach (var directory in Directory.EnumerateDirectories(worktrees))
+            {
+                var name = Path.GetFileName(directory);
+                var task = name.EndsWith(".partial", StringComparison.Ordinal) ? name[..^".partial".Length] : name;
+                if (!long.TryParse(task, NumberStyles.None, CultureInfo.InvariantCulture, out var taskId))
+                {
+                    // A readiness base: the check of a deleted project is not running.
+                    DeleteDirectory(directory);
+                    continue;
+                }
+
+                await using var taskLock = await TryLockAsync($"task-{Id(projectId)}-{Id(taskId)}");
+                if (taskLock is null)
+                {
+                    busy = true;
+                    continue;
+                }
+
+                DeleteDirectory(directory);
+            }
+        }
+
+        if (busy)
+        {
+            return false;
+        }
+
+        await using var repositoryLock = await LockRepositoryAsync(projectId, cancellationToken);
+        DeleteDirectory(worktrees);
+        DeleteDirectory(RepositoryPath(projectId));
+        DeleteDirectory(RepositoryPath(projectId) + ".partial");
+        return true;
+    }
+
+    /// <summary>Projects that have a clone or worktrees on this machine.</summary>
+    public IReadOnlyList<long> ListProjectFolders()
+    {
+        var ids = new SortedSet<long>();
+        foreach (var (folder, suffix) in new[] { ("repos", ".git"), ("repos", ".git.partial"), ("worktrees", "") })
+        {
+            var root = Path.Combine(_root, folder);
+            if (!Directory.Exists(root))
+            {
+                continue;
+            }
+
+            foreach (var directory in Directory.EnumerateDirectories(root))
+            {
+                var name = Path.GetFileName(directory);
+                if (name.EndsWith(suffix, StringComparison.Ordinal)
+                    && long.TryParse(name[..^suffix.Length], NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+                {
+                    ids.Add(id);
+                }
+            }
+        }
+
+        return [.. ids];
+    }
+
     /// <summary>Task ids that have a worktree folder on this machine, by project.</summary>
     public IReadOnlyList<(long ProjectId, long TaskId)> ListWorktrees()
     {
