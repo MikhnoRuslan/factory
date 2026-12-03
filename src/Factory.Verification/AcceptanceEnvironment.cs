@@ -274,12 +274,19 @@ public sealed partial class AcceptanceEnvironment(VerificationOptions options, T
         var value = path.ToString();
         if (outcome.ExitCode == 0 && value.Length > 0)
         {
-            return OperatingSystem.IsWindows() ? "npipe://" + value.Replace('\\', '/') : "unix://" + value;
+            return OperatingSystem.IsWindows() ? PipeUri(value) : "unix://" + value;
         }
 
         LogNoDockerHost(outcome.Stderr.Trim());
         return null;
     }
+
+    /// <summary>
+    /// The Docker endpoint of a Windows named pipe: <c>\\.\pipe\podman-machine-default</c> becomes
+    /// <c>npipe://./pipe/podman-machine-default</c> (PoC-4); with the pipe's leading slashes kept the host is empty
+    /// and Testcontainers refuses it ("The endpoint is not a npipe URI").
+    /// </summary>
+    public static string PipeUri(string pipePath) => "npipe://" + pipePath.Replace('\\', '/').TrimStart('/');
 
     private static void Append(StringBuilder output, string text)
     {

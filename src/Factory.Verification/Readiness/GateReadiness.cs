@@ -188,7 +188,7 @@ public sealed partial class GateReadiness(
 
             if (prepared.Status == PreparationStatus.Ready)
             {
-                results = await gates.RunAsync(workspace, prepared, tests, new GateRun(GatePurpose.Acceptance, context.Commit), cancellationToken);
+                results = await gates.RunAsync(workspace, prepared, tests, new GateRun(GatePurpose.Readiness, context.Commit), cancellationToken);
             }
             else
             {
@@ -201,7 +201,12 @@ public sealed partial class GateReadiness(
             }
         }
 
-        var defaults = AcceptanceGates.Defaults(context.Checkout);
+        var defaults = AcceptanceGates.Defaults(context.Checkout, AcceptanceGates.SplitsIntegration(tests));
+        if (AcceptanceGates.SplitsIntegration(tests) && string.IsNullOrWhiteSpace(tests.Unit.Command) && TestProjectsItem(context.Checkout) is { } split)
+        {
+            items.Add(split);
+        }
+
         var gateSettings = new (GateKind Kind, GateSettings Settings)[]
         {
             (GateKind.Unit, tests.Unit), (GateKind.Integration, tests.Integration), (GateKind.Property, tests.Property),
@@ -254,6 +259,9 @@ public sealed partial class GateReadiness(
         return result.Status switch
         {
             GateStatus.Passed => new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Ok, "gate_passed", parameters),
+            GateStatus.Skipped when kind == GateKind.Mutation => new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Ok, "mutation_not_run", parameters),
+            GateStatus.Failed when kind == GateKind.Lint && result.Failed.All(f => f == AcceptanceGates.ExitCodeFailure) && FormatFindings(command!, result)
+                => LintOnBase(key, parameters, command!, result),
             GateStatus.Skipped => new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Ok, "gate_nothing_to_run", parameters),
             GateStatus.NotConfigured => new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Warning, "no_command", parameters,
                 Fix: kind == GateKind.Unit ? UnitFix(checkout) : null),
@@ -264,6 +272,45 @@ public sealed partial class GateReadiness(
             _ => new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Warning, "gate_fails_on_base",
                 new Dictionary<string, string>(parameters) { ["count"] = result.Failed.Count.ToString(CultureInfo.InvariantCulture) }, result.Output),
         };
+    }
+
+    /// <summary>
+    /// The linter fails on the base commit: an unformatted repository, not a broken gate. A gate on the changed files
+    /// (<c>{changed}</c>) does not blame tasks for it; one on the whole repository would forgive every task, so it gets
+    /// a fix that checks only the changed files where the factory knows how (<c>dotnet format --include</c>).
+    /// </summary>
+    private static ReadinessItem LintOnBase(string key, Dictionary<string, string> parameters, string command, GateResult result)
+    {
+        if (command.Contains(AcceptanceGates.ChangedPlaceholder, StringComparison.Ordinal))
+        {
+            return new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Warning, "lint_fails_on_base", parameters, result.Output);
+        }
+
+        var fix = command.Contains("dotnet format", StringComparison.Ordinal)
+            ? new ReadinessFix("acceptance.tests.lint.command", command.TrimEnd() + " --include " + AcceptanceGates.ChangedPlaceholder)
+            : null;
+        return new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Warning, "lint_fails_on_base_whole", parameters, result.Output, fix);
+    }
+
+    /// <summary>
+    /// The linter failed because it found something, not because it could not run: <c>dotnet format --verify-no-changes</c>
+    /// says so with exit code 2 (other codes are its own errors); for other linters a non-zero exit is all there is.
+    /// </summary>
+    private static bool FormatFindings(string command, GateResult result) =>
+        !command.Contains("dotnet format", StringComparison.Ordinal) || result.ExitCode == 2;
+
+    /// <summary>Which test projects the unit gate leaves to the integration gate, when the repository has any.</summary>
+    public static ReadinessItem? TestProjectsItem(string checkout)
+    {
+        var projects = TestProjects.Find(checkout);
+        if (!projects.Any(p => p.Integration))
+        {
+            return null;
+        }
+
+        string Names(bool integration) => string.Join(", ", projects.Where(p => p.Integration == integration).Select(p => Path.GetFileNameWithoutExtension(p.Path)));
+        return new ReadinessItem(ReadinessGroup.Gates, "tests.projects", ReadinessStatus.Ok, "test_projects_split",
+            new Dictionary<string, string> { ["unit"] = Names(false) is { Length: > 0 } unit ? unit : "—", ["integration"] = Names(true) });
     }
 
     /// <summary>

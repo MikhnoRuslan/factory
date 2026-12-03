@@ -64,6 +64,7 @@ export const readiness: Messages<typeof en> = {
     gate_sca: 'Зависимости (OSV-Scanner)',
     gate_policies: 'Запрещённые пути',
     lint_editorconfig: '.editorconfig',
+    tests_projects: 'Тестовые проекты',
     check: 'Проверка',
   },
   codes: {
@@ -104,6 +105,10 @@ export const readiness: Messages<typeof en> = {
     gate_broken: 'Команда падает без результатов: на ней упадёт каждая задача',
     gate_below_threshold: 'Ниже порога на основной ветке: {{summary}}',
     gate_fails_on_base: 'Падают на основной ветке: {{count}}; задачам они не засчитываются',
+    lint_fails_on_base: 'Основная ветка не проходит линтер: гейт проверяет только файлы, которые меняет задача, поэтому задачам это не засчитывается',
+    lint_fails_on_base_whole: 'Основная ветка не проходит линтер: по всему репозиторию гейт не отличит нарушения задачи от старых',
+    mutation_not_run: 'На основной ветке не запускается: мутирует только строки, которые меняет задача',
+    test_projects_split: 'Unit: {{unit}} · интеграционные: {{integration}}',
     engine_missing: '{{engine}} не работает: сканеры не запустятся',
     image_found: 'Образ {{image}} скачан',
     image_missing: 'Образ {{image}} ещё не скачан: его скачает первое сканирование',

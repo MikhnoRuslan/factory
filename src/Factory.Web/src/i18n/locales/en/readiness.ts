@@ -62,6 +62,7 @@ export const readiness = {
     gate_sca: 'Dependencies (OSV-Scanner)',
     gate_policies: 'Forbidden paths',
     lint_editorconfig: '.editorconfig',
+    tests_projects: 'Test projects',
     check: 'Check',
   },
   codes: {
@@ -102,6 +103,10 @@ export const readiness = {
     gate_broken: 'The command fails without results: every task would fail on it',
     gate_below_threshold: 'Below the threshold on the default branch: {{summary}}',
     gate_fails_on_base: '{{count}} failing on the default branch: tasks are not blamed for them',
+    lint_fails_on_base: 'The default branch does not pass the linter: the gate checks only the files a task changes, so tasks are not blamed for it',
+    lint_fails_on_base_whole: 'The default branch does not pass the linter: on the whole repository the gate cannot tell a task’s violations from the old ones',
+    mutation_not_run: 'Not run on the default branch: it mutates only the lines a task changes',
+    test_projects_split: 'Unit: {{unit}} · integration: {{integration}}',
     engine_missing: '{{engine}} does not run: the scanners cannot start',
     image_found: '{{image}} is pulled',
     image_missing: '{{image}} is not pulled yet: the first scan pulls it',

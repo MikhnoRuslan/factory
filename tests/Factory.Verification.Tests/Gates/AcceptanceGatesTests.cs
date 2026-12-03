@@ -213,8 +213,77 @@ public sealed class AcceptanceGatesTests : IAsyncLifetime
         var defaults = AcceptanceGates.Defaults(_repo.Path);
 
         Assert.Equal("dotnet test Orders.slnx --no-build {filter} --logger trx --results-directory {results} --collect \"Code Coverage;Format=cobertura\"", defaults[GateKind.Unit]);
-        Assert.Equal("dotnet format Orders.slnx --verify-no-changes --no-restore", defaults[GateKind.Lint]);
+        Assert.Equal("dotnet format Orders.slnx --verify-no-changes --no-restore --include {changed}", defaults[GateKind.Lint]);
         Assert.Equal("dotnet stryker --solution Orders.slnx --since:{base} --reporter json --output {results}", defaults[GateKind.Mutation]);
+        Assert.False(defaults.ContainsKey(GateKind.Integration));
+    }
+
+    [Fact]
+    public void Dotnet_solution_with_integration_test_projects_leaves_them_to_the_integration_gate()
+    {
+        Write("Orders.slnx", "<Solution />");
+        Directory.CreateDirectory(Path.Combine(_repo.Path, "tests", "Orders.IntegrationTests"));
+        Write("tests/Orders.IntegrationTests/Orders.IntegrationTests.csproj", "<Project />");
+
+        var defaults = AcceptanceGates.Defaults(_repo.Path);
+
+        Assert.Equal(
+            "dotnet test Orders.slnx --no-build {filter:FullyQualifiedName!~Orders.IntegrationTests.} --logger trx --results-directory {results} --collect \"Code Coverage;Format=cobertura\"",
+            defaults[GateKind.Unit]);
+        Assert.Equal("dotnet test Orders.slnx --no-build {filter:FullyQualifiedName~Orders.IntegrationTests.} --logger trx --results-directory {results}", defaults[GateKind.Integration]);
+
+        // An integration gate that is off or has its own command does not run them: the unit gate keeps them.
+        var kept = AcceptanceGates.Defaults(_repo.Path, splitIntegration: false);
+        Assert.Contains(" {filter} ", kept[GateKind.Unit], StringComparison.Ordinal);
+        Assert.False(kept.ContainsKey(GateKind.Integration));
+        Assert.False(AcceptanceGates.SplitsIntegration(Gates() with { Integration = new IntegrationGateSettings { Command = "dotnet test Smoke.csproj" } }));
+        Assert.False(AcceptanceGates.SplitsIntegration(Gates() with { Integration = new IntegrationGateSettings { Enabled = false } }));
+        Assert.True(AcceptanceGates.SplitsIntegration(Gates()));
+    }
+
+    [Fact]
+    public async Task A_filter_of_the_command_is_kept_and_narrowed_for_the_retry()
+    {
+        var record = Path.Combine(_repo.Root, "filter.txt");
+
+        var result = await RunAsync(Gates(unit: GateRepo.Tool("gate", $"-Failed Export -Record {record}") + " {filter:Category!=Slow}"),
+            new GateRun(GatePurpose.Acceptance, _repo.BaseCommit), GateKind.Unit);
+
+        Assert.Equal(GateStatus.Failed, result.Status);
+        Assert.Equal("(Category!=Slow)&(FullyQualifiedName=T.Export)", (await File.ReadAllTextAsync(record, Ct)).Trim());
+    }
+
+    [Fact]
+    public async Task A_gate_on_the_changed_files_gets_them_skips_the_baseline_and_sees_everything_in_the_readiness_check()
+    {
+        Write("tools/args.ps1", "Set-Content -Path (Join-Path $PSScriptRoot 'args.txt') -Value ($args -join '|')");
+        var args = Path.Combine(_repo.Path, "tools", "args.txt");
+        var lint = Gates(lint: "pwsh -NoProfile -NonInteractive -File tools/args.ps1 {changed}");
+
+        var acceptance = await RunAsync(lint, new GateRun(GatePurpose.Acceptance, _repo.BaseCommit), GateKind.Lint);
+        var changed = (await File.ReadAllTextAsync(args, Ct)).Trim();
+        var readiness = await RunAsync(lint, new GateRun(GatePurpose.Readiness, _repo.BaseCommit), GateKind.Lint);
+        var everything = (await File.ReadAllTextAsync(args, Ct)).Trim();
+        var baseline = await RunAsync(lint, new GateRun(GatePurpose.Baseline, _repo.BaseCommit), GateKind.Lint);
+
+        Assert.Equal((GateStatus.Passed, "src/App/Service.cs|tests/App.Tests/ExportTests.cs"), (acceptance.Status, changed));
+        Assert.Equal((GateStatus.Passed, "**/*"), (readiness.Status, everything));
+        Assert.Equal(GateStatus.Skipped, baseline.Status);
+    }
+
+    [Fact]
+    public async Task Readiness_run_does_not_retry_and_does_not_run_the_mutation_command()
+    {
+        var count = Path.Combine(_repo.Root, "runs.txt");
+        var mutation = new MutationGateSettings { Command = GateRepo.Tool("mutate", "-Killed 7"), MinScore = 50 };
+        var settings = Gates(unit: GateRepo.Tool("gate", $"-Failed Legacy -Count {count}")) with { Mutation = mutation };
+
+        var results = await _repo.Gates.RunAsync(_repo.Workspace, await _repo.PreparedAsync(), settings, new GateRun(GatePurpose.Readiness, _repo.BaseCommit), Ct);
+
+        Assert.Single(File.ReadAllLines(count));
+        Assert.Equal(GateStatus.Failed, results.Single(r => r.Kind == GateKind.Unit).Status);
+        Assert.Equal(GateStatus.Skipped, results.Single(r => r.Kind == GateKind.Mutation).Status);
+        Assert.Empty(Directory.EnumerateFiles(_repo.Path, "mutation-report.json", SearchOption.AllDirectories));
     }
 
     [Fact]
