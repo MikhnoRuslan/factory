@@ -7,6 +7,9 @@ namespace Factory.Data;
 public enum EvalRunStatus
 {
     Running,
+
+    /// <summary>A person paused it: no case goes on until it is resumed; it still holds the place of a new run.</summary>
+    Paused,
     Done,
     Failed,
 
@@ -58,6 +61,9 @@ public sealed record EvalCaseResult
 
     /// <summary>What the measurement saw, as the harness wrote it (JSON); null when there was nothing to say.</summary>
     public string? DetailsJson { get; init; }
+
+    /// <summary>How long the run stood paused while the case's task had not ended: not the case's time.</summary>
+    public int PausedSeconds { get; init; }
 }
 
 public sealed record EvalRun(
@@ -91,7 +97,7 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
     private const long RunLock = 0x4576616C52756EL;
 
     private const string CaseColumns =
-        "id, run_id, case_id, category, expected, status, actual, task_id, hidden_tests_passed, old_tests_passed, gates_passed, must_not_change_kept, tokens, seconds, error, details";
+        "id, run_id, case_id, category, expected, status, actual, task_id, hidden_tests_passed, old_tests_passed, gates_passed, must_not_change_kept, tokens, seconds, error, details, paused_seconds";
 
     /// <summary>Starts a run with its cases pending; null when another run is still going.</summary>
     public async Task<long?> StartAsync(string datasetVersion, string config, IReadOnlyList<EvalCase> cases, CancellationToken cancellationToken = default)
@@ -102,7 +108,7 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
         await using (var insert = new NpgsqlCommand(
             """
             INSERT INTO eval_runs (dataset_version, config) VALUES (@version, @config)
-            ON CONFLICT ((true)) WHERE status = 'running' DO NOTHING
+            ON CONFLICT ((true)) WHERE status IN ('running', 'paused') DO NOTHING
             RETURNING id
             """, connection, transaction))
         {
@@ -201,16 +207,16 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
         await StatusAsync(runId, cancellationToken) == EvalRunStatus.Running;
 
     /// <summary>
-    /// Stops a running run and, in the same transaction, asks for the cancel of the tasks its cases are on: a factory
-    /// stopped right after never leaves such a task going. The unfinished cases stay as they were and are not shown.
-    /// False when the run is not running.
+    /// Stops a running or paused run and, in the same transaction, asks for the cancel of the tasks its cases are on: a
+    /// factory stopped right after never leaves such a task going. The unfinished cases stay as they were and are not
+    /// shown. False when the run is neither running nor paused.
     /// </summary>
     public async Task<bool> CancelAsync(long runId, string actor, CancellationToken cancellationToken = default)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         await using (var stop = new NpgsqlCommand(
-            "UPDATE eval_runs SET status = 'cancelled', finished_at = now() WHERE id = @id AND status = 'running'", connection, transaction))
+            "UPDATE eval_runs SET status = 'cancelled', finished_at = now() WHERE id = @id AND status IN ('running', 'paused')", connection, transaction))
         {
             stop.Parameters.AddWithValue("id", runId);
             if (await stop.ExecuteNonQueryAsync(cancellationToken) == 0)
@@ -236,6 +242,93 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
 
         await transaction.CommitAsync(cancellationToken);
         return true;
+    }
+
+    /// <summary>
+    /// Pauses a running run and, in the same transaction, asks for the pause of the tasks its cases are on: a queued task
+    /// waits, a running one stops after the step it is on; one waiting for the human simulator just waits. False when the
+    /// run is not running.
+    /// </summary>
+    public async Task<bool> PauseAsync(long runId, string actor, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using (var change = new NpgsqlCommand(
+            "UPDATE eval_runs SET status = 'paused', paused_at = now() WHERE id = @id AND status = 'running'", connection, transaction))
+        {
+            change.Parameters.AddWithValue("id", runId);
+            if (await change.ExecuteNonQueryAsync(cancellationToken) == 0)
+            {
+                return false;
+            }
+        }
+
+        // The run's row is taken, so a case that starts its task now waits and then sees the pause (StartCaseAsync), and
+        // the worker's guarded actions (AddIfRunningAsync) either went in before this pause, which then applies after
+        // them, or see the run paused. Every unfinished task gets one: the factory refuses it where there is nothing to
+        // pause (a task waiting for the simulator), and applies it after a resume or an answer still pending.
+        await using (var pause = new NpgsqlCommand(
+            """
+            INSERT INTO human_actions (task_id, kind, actor)
+            SELECT t.id, @kind, @actor FROM tasks t
+            WHERE t.id IN (SELECT task_id FROM eval_case_results WHERE run_id = @id AND status = 'running' AND task_id IS NOT NULL)
+              AND t.status NOT IN ('done', 'stopped', 'cancelled')
+            FOR NO KEY UPDATE OF t
+            """, connection, transaction))
+        {
+            pause.Parameters.AddWithValue("id", runId);
+            pause.Parameters.AddWithValue("kind", DbValues.HumanActionKind.ToDb(Domain.HumanActionKind.Pause));
+            pause.Parameters.AddWithValue("actor", actor);
+            await pause.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+
+    /// <summary>
+    /// Resumes a paused run; the worker then goes on with the case where it was and resumes its task (it brings the
+    /// task in line with the run, so a pause still pending on the task is undone too). False when the run is not paused.
+    /// </summary>
+    public async Task<bool> ResumeAsync(long runId, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            """
+            WITH resumed AS (
+                UPDATE eval_runs r SET status = 'running', paused_at = NULL
+                FROM (SELECT id, paused_at FROM eval_runs WHERE id = @id AND status = 'paused' FOR UPDATE) old
+                WHERE r.id = old.id
+                RETURNING old.paused_at),
+            cases AS (
+                UPDATE eval_case_results c
+                SET paused_seconds = c.paused_seconds + GREATEST(0, extract(epoch FROM now() - resumed.paused_at))::int
+                FROM resumed, tasks t
+                WHERE c.run_id = @id AND c.status = 'running' AND t.id = c.task_id AND t.finished_at IS NULL AND resumed.paused_at IS NOT NULL)
+            SELECT count(*) FROM resumed
+            """);
+        command.Parameters.AddWithValue("id", runId);
+        return (long)(await command.ExecuteScalarAsync(cancellationToken))! > 0;
+    }
+
+    /// <summary>
+    /// Records a human action for a case's task only while the run is running, under its row: a pause committed just
+    /// before is seen (null then, nothing recorded), and one committed after applies after this action.
+    /// </summary>
+    public async Task<long?> AddIfRunningAsync(long runId, long taskId, Domain.HumanActionKind kind, string? payloadJson, string actor, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            """
+            WITH run AS (SELECT id FROM eval_runs WHERE id = @run AND status = 'running' FOR SHARE)
+            INSERT INTO human_actions (task_id, kind, payload, actor)
+            SELECT @task, @kind, @payload, @actor FROM run
+            RETURNING id
+            """);
+        command.Parameters.AddWithValue("run", runId);
+        command.Parameters.AddWithValue("task", taskId);
+        command.Parameters.AddWithValue("kind", DbValues.HumanActionKind.ToDb(kind));
+        command.Parameters.Add(new NpgsqlParameter("payload", NpgsqlDbType.Jsonb) { Value = (object?)payloadJson ?? DBNull.Value });
+        command.Parameters.AddWithValue("actor", actor);
+        return await command.ExecuteScalarAsync(cancellationToken) as long?;
     }
 
     /// <summary>The run's cases that are not finished: a case left running by a stopped factory goes on where it was.</summary>
@@ -311,14 +404,18 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
         return await command.ExecuteScalarAsync(cancellationToken) as string;
     }
 
-    /// <summary>The case runs as this task; false when the run was stopped, and the caller cancels the task.</summary>
-    public async Task<bool> StartCaseAsync(long caseResultId, long taskId, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// The case runs as this task; returns the run's status. The task is recorded while the run is running or paused (a
+    /// stop then cancels it, a resume finds it); the caller pauses it when paused, and cancels it otherwise.
+    /// </summary>
+    public async Task<EvalRunStatus?> StartCaseAsync(long caseResultId, long taskId, CancellationToken cancellationToken = default)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        if (!await RunIsGoingAsync(connection, transaction, caseResultId, cancellationToken))
+        var status = await RunStatusAsync(connection, transaction, caseResultId, cancellationToken);
+        if (status is not (EvalRunStatus.Running or EvalRunStatus.Paused))
         {
-            return false;
+            return status;
         }
 
         await using var command = new NpgsqlCommand(
@@ -327,7 +424,7 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
         command.Parameters.AddWithValue("task", taskId);
         await command.ExecuteNonQueryAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return true;
+        return status;
     }
 
     /// <summary>Records how the case ended; false, and nothing recorded, when the run was stopped meanwhile.</summary>
@@ -368,12 +465,15 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
     /// Whether the case's run is still running, holding its row until the transaction ends: a stop waits for a case
     /// being started or finished, and a case waits for a stop, then sees it.
     /// </summary>
-    private static async Task<bool> RunIsGoingAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, long caseResultId, CancellationToken cancellationToken)
+    private static async Task<bool> RunIsGoingAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, long caseResultId, CancellationToken cancellationToken) =>
+        await RunStatusAsync(connection, transaction, caseResultId, cancellationToken) == EvalRunStatus.Running;
+
+    private static async Task<EvalRunStatus?> RunStatusAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, long caseResultId, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
             "SELECT r.status FROM eval_runs r JOIN eval_case_results c ON c.run_id = r.id WHERE c.id = @id FOR SHARE OF r", connection, transaction);
         command.Parameters.AddWithValue("id", caseResultId);
-        return await command.ExecuteScalarAsync(cancellationToken) is "running";
+        return await command.ExecuteScalarAsync(cancellationToken) is string status ? DbValues.EvalRunStatus.FromDb(status) : null;
     }
 
     public async Task FinishRunAsync(long runId, string? error, CancellationToken cancellationToken = default)
@@ -437,5 +537,6 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
         Seconds = reader.GetInt32(13),
         Error = reader.IsDBNull(14) ? null : reader.GetString(14),
         DetailsJson = reader.IsDBNull(15) ? null : reader.GetString(15),
+        PausedSeconds = reader.GetInt32(16),
     };
 }

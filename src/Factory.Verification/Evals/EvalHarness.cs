@@ -72,6 +72,34 @@ public sealed partial class EvalHarness(
         return true;
     }
 
+    /// <summary>
+    /// Pauses the running run: no further case starts, the task of the case going on is paused (a running step ends
+    /// first), and the simulator stops answering. False when the run is not running.
+    /// </summary>
+    public async Task<bool> PauseRunAsync(long runId, string actor, CancellationToken cancellationToken)
+    {
+        if (!await evals.PauseAsync(runId, actor, cancellationToken))
+        {
+            return false;
+        }
+
+        await engine.ApplyHumanActionsAsync(cancellationToken: cancellationToken);
+        LogRunPaused(runId);
+        return true;
+    }
+
+    /// <summary>Resumes a paused run: the worker picks it up where it was and resumes its task. False when not paused.</summary>
+    public async Task<bool> ResumeRunAsync(long runId, CancellationToken cancellationToken)
+    {
+        if (!await evals.ResumeAsync(runId, cancellationToken))
+        {
+            return false;
+        }
+
+        LogRunResumed(runId);
+        return true;
+    }
+
     /// <summary>Runs the unfinished cases of the running run, if there is one; false when there is nothing to do.</summary>
     public async Task<bool> RunPendingAsync(CancellationToken cancellationToken)
     {
@@ -113,7 +141,8 @@ public sealed partial class EvalHarness(
                 result = Failed($"{e.GetType().Name}: {e.Message}");
             }
 
-            // A person stopped the run: the case it was on is left unfinished, and no other starts.
+            // A person stopped or paused the run: the case it was on is left unfinished, and no other starts. A paused run
+            // goes on with that case when it is resumed.
             if (result is null || !await evals.FinishCaseAsync(row.Id, result, cancellationToken))
             {
                 return true;
@@ -126,7 +155,7 @@ public sealed partial class EvalHarness(
         return true;
     }
 
-    /// <summary>What the case measured; null when the run was stopped meanwhile.</summary>
+    /// <summary>What the case measured; null when the run was stopped or paused meanwhile.</summary>
     private async Task<EvalMeasurement?> RunCaseAsync(long runId, EvalCaseResult row, EvalCaseFolder evalCase, CancellationToken cancellationToken)
     {
         if (!await evals.IsRunningAsync(runId, cancellationToken))
@@ -141,13 +170,13 @@ public sealed partial class EvalHarness(
         }
 
         var noted = row.Actual is { } actual ? new SimulatorMove.Finish(actual, Cancel: false, row.Error) : null;
-        if (await DriveAsync(runId, row.Id, taskId, evalCase.Case, noted, cancellationToken) is not { } driven)
+        if (await DriveAsync(runId, row.Id, taskId, evalCase.Case, noted, row.PausedSeconds, cancellationToken) is not { } driven)
         {
             return null;
         }
 
         var (task, move) = driven;
-        var seconds = (int)Math.Max(0, ((task.FinishedAt ?? DateTimeOffset.UtcNow) - task.CreatedAt).TotalSeconds);
+        var seconds = (int)Math.Max(0, ActiveTime(task, row.PausedSeconds, DateTimeOffset.UtcNow).TotalSeconds);
         var tokens = await evals.TokensAsync(task.Id, cancellationToken);
         var gates = (await reports.ListAsync(task.Id, cancellationToken)).MaxBy(r => r.Id)?.Passed;
         if (move.Actual is not (EvalActual.Pr or EvalActual.Question) || task.Status != FactoryTaskStatus.Done || task.Branch is null)
@@ -230,6 +259,7 @@ public sealed partial class EvalHarness(
         {
             if (existing.TaskId is { } found)
             {
+                // Paused with its run before the case recorded it: DriveAsync resumes it with the run.
                 return await StartCaseAsync(row.Id, found, cancellationToken) ? found : null;
             }
 
@@ -256,17 +286,29 @@ public sealed partial class EvalHarness(
         return task.Id;
     }
 
-    /// <summary>Records the case's task; when the run was stopped meanwhile, cancels the task instead.</summary>
+    /// <summary>
+    /// Records the case's task; when the run was stopped meanwhile, cancels the task instead, and when it was paused,
+    /// pauses it: the case finds it again on resume. A run resumed in between is simply tried again.
+    /// </summary>
     private async Task<bool> StartCaseAsync(long caseResultId, long taskId, CancellationToken cancellationToken)
     {
-        if (await evals.StartCaseAsync(caseResultId, taskId, cancellationToken))
+        switch (await evals.StartCaseAsync(caseResultId, taskId, cancellationToken))
         {
-            return true;
+            case EvalRunStatus.Running:
+                return true;
+            case EvalRunStatus.Paused:
+                // Recorded: a stop cancels it, and a resume finds it (DriveAsync resumes it with the run).
+                await ActAsync(taskId, HumanActionKind.Pause, null, cancellationToken);
+                return false;
+            default:
+                await ActAsync(taskId, HumanActionKind.Cancel, null, cancellationToken);
+                return false;
         }
-
-        await ActAsync(taskId, HumanActionKind.Cancel, null, cancellationToken);
-        return false;
     }
+
+    /// <summary>The task's time from its creation, without the time its run stood paused.</summary>
+    public static TimeSpan ActiveTime(FactoryTask task, int pausedSeconds, DateTimeOffset now) =>
+        (task.FinishedAt ?? now) - task.CreatedAt - TimeSpan.FromSeconds(pausedSeconds);
 
     private async Task<long> CreateProjectAsync(long runId, EvalCaseResult row, string name, EvalCaseFolder evalCase, CancellationToken cancellationToken)
     {
@@ -326,24 +368,47 @@ public sealed partial class EvalHarness(
     /// <summary>
     /// Plays the human until the task ended or the case ran out of time. An outcome that needs the task cancelled is
     /// noted on the case first: a factory restarted after the cancel still knows why the task was cancelled. Null when a
-    /// person stopped the run: the task is cancelled then, if it was still going.
+    /// person stopped the run: the task is cancelled then, if it was still going; or paused it: the task was paused with
+    /// the run and the case goes on when it is resumed.
     /// </summary>
     private async Task<(FactoryTask Task, SimulatorMove.Finish End)?> DriveAsync(
-        long runId, long caseResultId, long taskId, EvalCase evalCase, SimulatorMove.Finish? noted, CancellationToken cancellationToken)
+        long runId, long caseResultId, long taskId, EvalCase evalCase, SimulatorMove.Finish? noted, int pausedSeconds, CancellationToken cancellationToken)
     {
         var acted = new HashSet<(HumanActionKind, long)>();
         while (true)
         {
-            if (!await evals.IsRunningAsync(runId, cancellationToken))
+            var status = await evals.StatusAsync(runId, cancellationToken);
+            if (status is not (EvalRunStatus.Running or EvalRunStatus.Paused))
             {
                 await ActAsync(taskId, HumanActionKind.Cancel, null, cancellationToken);
                 return null;
             }
 
             var task = await tasks.GetAsync(taskId, cancellationToken) ?? throw new InvalidOperationException($"Task {taskId} is gone.");
+
+            // The task follows its run, whatever crossed meanwhile (a pause while an answer was sent, a resume before a
+            // pause was applied): a paused run pauses it and leaves the case for the resume; a running one resumes it.
+            if (status == EvalRunStatus.Paused)
+            {
+                if (task.Status is FactoryTaskStatus.Queued or FactoryTaskStatus.Running && !task.PauseRequested)
+                {
+                    await ActAsync(taskId, HumanActionKind.Pause, null, cancellationToken);
+                }
+
+                return null;
+            }
+
+            if (task.Status == FactoryTaskStatus.Paused || task.PauseRequested)
+            {
+                // Looked at again a moment later: the resume may wait for the Orchestrator, or be undone by a new pause.
+                await ActAsync(taskId, HumanActionKind.Resume, null, cancellationToken, runId);
+                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+                continue;
+            }
+
             var asked = (await tasks.ListEventsAsync(taskId, cancellationToken)).Any(e => e.Kind == AnsweredEvent);
             var move = task.Status == FactoryTaskStatus.Cancelled && noted is not null ? noted : HumanSimulator.Next(evalCase, task, asked);
-            if (move is not SimulatorMove.Finish && DateTimeOffset.UtcNow - task.CreatedAt > options.CaseTimeout)
+            if (move is not SimulatorMove.Finish && ActiveTime(task, pausedSeconds, DateTimeOffset.UtcNow) > options.CaseTimeout)
             {
                 move = new SimulatorMove.Finish(EvalActual.Error, Cancel: true,
                     string.Create(CultureInfo.InvariantCulture, $"The case did not end within {options.CaseTimeout.TotalMinutes:0} min."));
@@ -372,7 +437,7 @@ public sealed partial class EvalHarness(
                     {
                         ["answers"] = new JsonObject([.. answer.Answers.Select(a => KeyValuePair.Create(a.Key, (JsonNode?)a.Value))]),
                         ["step_run_id"] = answer.StepRunId,
-                    }, cancellationToken)) is { } refusedAnswers)
+                    }, cancellationToken, runId)) is { } refusedAnswers)
                     {
                         noted = await RefuseAsync(caseResultId, taskId, HumanActionKind.AnswerQuestions, refusedAnswers, cancellationToken);
                     }
@@ -380,7 +445,7 @@ public sealed partial class EvalHarness(
                     continue;
 
                 case SimulatorMove.Approve approve when acted.Add((HumanActionKind.ApprovePlan, approve.StepRunId)):
-                    if (Refused(await ActAsync(taskId, HumanActionKind.ApprovePlan, new JsonObject { ["step_run_id"] = approve.StepRunId }, cancellationToken))
+                    if (Refused(await ActAsync(taskId, HumanActionKind.ApprovePlan, new JsonObject { ["step_run_id"] = approve.StepRunId }, cancellationToken, runId))
                         is { } refusedPlan)
                     {
                         noted = await RefuseAsync(caseResultId, taskId, HumanActionKind.ApprovePlan, refusedPlan, cancellationToken);
@@ -408,16 +473,34 @@ public sealed partial class EvalHarness(
         return refused;
     }
 
-    /// <summary>Records the action and waits until the factory applied or rejected it; null when it did not within a minute.</summary>
-    private async Task<HumanAction?> ActAsync(long taskId, HumanActionKind kind, JsonObject? payload, CancellationToken cancellationToken)
+    /// <summary>
+    /// Records the action and waits until the factory applied or rejected it; null when it did not within a minute.
+    /// With <paramref name="whileRunning"/> the action is recorded only while that run is running (null otherwise): a
+    /// pause just committed is not undone by an answer or a resume decided before it.
+    /// </summary>
+    private async Task<HumanAction?> ActAsync(long taskId, HumanActionKind kind, JsonObject? payload, CancellationToken cancellationToken, long? whileRunning = null)
     {
-        var action = await actions.AddAsync(taskId, kind, payload?.ToJsonString(), Actor, cancellationToken);
+        long actionId;
+        if (whileRunning is { } runId)
+        {
+            if (await evals.AddIfRunningAsync(runId, taskId, kind, payload?.ToJsonString(), Actor, cancellationToken) is not { } added)
+            {
+                return null;
+            }
+
+            actionId = added;
+        }
+        else
+        {
+            actionId = (await actions.AddAsync(taskId, kind, payload?.ToJsonString(), Actor, cancellationToken)).Id;
+        }
+
         var deadline = DateTimeOffset.UtcNow + TimeSpan.FromMinutes(1);
         while (true)
         {
             // Applied now, as the API does; when the Orchestrator's loop holds the task, it applies the action itself.
             await engine.ApplyHumanActionsAsync(cancellationToken: cancellationToken);
-            var applied = await actions.GetAsync(action.Id, cancellationToken);
+            var applied = await actions.GetAsync(actionId, cancellationToken);
             if (applied is { ConsumedAt: not null } || DateTimeOffset.UtcNow > deadline)
             {
                 return applied is { ConsumedAt: not null } ? applied : null;
@@ -449,6 +532,12 @@ public sealed partial class EvalHarness(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Eval run {RunId} was stopped")]
     private partial void LogRunCancelled(long runId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Eval run {RunId} was paused")]
+    private partial void LogRunPaused(long runId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Eval run {RunId} was resumed")]
+    private partial void LogRunResumed(long runId);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Eval run {RunId}: case {CaseId} runs as task {TaskId}")]
     private partial void LogCaseStarted(long runId, string caseId, long taskId);

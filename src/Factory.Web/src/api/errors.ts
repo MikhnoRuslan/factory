@@ -32,6 +32,7 @@ export type ApiErrorCode =
   | 'round_unknown'
   | 'eval_running'
   | 'eval_not_running'
+  | 'eval_not_paused'
   | 'eval_unknown'
   | 'eval_case_unknown'
   | 'readiness_fix_unknown'

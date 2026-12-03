@@ -51,7 +51,7 @@ export function EvalsPage() {
     setParams(next)
   }
   const [starting, setStarting] = useState(false)
-  const [stopping, setStopping] = useState(false)
+  const [switching, setSwitching] = useState(false)
   const now = useNow(30_000)
 
   // Derived before the early returns: pagination hooks must run on every render.
@@ -64,6 +64,14 @@ export function EvalsPage() {
   // The baseline is the done run before the selected one; a failed run is never a baseline.
   const previous = selected ? doneRuns.find((r) => r.startedAt < selected.startedAt) : undefined
   const running = runs.some((r) => r.status === 'running')
+  // A paused run holds the place of a new one too.
+  const paused = runs.some((r) => r.status === 'paused')
+  /** Pause, resume or stop a run from its row. */
+  const switchRun = async (e: { stopPropagation: () => void }, action: () => Promise<void>, done: string) => {
+    e.stopPropagation()
+    setSwitching(true)
+    try { await action(); toast.success(done) } catch (err) { toast.error(errorText(err)) } finally { setSwitching(false) }
+  }
 
   const sel = selected ? summarize(selected) : undefined
   const prev = previous ? summarize(previous) : undefined
@@ -87,11 +95,11 @@ export function EvalsPage() {
         <h1>{t('evals.title')}</h1>
         <span className="subtitle">{t('evals.subtitle')}</span>
         <div className="actions">
-          <button className="btn primary" disabled={running || starting} onClick={async () => {
+          <button className="btn primary" disabled={running || paused || starting} onClick={async () => {
             setStarting(true)
             try { await api.startEvalRun(); toast.success(t('evals.started')) } catch (e) { toast.error(errorText(e)) } finally { setStarting(false) }
           }}>
-            {running || starting ? t('evals.inProgress') : t('evals.start')}
+            {paused ? t('evals.onPause') : running || starting ? t('evals.inProgress') : t('evals.start')}
           </button>
         </div>
       </div>
@@ -125,15 +133,14 @@ export function EvalsPage() {
                   <td className="muted">{r.config}</td>
                   <td className="num">{r.status === 'done' ? `${Math.round(s.passRate * 100)}%` : r.total ? `${r.cases.length}/${r.total}` : '—'}</td>
                   <td>
-                    {r.status === 'running'
+                    {r.status === 'running' || r.status === 'paused'
                       ? (
                         <span className="row">
-                          <span className="st running" aria-hidden />{t('evals.running')}
-                          <button className="btn ghost" disabled={stopping} onClick={async (e) => {
-                            e.stopPropagation()
-                            setStopping(true)
-                            try { await api.cancelEvalRun(r.id); toast.success(t('evals.stopped')) } catch (err) { toast.error(errorText(err)) } finally { setStopping(false) }
-                          }}>{t('evals.stop')}</button>
+                          <span className={`st ${r.status}`} aria-hidden />{r.status === 'running' ? t('evals.running') : t('evals.paused')}
+                          {r.status === 'running'
+                            ? <button className="btn ghost" disabled={switching} onClick={(e) => switchRun(e, () => api.pauseEvalRun(r.id), t('evals.pausedToast'))}>{t('evals.pause')}</button>
+                            : <button className="btn ghost" disabled={switching} onClick={(e) => switchRun(e, () => api.resumeEvalRun(r.id), t('evals.resumed'))}>{t('evals.resume')}</button>}
+                          <button className="btn ghost" disabled={switching} onClick={(e) => switchRun(e, () => api.cancelEvalRun(r.id), t('evals.stopped'))}>{t('evals.stop')}</button>
                         </span>
                       )
                       : r.status === 'failed'

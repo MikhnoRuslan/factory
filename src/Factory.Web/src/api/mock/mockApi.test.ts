@@ -199,6 +199,31 @@ describe('MockFactoryApi: evals', () => {
     await a.startEvalRun()
     a.dispose()
   })
+
+  it('pauses a run, which holds its place and does not end, then resumes it to the end', async () => {
+    const a = new MockFactoryApi({ live: false, agentDelayMs: 0 })
+    const run = await a.startEvalRun()
+    await a.pauseEvalRun(run.id)
+    await expect(a.pauseEvalRun(run.id)).rejects.toMatchObject({ code: 'eval_not_running' })
+    await expect(a.startEvalRun()).rejects.toMatchObject({ code: 'eval_running' })
+    await flush()
+    expect((await a.listEvalRuns())[0]?.status).toBe('paused')
+
+    await a.resumeEvalRun(run.id)
+    await expect(a.resumeEvalRun(run.id)).rejects.toMatchObject({ code: 'eval_not_paused' })
+    await flush()
+    expect((await a.listEvalRuns())[0]?.status).toBe('done')
+    a.dispose()
+  })
+
+  it('stops a paused run', async () => {
+    const a = new MockFactoryApi({ live: false, agentDelayMs: 1000 })
+    const run = await a.startEvalRun()
+    await a.pauseEvalRun(run.id)
+    await a.cancelEvalRun(run.id)
+    expect((await a.listEvalRuns())[0]?.status).toBe('cancelled')
+    a.dispose()
+  })
 })
 
 describe('MockFactoryApi: regressions from review', () => {

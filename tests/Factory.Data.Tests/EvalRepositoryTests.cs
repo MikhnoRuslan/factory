@@ -86,7 +86,7 @@ public sealed class EvalRepositoryTests(PostgresFixture postgres) : DatabaseTest
         var runId = (await evals.StartAsync("v1", "c", Cases, Ct))!.Value;
         var (_, task) = await EvalTaskAsync(runId);
         var cases = await evals.UnfinishedAsync(runId, Ct);
-        Assert.True(await evals.StartCaseAsync(cases[0].Id, task.Id, Ct));
+        Assert.Equal(EvalRunStatus.Running, await evals.StartCaseAsync(cases[0].Id, task.Id, Ct));
 
         Assert.True(await evals.CancelAsync(runId, "eval", Ct));
 
@@ -100,12 +100,66 @@ public sealed class EvalRepositoryTests(PostgresFixture postgres) : DatabaseTest
 
         // The worker finishing the case or the run afterwards changes nothing, and no case starts.
         Assert.False(await evals.FinishCaseAsync(cases[0].Id, new EvalMeasurement(EvalActual.Error, null, null, null, null, 0, 0), Ct));
-        Assert.False(await evals.StartCaseAsync(cases[1].Id, task.Id, Ct));
+        Assert.Equal(EvalRunStatus.Cancelled, await evals.StartCaseAsync(cases[1].Id, task.Id, Ct));
         await evals.FinishRunAsync(runId, null, Ct);
         var run = Assert.Single(await evals.ListAsync(10, Ct));
         Assert.Equal(EvalRunStatus.Cancelled, run.Status);
         Assert.Equal([EvalCaseStatus.Running, EvalCaseStatus.Pending], run.Cases.Select(c => c.Status));
         Assert.NotNull(await evals.StartAsync("v1", "c", Cases, Ct));
+    }
+
+    [Fact]
+    public async Task A_paused_run_pauses_its_task_starts_no_case_holds_its_place_and_resumes_or_stops()
+    {
+        var evals = new EvalRepository(DataSource);
+        var runId = (await evals.StartAsync("v1", "c", Cases, Ct))!.Value;
+        var (_, task) = await EvalTaskAsync(runId);
+        var cases = await evals.UnfinishedAsync(runId, Ct);
+        Assert.Equal(EvalRunStatus.Running, await evals.StartCaseAsync(cases[0].Id, task.Id, Ct));
+
+        Assert.True(await evals.PauseAsync(runId, "dev", Ct));
+
+        Assert.Equal(EvalRunStatus.Paused, await evals.StatusAsync(runId, Ct));
+        Assert.False(await evals.PauseAsync(runId, "dev", Ct));
+        Assert.Equal([$"{task.Id} pause dev"], await PendingActionsAsync());
+        Assert.Null(await evals.AddIfRunningAsync(runId, task.Id, HumanActionKind.Resume, null, "eval", Ct));
+        Assert.False(await evals.FinishCaseAsync(cases[0].Id, new EvalMeasurement(EvalActual.Error, null, null, null, null, 0, 0), Ct));
+        Assert.Null(await evals.StartAsync("v1", "c", Cases, Ct));
+        Assert.Null(await evals.RunningAsync(Ct));
+
+        // An hour paused: the case's task had not ended, so the hour is not the case's time.
+        await using (var paused = DataSource.CreateCommand(
+            $"UPDATE human_actions SET consumed_at = now(), result = 'applied'; UPDATE tasks SET status = 'paused' WHERE id = {task.Id}; UPDATE eval_runs SET paused_at = now() - interval '1 hour' WHERE id = {runId}"))
+        {
+            await paused.ExecuteNonQueryAsync(Ct);
+        }
+
+        // Resuming flips the run only: the worker resumes the task when it picks the case up again.
+        Assert.True(await evals.ResumeAsync(runId, Ct));
+        Assert.False(await evals.ResumeAsync(runId, Ct));
+        Assert.Equal(EvalRunStatus.Running, await evals.StatusAsync(runId, Ct));
+        Assert.Equal((runId, "v1"), await evals.RunningAsync(Ct));
+        Assert.Empty(await PendingActionsAsync());
+        Assert.InRange((await evals.UnfinishedAsync(runId, Ct))[0].PausedSeconds, 3600, 3660);
+        Assert.NotNull(await evals.AddIfRunningAsync(runId, task.Id, HumanActionKind.Resume, null, "eval", Ct));
+
+        Assert.True(await evals.PauseAsync(runId, "dev", Ct));
+        Assert.True(await evals.CancelAsync(runId, "dev", Ct));
+        Assert.Equal(EvalRunStatus.Cancelled, await evals.StatusAsync(runId, Ct));
+        Assert.NotNull(await evals.StartAsync("v1", "c", Cases, Ct));
+    }
+
+    private async Task<List<string>> PendingActionsAsync()
+    {
+        await using var command = DataSource.CreateCommand("SELECT task_id || ' ' || kind || ' ' || actor FROM human_actions WHERE consumed_at IS NULL ORDER BY id");
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        var result = new List<string>();
+        while (await reader.ReadAsync(Ct))
+        {
+            result.Add(reader.GetString(0));
+        }
+
+        return result;
     }
 
     [Fact]

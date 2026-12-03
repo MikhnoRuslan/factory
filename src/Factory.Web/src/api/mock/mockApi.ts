@@ -805,7 +805,7 @@ export class MockFactoryApi implements FactoryApi {
 
   // ---------- evals ----------
   async startEvalRun(): Promise<EvalRun> {
-    if (this.evalRuns.some((r) => r.status === 'running')) throw new FactoryApiError('eval_running')
+    if (this.evalRuns.some((r) => r.status === 'running' || r.status === 'paused')) throw new FactoryApiError('eval_running')
     const prev = this.evalRuns.find((r) => r.status === 'done')
     const run: EvalRun = {
       id: `run-${this.evalRuns.length + 1}`,
@@ -818,13 +818,23 @@ export class MockFactoryApi implements FactoryApi {
     }
     this.evalRuns.unshift(run)
     this.emit({ type: 'eval_updated', runId: run.id })
+    this.finishEvalLater(run)
+    return clone(run)
+  }
+
+  /** The simulated run ends a while later with the previous run's cases, unless it was paused or stopped meanwhile. */
+  private readonly evalTimers = new Map<string, number>()
+
+  private finishEvalLater(run: EvalRun) {
+    const generation = (this.evalTimers.get(run.id) ?? 0) + 1
+    this.evalTimers.set(run.id, generation)
     this.later(() => {
-      if (run.status !== 'running') return
+      if (run.status !== 'running' || this.evalTimers.get(run.id) !== generation) return
+      const prev = this.evalRuns.find((r) => r.status === 'done' && r.startedAt < run.startedAt)
       run.status = 'done'
       run.cases = clone(prev?.cases ?? []).map((c) => ({ ...c, tokens: Math.round(c.tokens * 0.95) }))
       this.emit({ type: 'eval_updated', runId: run.id })
     }, this.agentDelay * 1.5)
-    return clone(run)
   }
 
   async getEvalCaseStory(runId: string, caseId: string) {
@@ -838,9 +848,26 @@ export class MockFactoryApi implements FactoryApi {
   async cancelEvalRun(id: string) {
     const run = this.evalRuns.find((r) => r.id === id)
     if (!run) throw new FactoryApiError('eval_unknown', { id })
-    if (run.status !== 'running') throw new FactoryApiError('eval_not_running')
+    if (run.status !== 'running' && run.status !== 'paused') throw new FactoryApiError('eval_not_running')
     run.status = 'cancelled'
     this.emit({ type: 'eval_updated', runId: run.id })
+  }
+
+  async pauseEvalRun(id: string) {
+    const run = this.evalRuns.find((r) => r.id === id)
+    if (!run) throw new FactoryApiError('eval_unknown', { id })
+    if (run.status !== 'running') throw new FactoryApiError('eval_not_running')
+    run.status = 'paused'
+    this.emit({ type: 'eval_updated', runId: run.id })
+  }
+
+  async resumeEvalRun(id: string) {
+    const run = this.evalRuns.find((r) => r.id === id)
+    if (!run) throw new FactoryApiError('eval_unknown', { id })
+    if (run.status !== 'paused') throw new FactoryApiError('eval_not_paused')
+    run.status = 'running'
+    this.emit({ type: 'eval_updated', runId: run.id })
+    this.finishEvalLater(run)
   }
 
   subscribe(listener: (e: LiveEvent) => void) {
