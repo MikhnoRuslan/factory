@@ -482,6 +482,45 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal((2, rounds[1].GetProperty("commit").GetString()), (task.ChosenRound, task.ResetTo));
     }
 
+    [Fact]
+    public async Task Project_variables_hide_secrets_and_keep_them_when_saved_without_a_value()
+    {
+        var id = (await CreateProjectAsync()).GetProperty("id").GetString();
+        var path = $"/api/projects/{id}/variables";
+
+        var saved = await _client.PutAsJsonAsync(path, new
+        {
+            variables = new object[]
+            {
+                new { name = "ConnectionStrings__Db", value = "Host=db;Password=hunter22", secret = true, forAgents = false },
+                new { name = "Feature__Mode", value = "test", secret = false, forAgents = true },
+            },
+        }, Ct);
+        Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync(Ct));
+        var listed = (await GetJsonAsync(path)).EnumerateArray().ToList();
+        Assert.Equal(JsonValueKind.Null, listed[0].GetProperty("value").ValueKind);
+        Assert.Equal("test", listed[1].GetProperty("value").GetString());
+
+        // A rename without a value keeps the secret; making it visible without a value is refused.
+        var renamed = await _client.PutAsJsonAsync(path, new
+        {
+            variables = new object[] { new { name = "ConnectionStrings__Main", value = (string?)null, secret = true, forAgents = false, previous = "ConnectionStrings__Db" } },
+        }, Ct);
+        Assert.True(renamed.IsSuccessStatusCode, await renamed.Content.ReadAsStringAsync(Ct));
+        var stored = Assert.Single(await Service<ProjectVariableRepository>().ValuesAsync(long.Parse(id!, CultureInfo.InvariantCulture), Ct));
+        Assert.Equal(("ConnectionStrings__Main", "Host=db;Password=hunter22"), (stored.Name, stored.Value));
+
+        var revealed = await _client.PutAsJsonAsync(path, new
+        {
+            variables = new object[] { new { name = "ConnectionStrings__Main", value = (string?)null, secret = false, forAgents = false } },
+        }, Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, revealed.StatusCode);
+        Assert.Equal("variable_value_missing", (await revealed.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("code").GetString());
+
+        var reserved = await _client.PutAsJsonAsync(path, new { variables = new object[] { new { name = "PATH", value = "x", secret = false, forAgents = false } } }, Ct);
+        Assert.Equal("variable_name_reserved", (await reserved.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("code").GetString());
+    }
+
     private async Task<string> CommitRoundAsync(TaskWorkspace workspace, int round)
     {
         var git = Service<WorkspaceManager>();

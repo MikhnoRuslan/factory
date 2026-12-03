@@ -52,6 +52,13 @@ export type ApiErrorCode =
   | 'files_path_link'
   | 'files_import_changed'
   | 'files_source_invalid'
+  | 'variables_invalid'
+  | 'variables_too_many'
+  | 'variable_name_invalid'
+  | 'variable_name_reserved'
+  | 'variable_duplicate'
+  | 'variable_value_invalid'
+  | 'variable_value_missing'
 
 
 export type ErrorParams = Record<string, string | number>

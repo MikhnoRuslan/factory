@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Factory.Domain.Pipeline;
+using Factory.Domain.Variables;
 using Factory.Workspace;
 
 namespace Factory.AgentRunner.Agents;
@@ -124,9 +125,12 @@ public sealed class ClaudeCodeBackend(AgentOptions options) : IAgentBackend
         await using (var raw = RawLog.Open(request.RawLogPath))
         {
             outcome = await ProcessRunner.RunAsync(
-                new ProcessSpec(options.ClaudeCommand, Arguments(request, options), request.WorkDir, request.Prompt, request.Timeout, Environment(options)),
+                new ProcessSpec(options.ClaudeCommand, Arguments(request, options), request.WorkDir, request.Prompt, request.Timeout,
+                    AgentEnvironment.With(Environment(options), request.Variables)),
                 line =>
                 {
+                    // A secret the session was given stays out of the raw log and the live log (T-045).
+                    line = ProjectVariables.Mask(line, request.Secrets);
                     raw.WriteLine(line);
                     parser.OnLine(line);
                 },
@@ -247,9 +251,11 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
 
             await using var raw = RawLog.Open(request.RawLogPath);
             outcome = await ProcessRunner.RunAsync(
-                new ProcessSpec(options.CodexCommand, Arguments(request, options, schemaPath, answerPath), request.WorkDir, request.Prompt, request.Timeout, Environment(options)),
+                new ProcessSpec(options.CodexCommand, Arguments(request, options, schemaPath, answerPath), request.WorkDir, request.Prompt, request.Timeout,
+                    AgentEnvironment.With(Environment(options), request.Variables)),
                 line =>
                 {
+                    line = ProjectVariables.Mask(line, request.Secrets);
                     raw.WriteLine(line);
                     parser.OnLine(line);
                 },
@@ -349,6 +355,26 @@ public static class AgentEnvironment
         variables["MSBUILDDISABLENODEREUSE"] = "1";
         variables["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
         return variables;
+    }
+
+    /// <summary>
+    /// The CLI's environment plus the project's variables open to agents (T-045): the commands the agent runs (tests)
+    /// inherit them. Reserved names never reach here, so they cannot replace the CLI's own settings.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string?> With(IReadOnlyDictionary<string, string?> environment, IReadOnlyDictionary<string, string>? variables)
+    {
+        if (variables is null || variables.Count == 0)
+        {
+            return environment;
+        }
+
+        var merged = new Dictionary<string, string?>(environment);
+        foreach (var (name, value) in variables)
+        {
+            merged[name] = value;
+        }
+
+        return merged;
     }
 }
 

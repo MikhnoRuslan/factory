@@ -26,6 +26,8 @@ import type {
   Profile,
   ProfileValidationError,
   ProjectCheck,
+  ProjectVariable,
+  VariableInput,
   Project,
   ProjectFiles,
   ProjectId,
@@ -233,6 +235,14 @@ export class HttpFactoryApi implements FactoryApi {
   }
 
   /** 202 without a body: the check as it stands is read after it. */
+  async getProjectVariables(projectId: ProjectId) {
+    return this.request<ProjectVariable[]>('GET', `/projects/${encodeURIComponent(projectId)}/variables`)
+  }
+
+  async saveProjectVariables(projectId: ProjectId, variables: VariableInput[]) {
+    return this.request<ProjectVariable[]>('PUT', `/projects/${encodeURIComponent(projectId)}/variables`, { variables })
+  }
+
   async runProjectCheck(projectId: ProjectId) {
     await this.request('POST', `/projects/${encodeURIComponent(projectId)}/check`)
     return this.getProjectCheck(projectId)

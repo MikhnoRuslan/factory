@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Factory.Domain.Profiles;
+using Factory.Domain.Variables;
 using Factory.Workspace;
 
 namespace Factory.Verification.Gates;
@@ -448,7 +449,8 @@ public sealed partial class AcceptanceGates(VerificationOptions options, Accepta
             return Result(GateKind.Mutation, GateStatus.Skipped, command, TimeSpan.Zero, summary);
         }
 
-        var ran = await environment.RunAsync(workspace, "dotnet stryker --help", new Dictionary<string, string?>(prepared.Variables), options.TestTimeout, cancellationToken);
+        var ran = await environment.RunAsync(
+            workspace, "dotnet stryker --help", new Dictionary<string, string?>(prepared.Variables), options.TestTimeout, prepared.Secrets, cancellationToken);
         return ran.Succeeded
             ? Result(GateKind.Mutation, GateStatus.Skipped, command, ran.Duration, summary, ran.Output)
             : new GateResult(GateKind.Mutation, GateStatus.Failed, command, ran.Duration, $"dotnet stryker --help failed (exit code {ran.ExitCode}): is Stryker installed as a dotnet tool?",
@@ -489,11 +491,12 @@ public sealed partial class AcceptanceGates(VerificationOptions options, Accepta
             GateKind.Mutation => options.MutationTimeout,
             _ => options.TestTimeout,
         };
-        var ran = await environment.RunAsync(workspace, expanded, variables, timeout, cancellationToken);
+        var ran = await environment.RunAsync(workspace, expanded, variables, timeout, prepared.Secrets, cancellationToken);
 
         var outcomes = kind == GateKind.Lint ? null : TestResults.Read(results);
-        var failed = outcomes?.Where(o => !o.Passed).Select(o => o.Name).ToList() ?? [];
-        var passed = outcomes?.Where(o => o.Passed).Select(o => o.Name).ToHashSet(StringComparer.Ordinal) ?? [];
+        // Test names reach reports and fixes: a parameterized test may carry a secret in its name.
+        var failed = outcomes?.Where(o => !o.Passed).Select(o => ProjectVariables.Mask(o.Name, prepared.Secrets)).ToList() ?? [];
+        var passed = outcomes?.Where(o => o.Passed).Select(o => ProjectVariables.Mask(o.Name, prepared.Secrets)).ToHashSet(StringComparer.Ordinal) ?? [];
 
         if (ran.TimedOut)
         {

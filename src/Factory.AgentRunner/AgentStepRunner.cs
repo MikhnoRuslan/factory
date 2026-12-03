@@ -10,6 +10,7 @@ using Factory.Domain;
 using Factory.Domain.Limits;
 using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
+using Factory.Domain.Variables;
 using Factory.Workspace;
 using Json.Schema;
 using Npgsql;
@@ -20,8 +21,18 @@ namespace Factory.AgentRunner;
 /// <param name="Files">
 /// The project's stored files when it reads them from the factory (T-036); null when they come from the worktree.
 /// </param>
+/// <param name="Variables">The project's environment variables (T-045); the prompt names them, the session gets those open to agents.</param>
 public sealed record StepContext(
-    ClaimedStep Claim, FactoryTask Task, Project Project, FactoryProfile Profile, TaskWorkspace Workspace, StoredFiles? Files = null);
+    ClaimedStep Claim, FactoryTask Task, Project Project, FactoryProfile Profile, TaskWorkspace Workspace, StoredFiles? Files = null,
+    IReadOnlyList<ProjectVariable>? Variables = null)
+{
+    /// <summary>The variables the agent's session gets: those open to agents.</summary>
+    public IReadOnlyDictionary<string, string> AgentVariables =>
+        (Variables ?? []).Where(v => v.ForAgents).ToDictionary(v => v.Name, v => v.Value, StringComparer.Ordinal);
+
+    /// <summary>Secret values the session was given, masked in its logs.</summary>
+    public IReadOnlyList<string> AgentSecrets => ProjectVariables.SecretValues((Variables ?? []).Where(v => v.ForAgents));
+}
 
 /// <summary>The version of a project's stored files a step works with.</summary>
 public sealed record StoredFiles(int Version, ProjectFileTree Tree);
@@ -92,7 +103,8 @@ public sealed class AgentStepRunner(
     WorkspaceManager git,
     AgentRunnerOptions options,
     StepMemory? memory = null,
-    ProjectFilesRepository? projectFiles = null)
+    ProjectFilesRepository? projectFiles = null,
+    ProjectVariableRepository? projectVariables = null)
 {
     private readonly Dictionary<Executor, IAgentBackend> _backends = backends.ToDictionary(b => b.Executor);
 
@@ -120,7 +132,9 @@ public sealed class AgentStepRunner(
                 return await FailAsync(claim, worker, $"no agent backend for {spec.Executor} with model '{spec.Model}'", cancellationToken);
             }
 
-            var context = new StepContext(claim, task, project, profile, prepared.Workspace, await StoredFilesAsync(claim, task.ProjectId, cancellationToken));
+            var variables = projectVariables is null ? [] : await projectVariables.ValuesAsync(task.ProjectId, cancellationToken);
+            var context = new StepContext(
+                claim, task, project, profile, prepared.Workspace, await StoredFilesAsync(claim, task.ProjectId, cancellationToken), variables);
             var invocation = await contracts.BuildAsync(context, cancellationToken);
             if (claim.Step == StepRef.Planning && profile.Steps.Planning.HasSecondPlan)
             {
@@ -132,7 +146,7 @@ public sealed class AgentStepRunner(
             var request = new AgentRequest(
                 prepared.Workspace.Path, invocation.Prompt, spec.Model, spec.Effort is { } effort ? DbValues.Effort.ToDb(effort) : null,
                 invocation.SchemaJson, access, rules, Timeout(claim.Step, profile), RawLogPath(claim, ""), invocation.Skills,
-                RulesOutsideRepo: context.Files is not null);
+                RulesOutsideRepo: context.Files is not null, Variables: context.AgentVariables, Secrets: context.AgentSecrets);
 
             var (result, output) = await RunAgentAsync(backend, claim, request, invocation, lost.Token);
             if (lost.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

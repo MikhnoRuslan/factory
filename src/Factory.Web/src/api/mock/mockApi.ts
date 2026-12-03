@@ -32,6 +32,8 @@ import type {
   SaveFileInput,
   SkillStepsInput,
   ProjectCheck,
+  ProjectVariable,
+  VariableInput,
   StepKind,
   StepRun,
   StopAction,
@@ -49,6 +51,7 @@ import {
 } from '../../domain/projectFiles'
 import { readinessItems } from './readinessSeed'
 import { readinessVerdict } from '../../domain/readiness'
+import { validateVariables } from '../../domain/variables'
 import { projectNameError } from '../../domain/project'
 import { FACT_MAX, validateMemoryFact, validateProfile } from '../../domain/validation'
 import { FactoryApiError } from '../errors'
@@ -73,6 +76,8 @@ export class MockFactoryApi implements FactoryApi {
   private readonly profiles: Record<string, Profile>
   /** The latest readiness check per project (T-035), and the items whose fix was applied. */
   private readonly checks: Record<string, ProjectCheck> = {}
+  /** Project variables (T-045) with their values; secrets leave only without them. */
+  private readonly variables: Record<string, ProjectVariable[]> = {}
   private readonly fixedItems: Record<string, Set<string>> = {}
   private readonly evalRuns: EvalRun[]
   private readonly facts: MemoryFact[]
@@ -267,6 +272,7 @@ export class MockFactoryApi implements FactoryApi {
     removeWhere(this.projects, (p) => p.id === projectId)
     delete this.profiles[projectId]
     delete this.checks[projectId]
+    delete this.variables[projectId]
     delete this.fixedItems[projectId]
     delete this.storedFiles[projectId]
     delete this.skillBindings[projectId]
@@ -633,6 +639,38 @@ export class MockFactoryApi implements FactoryApi {
   }
 
   /** Like the API: the fix becomes a new profile version, and the project is checked again. */
+  async getProjectVariables(projectId: string): Promise<ProjectVariable[]> {
+    this.requireProject(projectId)
+    return (this.variables[projectId] ?? []).map((v) => ({ ...v, value: v.secret ? null : v.value }))
+  }
+
+  /** Like the API: a null value keeps the stored one; a variable that did not change keeps its time and author. */
+  async saveProjectVariables(projectId: string, input: VariableInput[]): Promise<ProjectVariable[]> {
+    this.requireProject(projectId)
+    const stored = new Map((this.variables[projectId] ?? []).map((v) => [v.name, v]))
+    if (!Array.isArray(input) || input.some((v) => v == null)) throw new FactoryApiError('variables_invalid')
+    const next = input.map((item) => {
+      const name = item.name
+      let value = item.value
+      if (value === null) {
+        const old = stored.get(item.previous ?? name)
+        if (!old || (old.secret && !item.secret)) throw new FactoryApiError('variable_value_missing', { name })
+        value = old.value ?? ''
+      }
+      return { name, value, secret: item.secret, forAgents: item.forAgents }
+    })
+    const problem = validateVariables(next)
+    if (problem) throw new FactoryApiError(problem.code, { name: problem.name })
+    this.variables[projectId] = next
+      .map((v) => {
+        const old = stored.get(v.name)
+        const same = old && old.value === v.value && old.secret === v.secret && old.forAgents === v.forAgents
+        return same ? old : { ...v, updatedAt: Date.now(), updatedBy: 'local' }
+      })
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    return this.getProjectVariables(projectId)
+  }
+
   async applyReadinessFix(projectId: string, key: string): Promise<ProjectCheck> {
     this.requireProject(projectId)
     const profile = this.profiles[projectId]

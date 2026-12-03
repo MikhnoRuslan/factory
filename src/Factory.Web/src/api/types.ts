@@ -776,6 +776,32 @@ export interface ReadinessItem {
 /** `none` before the first check; `failed` when the check itself could not run (`error`). */
 export type ProjectCheckStatus = 'none' | 'requested' | 'running' | 'done' | 'failed'
 
+/**
+ * An environment variable the factory sets for a project's commands (T-045): restore, build, test gates, test services,
+ * and the agents' sessions when `forAgents`. Kept in the factory, never in the repository; a secret comes without
+ * `value` (the API leaves it out, the mock gives null).
+ */
+export interface ProjectVariable {
+  name: string
+  value?: string | null
+  secret: boolean
+  forAgents: boolean
+  updatedAt: number
+  updatedBy: string
+}
+
+/**
+ * A variable to save. A null `value` keeps the stored value of `previous` (the name it had) or of `name`; a secret made
+ * visible needs its value again.
+ */
+export interface VariableInput {
+  name: string
+  value: string | null
+  secret: boolean
+  forAgents: boolean
+  previous?: string
+}
+
 /** A project's latest readiness check; `stale` once the profile changed after it ran. The API leaves out empty fields. */
 export interface ProjectCheck {
   projectId: ProjectId
@@ -869,6 +895,11 @@ export interface FactoryApi {
   setFilesSource(projectId: ProjectId, source: FilesSource): Promise<void>
   /** Binds a skill folder to steps in the profile; no steps unbinds it. Field errors come back as a list. */
   bindSkillSteps(projectId: ProjectId, input: SkillStepsInput): Promise<ProfileValidationError[]>
+
+  /** The project's environment variables (T-045); secrets come without their values. */
+  getProjectVariables(projectId: ProjectId): Promise<ProjectVariable[]>
+  /** Replaces the project's variables with these and returns them as stored. */
+  saveProjectVariables(projectId: ProjectId, variables: VariableInput[]): Promise<ProjectVariable[]>
 
   /** The latest readiness check of the project (T-035). */
   getProjectCheck(projectId: ProjectId): Promise<ProjectCheck>

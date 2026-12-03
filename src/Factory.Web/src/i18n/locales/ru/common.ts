@@ -177,6 +177,13 @@ export const common: Messages<typeof en> = {
     files_import_changed: 'Файлы изменились после предпросмотра: посмотрите импорт заново',
 
     files_source_invalid: 'Неизвестный источник файлов {{source}}',
+    variables_invalid: 'Переменные пришли не списком',
+    variables_too_many: 'У проекта может быть не больше 200 переменных',
+    variable_name_invalid: '«{{name}}»: имя из латинских букв, цифр и «_», не с цифры',
+    variable_name_reserved: '{{name}} задаёт сама фабрика',
+    variable_duplicate: '{{name}} задана дважды (регистр в именах не различается)',
+    variable_value_invalid: 'Значение {{name}} слишком длинное или содержит нулевой символ',
+    variable_value_missing: 'Введите значение {{name}}: секрет не показывается, а чтобы сделать его видимым, нужно ввести значение заново',
 
   },
   validation: {

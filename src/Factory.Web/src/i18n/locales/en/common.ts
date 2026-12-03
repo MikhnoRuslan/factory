@@ -165,6 +165,13 @@ export const common = {
     files_import_changed: 'The files changed since the preview: preview the import again',
 
     files_source_invalid: 'Unknown file source {{source}}',
+    variables_invalid: 'The variables did not come as a list',
+    variables_too_many: 'A project keeps at most 200 variables',
+    variable_name_invalid: '“{{name}}”: a name of Latin letters, digits and “_”, not starting with a digit',
+    variable_name_reserved: '{{name}} is set by the factory itself',
+    variable_duplicate: '{{name}} is there twice (names do not differ by case)',
+    variable_value_invalid: 'The value of {{name}} is too long or has a zero character',
+    variable_value_missing: 'Enter the value of {{name}}: a secret is not shown, and making it visible needs the value again',
   },
   validation: {
     range: 'must be between {{min}} and {{max}}',

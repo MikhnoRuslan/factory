@@ -80,6 +80,7 @@
 | [T-040: Проверка готовности и гейты на большом .NET-репозитории](T-040-readiness-on-large-dotnet-repo.md) |  | T-015, T-016, T-035 | 🟢 done |
 | [T-041: Строгость по риску изменения и доказательства в PR](T-041-risk-tiers-and-pr-evidence.md) |  | T-019, T-017, T-037 | ⚪ todo |
 | [T-042: Уязвимые зависимости .NET встроенной командой](T-042-dotnet-native-sca.md) |  | T-015, T-017, T-035 | ⚪ todo |
+| [T-045: Переменные окружения проекта](T-045-project-environment-variables.md) |  | T-015, T-016, T-035 | 🟢 done |
 
 ## Порядок работ для MVP
 

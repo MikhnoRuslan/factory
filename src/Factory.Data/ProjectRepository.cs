@@ -170,6 +170,7 @@ public sealed class ProjectRepository(NpgsqlDataSource dataSource)
             DELETE FROM tasks WHERE project_id = @id;
             DELETE FROM profile_repo_changes WHERE project_id = @id;
             DELETE FROM project_checks WHERE project_id = @id;
+            DELETE FROM project_variables WHERE project_id = @id;
             DELETE FROM project_files WHERE version_id IN (SELECT id FROM project_file_versions WHERE project_id = @id);
             DELETE FROM project_file_versions WHERE project_id = @id;
             DELETE FROM project_profiles WHERE project_id = @id;

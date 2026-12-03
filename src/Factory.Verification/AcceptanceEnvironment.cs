@@ -1,6 +1,7 @@
 using System.Text;
 using Factory.Data;
 using Factory.Domain.Profiles;
+using Factory.Domain.Variables;
 using Factory.Workspace;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -33,7 +34,7 @@ public enum PreparationStatus
 
 /// <summary>
 /// A worktree ready for the acceptance gates. <see cref="Variables"/> is the environment for the project's test
-/// commands. Disposing stops the test services.
+/// commands; <see cref="Secrets"/> are the values masked in what they print. Disposing stops the test services.
 /// </summary>
 public sealed class PreparedEnvironment(
     PreparationStatus status,
@@ -41,7 +42,9 @@ public sealed class PreparedEnvironment(
     IReadOnlyList<CommandRun> build,
     RunningServices? services,
     string? error,
-    IReadOnlyDictionary<string, string?> variables) : IAsyncDisposable
+    IReadOnlyDictionary<string, string?> variables,
+    IReadOnlyList<string>? secrets = null,
+    IReadOnlyList<string>? projectVariables = null) : IAsyncDisposable
 {
     public PreparationStatus Status { get; } = status;
 
@@ -56,23 +59,43 @@ public sealed class PreparedEnvironment(
 
     public IReadOnlyDictionary<string, string?> Variables { get; } = variables;
 
+    /// <summary>Secret values of the project's variables (T-045), masked in command output.</summary>
+    public IReadOnlyList<string> Secrets { get; } = secrets ?? [];
+
+    /// <summary>Names of the variables the project set in the factory (T-045).</summary>
+    public IReadOnlyList<string> ProjectVariables { get; } = projectVariables ?? [];
+
     public ValueTask DisposeAsync() => Services?.DisposeAsync() ?? ValueTask.CompletedTask;
 }
 
 /// <summary>
 /// Prepares a task's worktree for acceptance (ADR-0011, T-015): restore by the lock files, build, and the profile's
 /// test services as the task's own compose project, started while the build runs. Commands run in the worktree
-/// without the factory's secrets, and with what Testcontainers needs to work on Podman (PoC-4).
+/// without the factory's secrets, with the project's own variables (T-045), and with what Testcontainers needs to work
+/// on Podman (PoC-4).
 /// </summary>
-public sealed partial class AcceptanceEnvironment(VerificationOptions options, TestServices services, ILogger<AcceptanceEnvironment> logger)
+public sealed partial class AcceptanceEnvironment(
+    VerificationOptions options, TestServices services, ILogger<AcceptanceEnvironment> logger, ProjectVariableRepository? projectVariables = null)
 {
     private const int MaxOutputChars = 64_000;
 
     private readonly Lock _dockerHostLock = new();
     private Task<string?>? _dockerHost;
 
-    public async Task<PreparedEnvironment> PrepareAsync(TaskWorkspace workspace, EnvironmentSettings? settings, string composeProject, CancellationToken cancellationToken = default)
+    public Task<PreparedEnvironment> PrepareAsync(TaskWorkspace workspace, EnvironmentSettings? settings, string composeProject, CancellationToken cancellationToken = default) =>
+        PrepareAsync(workspace, settings, composeProject, null, cancellationToken);
+
+    /// <summary>
+    /// The same with the project's variables given (a baseline keys its cache by the very variables it ran with); null
+    /// reads them now.
+    /// </summary>
+    public async Task<PreparedEnvironment> PrepareAsync(
+        TaskWorkspace workspace, EnvironmentSettings? settings, string composeProject, IReadOnlyList<ProjectVariable>? variables,
+        CancellationToken cancellationToken = default)
     {
+        var project = variables ?? (projectVariables is null ? [] : await projectVariables.ValuesAsync(workspace.ProjectId, cancellationToken));
+        var secrets = ProjectVariables.SecretValues(project);
+        IReadOnlyList<string> names = [.. project.Select(v => v.Name)];
         BuildPlan plan;
         try
         {
@@ -80,16 +103,17 @@ public sealed partial class AcceptanceEnvironment(VerificationOptions options, T
         }
         catch (EnvironmentException e)
         {
-            return new PreparedEnvironment(PreparationStatus.NotConfigured, [], [], null, e.Message, await VariablesAsync(null, cancellationToken));
+            return new PreparedEnvironment(
+                PreparationStatus.NotConfigured, [], [], null, e.Message, await VariablesAsync(null, project, cancellationToken), secrets, names);
         }
 
-        var commandVariables = await VariablesAsync(null, cancellationToken);
+        var commandVariables = await VariablesAsync(null, project, cancellationToken);
 
         // Pulling images and starting containers takes about as long as a build (PoC-2): both at once.
         using var stopServices = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         Task<RunningServices>? servicesTask = settings?.Services?.File is null
             ? null
-            : services.StartAsync(workspace, settings.Services, composeProject, stopServices.Token);
+            : services.StartAsync(workspace, settings.Services, composeProject, project.ToDictionary(v => v.Name, v => v.Value), stopServices.Token);
 
         RunningServices? running = null;
         var handedOver = false;
@@ -101,7 +125,7 @@ public sealed partial class AcceptanceEnvironment(VerificationOptions options, T
 
             foreach (var command in plan.Restore)
             {
-                var run = await RunAsync(workspace, command, commandVariables, options.RestoreTimeout, cancellationToken);
+                var run = await RunAsync(workspace, command, commandVariables, options.RestoreTimeout, secrets, cancellationToken);
                 restore.Add(run);
                 if (!run.Succeeded)
                 {
@@ -119,7 +143,7 @@ public sealed partial class AcceptanceEnvironment(VerificationOptions options, T
             {
                 foreach (var command in plan.Build)
                 {
-                    var run = await RunAsync(workspace, command, commandVariables, options.BuildTimeout, cancellationToken);
+                    var run = await RunAsync(workspace, command, commandVariables, options.BuildTimeout, secrets, cancellationToken);
                     build.Add(run);
                     if (!run.Succeeded)
                     {
@@ -137,18 +161,19 @@ public sealed partial class AcceptanceEnvironment(VerificationOptions options, T
                 }
                 catch (EnvironmentException e)
                 {
-                    failure = (PreparationStatus.ServicesFailed, e.Message);
+                    failure = (PreparationStatus.ServicesFailed, ProjectVariables.Mask(e.Message, secrets));
                 }
             }
 
             if (failure is { } failed)
             {
                 LogNotReady(workspace.TaskId, failed.Status, failed.Error);
-                return new PreparedEnvironment(failed.Status, restore, build, null, failed.Error, commandVariables);
+                return new PreparedEnvironment(failed.Status, restore, build, null, failed.Error, commandVariables, secrets, names);
             }
 
             handedOver = true;
-            return new PreparedEnvironment(PreparationStatus.Ready, restore, build, running, null, await VariablesAsync(running, cancellationToken));
+            return new PreparedEnvironment(
+                PreparationStatus.Ready, restore, build, running, null, await VariablesAsync(running, project, cancellationToken), secrets, names);
         }
         finally
         {
@@ -174,7 +199,17 @@ public sealed partial class AcceptanceEnvironment(VerificationOptions options, T
     }
 
     /// <summary>Runs a project command in the worktree through the shell, without the factory's secrets.</summary>
-    public async Task<CommandRun> RunAsync(TaskWorkspace workspace, string command, IReadOnlyDictionary<string, string?> variables, TimeSpan timeout, CancellationToken cancellationToken = default)
+    public Task<CommandRun> RunAsync(
+        TaskWorkspace workspace, string command, IReadOnlyDictionary<string, string?> variables, TimeSpan timeout, CancellationToken cancellationToken = default) =>
+        RunAsync(workspace, command, variables, timeout, null, cancellationToken);
+
+    /// <summary>
+    /// Runs a project command in the worktree through the shell, without the factory's secrets; <paramref name="secrets"/>
+    /// are masked in what it printed.
+    /// </summary>
+    public async Task<CommandRun> RunAsync(
+        TaskWorkspace workspace, string command, IReadOnlyDictionary<string, string?> variables, TimeSpan timeout, IReadOnlyCollection<string>? secrets,
+        CancellationToken cancellationToken = default)
     {
         var output = new StringBuilder();
         var arguments = IsPowerShell
@@ -185,7 +220,8 @@ public sealed partial class AcceptanceEnvironment(VerificationOptions options, T
         var environment = FactorySecrets.Remove(new Dictionary<string, string?>(variables));
         var outcome = await ProcessRunner.RunAsync(
             new ProcessSpec(options.Shell, arguments, workspace.Path, null, timeout, environment),
-            line => Append(output, line),
+            // Masked line by line, before the output is cut to its end: a secret is never split by the cut.
+            line => Append(output, ProjectVariables.Mask(line, secrets)),
             cancellationToken);
         // A cancelled run is not a failed build: the caller stops, it does not send the task to a fix.
         if (outcome.Cancelled)
@@ -195,17 +231,23 @@ public sealed partial class AcceptanceEnvironment(VerificationOptions options, T
 
         if (outcome.Stderr.Length > 0)
         {
-            Append(output, outcome.Stderr);
+            Append(output, ProjectVariables.Mask(outcome.Stderr, secrets));
         }
 
         return new CommandRun(command, outcome.ExitCode, outcome.TimedOut, outcome.Duration, Tail(output));
     }
 
     /// <summary>
-    /// The environment of the project's commands: the factory's secrets removed, the test services' variables, build
-    /// servers that do not outlive the command, and Testcontainers pointed at Podman without Ryuk (PoC-4).
+    /// The environment of the project's commands: the factory's secrets removed, the project's variables (T-045), the
+    /// test services' variables, build servers that do not outlive the command, and Testcontainers pointed at Podman
+    /// without Ryuk (PoC-4). The services' variables win over the project's: they point at the services of this run.
     /// </summary>
-    public async Task<IReadOnlyDictionary<string, string?>> VariablesAsync(RunningServices? running, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyDictionary<string, string?>> VariablesAsync(RunningServices? running, CancellationToken cancellationToken = default) =>
+        VariablesAsync(running, null, cancellationToken);
+
+    /// <summary>The same, with the project's variables.</summary>
+    public async Task<IReadOnlyDictionary<string, string?>> VariablesAsync(
+        RunningServices? running, IReadOnlyList<ProjectVariable>? project, CancellationToken cancellationToken = default)
     {
         var variables = FactorySecrets.Remove([]);
         variables["CI"] = "true";
@@ -222,6 +264,11 @@ public sealed partial class AcceptanceEnvironment(VerificationOptions options, T
         if (!Path.GetFileNameWithoutExtension(options.ContainerCommand).Equals("docker", StringComparison.OrdinalIgnoreCase))
         {
             variables["TESTCONTAINERS_RYUK_DISABLED"] = "true";
+        }
+
+        foreach (var variable in project ?? [])
+        {
+            variables[variable.Name] = variable.Value;
         }
 
         foreach (var (name, value) in running?.Variables ?? new Dictionary<string, string>())
