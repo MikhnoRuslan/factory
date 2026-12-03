@@ -57,7 +57,7 @@ public static partial class ProjectEndpoints
 
     private static async Task<IResult> CreateAsync(
         NewProjectInput input, ProjectRepository projects, ProfileRepository profiles, MemoryRepository memory, WorkspaceManager git,
-        IOptions<FactoryOptions> factory, LiveEvents live, CancellationToken cancellationToken)
+        IOptions<FactoryOptions> factory, LiveEvents live, ProjectCheckRepository checks, CancellationToken cancellationToken)
     {
         var (url, scm, _) = Normalize(input.RepoUrl, factory.Value.Mode == FactoryMode.Local);
         var name = input.Name?.Trim() ?? "";
@@ -139,6 +139,9 @@ public static partial class ProjectEndpoints
         {
             await memory.ImportAsync(created.Id, MemoryMarkdown.Read(markdown), cancellationToken);
         }
+
+        // A new project is checked at once (T-035): the human sees what will not work before the first task.
+        await checks.RequestAsync(created.Id, (await profiles.GetCurrentAsync(created.Id, cancellationToken))?.Version ?? 1, cancellationToken);
 
         // Open pages list the projects: they reload on this event, as on any profile change.
         await live.ProfileUpdatedAsync(created.Id, cancellationToken);

@@ -193,6 +193,25 @@ public sealed partial class GitHubScmProvider(IOptions<GitHubOptions> options, I
             new JsonObject { ["reviewers"] = users, ["team_reviewers"] = teams }, cancellationToken);
     }
 
+    /// <summary>The token's permissions on the repository: pushing a branch and opening a pull request both take <c>push</c>.</summary>
+    public async Task<ScmAccess?> AccessAsync(ScmRepository repository, CancellationToken cancellationToken = default)
+    {
+        var repo = await SendAsync(HttpMethod.Get, Repo(repository), null, cancellationToken);
+        var push = repo?["permissions"]?["push"]?.GetValue<bool>() ?? false;
+        return new ScmAccess(push, push);
+    }
+
+    public async Task<bool?> HasLabelAsync(ScmRepository repository, string label, CancellationToken cancellationToken = default)
+    {
+        var response = await TrySendAsync(HttpMethod.Get, $"{Repo(repository)}/labels/{Uri.EscapeDataString(label)}", null, cancellationToken);
+        return response.Status switch
+        {
+            HttpStatusCode.OK => true,
+            HttpStatusCode.NotFound => false,
+            _ => throw Failure($"GET {Repo(repository)}/labels", response),
+        };
+    }
+
     public async Task<IReadOnlyList<ReviewComment>> ListReviewCommentsAsync(ScmRepository repository, int number, CancellationToken cancellationToken = default)
     {
         var comments = new List<ReviewComment>();

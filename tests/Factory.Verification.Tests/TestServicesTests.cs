@@ -78,7 +78,7 @@ public sealed class TestServicesTests
         var stopped = await compose.Services.RemoveEndedAsync(
             (ids, _) => Task.FromResult<IReadOnlyDictionary<long, FactoryTaskStatus>>(
                 ids.ToDictionary(id => id, id => id == ended.TaskId ? FactoryTaskStatus.Cancelled : FactoryTaskStatus.Running)),
-            Ct);
+            cancellationToken: Ct);
 
         Assert.Equal([endedServices.Project], stopped);
         Assert.Empty(await compose.Services.FindAsync(endedServices.Project, Ct));

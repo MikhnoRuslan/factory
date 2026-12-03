@@ -9,6 +9,7 @@ import { waitingLabel, taskKey } from '../domain/task'
 import { useUrlPagination } from '../hooks/usePagination'
 import { Pagination } from '../components/Pagination'
 import { needsReview } from '../domain/memory'
+import { ReadinessBanner } from '../components/ReadinessBanner'
 
 const COLUMNS = [
   { id: 'queue', title: 'project.colQueue', match: (t) => t.status === 'queued' || t.status === 'paused' },
@@ -51,6 +52,7 @@ export function ProjectPage() {
           <Link className="btn primary" to={`/tasks/new?project=${id}`}>{t('project.newTask')}</Link>
         </div>
       </div>
+      <ReadinessBanner projectId={id} />
       <div className="board">
         {COLUMNS.map((col) => <Column key={col.id} title={t(col.title)} param={`${col.id}Page`} items={tasks.filter((x) => col.match(x))} />)}
       </div>

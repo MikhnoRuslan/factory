@@ -17,6 +17,7 @@ import type {
   NewTaskInput,
   Profile,
   ProfileValidationError,
+  ProjectCheck,
   Project,
   ProjectId,
   RepositoryInfo,
@@ -137,6 +138,29 @@ export class HttpFactoryApi implements FactoryApi {
     const response = await this.fetch('GET', `/projects/${encodeURIComponent(projectId)}/profile/yaml`)
     await this.check(response)
     return response.text()
+  }
+
+  // ---------- readiness check (T-035) ----------
+
+  getProjectCheck(projectId: ProjectId) {
+    return this.get<ProjectCheck>(`/projects/${encodeURIComponent(projectId)}/check`)
+  }
+
+  /** 202 without a body: the check as it stands is read after it. */
+  async runProjectCheck(projectId: ProjectId) {
+    await this.request('POST', `/projects/${encodeURIComponent(projectId)}/check`)
+    return this.getProjectCheck(projectId)
+  }
+
+  /** 422 when the fixed profile is not valid: its field errors become one message. */
+  async applyReadinessFix(projectId: ProjectId, key: string) {
+    const response = await this.fetch('POST', `/projects/${encodeURIComponent(projectId)}/check/fix`, { key })
+    if (response.status === 422) {
+      const errors = (await response.json()) as ProfileValidationError[]
+      throw new FactoryApiError('readiness_fix_invalid', { errors: errors.map((e) => `${e.path}: ${e.code}`).join('; ') })
+    }
+    await this.check(response)
+    return (await response.json()) as ProjectCheck
   }
 
   // ---------- project memory (T-031) ----------

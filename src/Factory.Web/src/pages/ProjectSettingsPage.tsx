@@ -11,6 +11,7 @@ import { ErrorBox, Loading } from '../components/ui'
 import { errorText, validationText } from '../i18n'
 import { StepsByStage } from './settings/StepsByStage'
 import { MemorySettingsCard } from './settings/MemorySettingsCard'
+import { ReadinessCard } from './settings/ReadinessCard'
 
 export function ProjectSettingsPage() {
   const { t } = useTranslation()
@@ -108,6 +109,8 @@ export function ProjectSettingsPage() {
           {visibleErrors.map((e) => <div key={e.path}><span className="mono">{e.path}</span>: {validationText(e)}</div>)}
         </div>
       )}
+
+      <div style={{ marginBottom: 12 }}><ReadinessCard projectId={id} /></div>
 
       <div className="settings-grid">
         <div className="stack">

@@ -1,0 +1,315 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Factory.Domain.Profiles;
+using Factory.Domain.Readiness;
+using Factory.Verification.Gates;
+using Factory.Workspace;
+
+namespace Factory.Verification.Readiness;
+
+/// <summary>
+/// What the profile, the build and the gates need (T-035), checked with the code acceptance runs with: the files the
+/// profile names, the interpreters of its scripts, the scanners' images, and then the full run — restore, build,
+/// services and every enabled gate on the base commit, the way acceptance runs them.
+/// </summary>
+public sealed partial class GateReadiness(
+    VerificationOptions options, WorkspaceManager workspaces, AcceptanceEnvironment environment, AcceptanceGates gates) : IReadinessCheck
+{
+    private static readonly string[] ScriptFolders = [".factory", ".claude", ".agents"];
+
+    public int Order => 100;
+
+    public async Task<IReadOnlyList<ReadinessItem>> CheckAsync(ReadinessContext context, CancellationToken cancellationToken = default)
+    {
+        var items = new List<ReadinessItem>();
+        items.AddRange(ProfileFiles(context));
+        items.AddRange(Interpreters(context.Checkout));
+        items.AddRange(await SecurityAsync(context, cancellationToken));
+        items.AddRange(await BuildAndGatesAsync(context, cancellationToken));
+        return items;
+    }
+
+    /// <summary>
+    /// The skills and prompt files the profile names exist under <c>.factory/</c>, where the steps read them: a skill is
+    /// a folder or a file, a prompt that looks like a file name (<c>prompts/x.md</c>) a file; other prompts are inline.
+    /// </summary>
+    public static IEnumerable<ReadinessItem> ProfileFiles(ReadinessContext context)
+    {
+        var root = Path.GetFullPath(Path.Combine(context.Checkout, ".factory"));
+        var named = context.Profile.Skills.Select(s => (Kind: "skill", s.Path))
+            .Concat(context.Profile.CustomSteps.Where(s => s.Enabled && s.Prompt is not null && PromptFile().IsMatch(s.Prompt)).Select(s => (Kind: "prompt", Path: s.Prompt!)));
+        foreach (var (kind, path) in named)
+        {
+            var full = Path.GetFullPath(Path.Combine(root, path.TrimStart('/')));
+            var inside = full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            var found = inside && (File.Exists(full) || (kind == "skill" && Directory.Exists(full)));
+            yield return new ReadinessItem(ReadinessGroup.Profile, $"{kind}:{path}", found ? ReadinessStatus.Ok : ReadinessStatus.Failed,
+                found ? "file_found" : "file_missing", new Dictionary<string, string> { ["path"] = path });
+        }
+    }
+
+    /// <summary>Every script under the factory's and the agents' folders has the interpreter its shebang names.</summary>
+    public static IEnumerable<ReadinessItem> Interpreters(string checkout)
+    {
+        var scripts = 0;
+        var missing = new List<ReadinessItem>();
+        foreach (var folder in ScriptFolders.Select(f => Path.Combine(checkout, f)).Where(Directory.Exists))
+        {
+            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+            {
+                if (FirstLine(file) is not { } line || Executables.Interpreter(line) is not { } interpreter)
+                {
+                    continue;
+                }
+
+                scripts++;
+                if (Executables.Find(interpreter) is null)
+                {
+                    missing.Add(new ReadinessItem(ReadinessGroup.Profile, "script:" + Relative(checkout, file), ReadinessStatus.Failed, "interpreter_missing",
+                        new Dictionary<string, string> { ["path"] = Relative(checkout, file), ["interpreter"] = interpreter }));
+                }
+            }
+        }
+
+        return scripts == 0 ? [] : missing.Count > 0 ? missing
+            : [new ReadinessItem(ReadinessGroup.Profile, "scripts", ReadinessStatus.Ok, "interpreters_found",
+                new Dictionary<string, string> { ["count"] = scripts.ToString(CultureInfo.InvariantCulture) })];
+    }
+
+    /// <summary>The container engine and the images of the enabled scanners; the forbidden paths match a file.</summary>
+    private async Task<IReadOnlyList<ReadinessItem>> SecurityAsync(ReadinessContext context, CancellationToken cancellationToken)
+    {
+        var security = context.Profile.Acceptance.Security;
+        var items = new List<ReadinessItem>();
+        var scanners = new (string Key, bool Enabled, string Image)[]
+        {
+            ("gate.sast", security.Sast.Enabled, options.Scanners.Semgrep),
+            ("gate.secrets", security.Secrets.Enabled, options.Scanners.Gitleaks),
+            ("gate.sca", security.Sca.Enabled, options.Scanners.OsvScanner),
+        };
+
+        (int? ExitCode, string Output)? engine = scanners.Any(s => s.Enabled) ? await EngineAsync(["version"], context.Checkout, cancellationToken) : null;
+        foreach (var (key, enabled, image) in scanners)
+        {
+            if (!enabled)
+            {
+                items.Add(new ReadinessItem(ReadinessGroup.Security, key, ReadinessStatus.Off, "off"));
+            }
+            else if (engine is not { ExitCode: 0 })
+            {
+                items.Add(new ReadinessItem(ReadinessGroup.Security, key, ReadinessStatus.Failed, "engine_missing",
+                    new Dictionary<string, string> { ["engine"] = options.ContainerCommand }, engine?.Output));
+            }
+            else
+            {
+                // The image is pulled at the first scan; a server without access to the registry fails there.
+                var exists = await EngineAsync(["image", "inspect", "--format", "{{.Id}}", image], context.Checkout, cancellationToken);
+                items.Add(new ReadinessItem(ReadinessGroup.Security, key, exists.ExitCode == 0 ? ReadinessStatus.Ok : ReadinessStatus.Warning,
+                    exists.ExitCode == 0 ? "image_found" : "image_missing", new Dictionary<string, string> { ["image"] = image }));
+            }
+        }
+
+        if (!security.Policies.Enabled)
+        {
+            items.Add(new ReadinessItem(ReadinessGroup.Security, "gate.policies", ReadinessStatus.Off, "off"));
+            return items;
+        }
+
+        var files = Files(context.Checkout);
+        var unmatched = security.Policies.ForbiddenPaths.Where(p => !files.Any(f => SecurityScanners.Matches(f, p))).ToList();
+        items.Add(unmatched.Count == 0
+            ? new ReadinessItem(ReadinessGroup.Security, "gate.policies", ReadinessStatus.Ok, "paths_match",
+                new Dictionary<string, string> { ["count"] = security.Policies.ForbiddenPaths.Count.ToString(CultureInfo.InvariantCulture) })
+            : new ReadinessItem(ReadinessGroup.Security, "gate.policies", ReadinessStatus.Warning, "paths_match_nothing",
+                new Dictionary<string, string> { ["paths"] = string.Join(", ", unmatched) }));
+        return items;
+    }
+
+    /// <summary>Restore, build and services as acceptance prepares them, then every test gate on the base commit.</summary>
+    private async Task<IReadOnlyList<ReadinessItem>> BuildAndGatesAsync(ReadinessContext context, CancellationToken cancellationToken)
+    {
+        var items = new List<ReadinessItem>();
+        var tests = context.Profile.Acceptance.Tests;
+        var workspace = await workspaces.EnsureBaseAsync(context.Project.Id, context.Project.RepoUrl, context.Commit, cancellationToken);
+
+        if (context.Profile.Environment?.Services?.File is { } compose && !File.Exists(Path.Combine(context.Checkout, compose)))
+        {
+            items.Add(new ReadinessItem(ReadinessGroup.Build, "services", ReadinessStatus.Failed, "file_missing", new Dictionary<string, string> { ["path"] = compose }));
+        }
+
+        IReadOnlyList<GateResult> results = [];
+        string? notRun = null;
+        await using (var prepared = await environment.PrepareAsync(workspace, context.Profile.Environment, context.ServicesName, cancellationToken))
+        {
+            foreach (var (step, runs) in new[] { ("restore", prepared.Restore), ("build", prepared.Build) })
+            {
+                foreach (var run in runs)
+                {
+                    items.Add(new ReadinessItem(ReadinessGroup.Build, $"{step}:{run.Command}", run.Succeeded ? ReadinessStatus.Ok : ReadinessStatus.Failed,
+                        run.Succeeded ? "command_passed" : run.TimedOut ? "command_timed_out" : "command_failed",
+                        new Dictionary<string, string> { ["command"] = run.Command, ["seconds"] = Seconds(run.Duration) },
+                        run.Succeeded ? null : run.Output));
+                }
+            }
+
+            if (prepared.Services is not null)
+            {
+                items.Add(new ReadinessItem(ReadinessGroup.Build, "services", ReadinessStatus.Ok, "services_ready"));
+            }
+
+            if (prepared.Status == PreparationStatus.Ready)
+            {
+                results = await gates.RunAsync(workspace, prepared, tests, new GateRun(GatePurpose.Acceptance, context.Commit), cancellationToken);
+            }
+            else
+            {
+                notRun = prepared.Error ?? prepared.Status.ToString();
+                if (!items.Any(i => i.Status == ReadinessStatus.Failed))
+                {
+                    items.Add(new ReadinessItem(ReadinessGroup.Build, "prepare", ReadinessStatus.Failed, "prepare_failed",
+                        new Dictionary<string, string> { ["error"] = notRun }));
+                }
+            }
+        }
+
+        var defaults = AcceptanceGates.Defaults(context.Checkout);
+        var gateSettings = new (GateKind Kind, GateSettings Settings)[]
+        {
+            (GateKind.Unit, tests.Unit), (GateKind.Integration, tests.Integration), (GateKind.Property, tests.Property),
+            (GateKind.Lint, tests.Lint), (GateKind.Coverage, tests.Coverage), (GateKind.Mutation, tests.Mutation),
+        };
+        foreach (var (kind, settings) in gateSettings)
+        {
+            items.Add(Gate(kind, settings, settings.Command ?? defaults.GetValueOrDefault(kind), results.FirstOrDefault(r => r.Kind == kind), notRun, context.Checkout));
+        }
+
+        if (tests.Lint.Enabled && (tests.Lint.Command ?? defaults.GetValueOrDefault(GateKind.Lint)) is { } lint
+            && lint.Contains("dotnet format", StringComparison.Ordinal) && !File.Exists(Path.Combine(context.Checkout, ".editorconfig")))
+        {
+            items.Add(new ReadinessItem(ReadinessGroup.Gates, "lint.editorconfig", ReadinessStatus.Warning, "no_editorconfig"));
+        }
+
+        return items;
+    }
+
+    /// <summary>
+    /// A gate's item: off, without a command (it will be skipped), or as its run on the base commit came out. A command
+    /// that failed without results is broken; failing tests are only the base commit's, which the baseline forgives.
+    /// </summary>
+    public static ReadinessItem Gate(GateKind kind, GateSettings settings, string? command, GateResult? result, string? notRun, string checkout)
+    {
+        var key = "gate." + AcceptanceGates.Name(kind);
+        if (!settings.Enabled)
+        {
+            return new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Off, "off");
+        }
+
+        if (command is null && kind is not GateKind.Coverage)
+        {
+            return new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Warning, "no_command", Fix: kind == GateKind.Unit ? UnitFix(checkout) : null);
+        }
+
+        var parameters = new Dictionary<string, string>();
+        if (command is not null)
+        {
+            parameters["command"] = command;
+        }
+
+        if (result is null)
+        {
+            return new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Warning, notRun is null ? "not_run" : "not_run_build_failed", parameters);
+        }
+
+        parameters["summary"] = result.Summary;
+        parameters["seconds"] = Seconds(result.Duration);
+        return result.Status switch
+        {
+            GateStatus.Passed => new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Ok, "gate_passed", parameters),
+            GateStatus.Skipped => new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Ok, "gate_nothing_to_run", parameters),
+            GateStatus.NotConfigured => new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Warning, "no_command", parameters,
+                Fix: kind == GateKind.Unit ? UnitFix(checkout) : null),
+            _ when result.Failed.Count > 0 && result.Failed.All(f => f is AcceptanceGates.ExitCodeFailure or AcceptanceGates.TimedOut or AcceptanceGates.NotStarted)
+                => new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Failed, "gate_broken", parameters, result.Output),
+            _ when result.Failed.Count == 0 && result.Score is not null
+                => new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Warning, "gate_below_threshold", parameters, result.Output),
+            _ => new ReadinessItem(ReadinessGroup.Gates, key, ReadinessStatus.Warning, "gate_fails_on_base",
+                new Dictionary<string, string>(parameters) { ["count"] = result.Failed.Count.ToString(CultureInfo.InvariantCulture) }, result.Output),
+        };
+    }
+
+    /// <summary>
+    /// The unit command for a repository whose tests run on Microsoft.Testing.Platform, where the stack gives none: its
+    /// <c>dotnet test</c> with the results the gate reads (xUnit v3 writes its own TRX).
+    /// </summary>
+    public static ReadinessFix? UnitFix(string checkout)
+    {
+        string? target;
+        try
+        {
+            target = BuildCommands.UsesTestingPlatform(checkout) ? BuildCommands.DotnetTarget(checkout) : null;
+        }
+        catch (EnvironmentException)
+        {
+            target = null;
+        }
+
+        if (target is null)
+        {
+            return null;
+        }
+
+        var report = UsesXunitV3(checkout) ? "--report-xunit-trx" : "--report-trx";
+        var raw = target.Trim('"');
+        var option = raw.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase) || raw.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) ? "--solution" : "--project";
+        return new ReadinessFix("acceptance.tests.unit.command", $"dotnet test {option} {target} --no-build {{filter}} {report} --results-directory {{results}}");
+    }
+
+    private static readonly string[] BuildProps = ["Directory.Packages.props", "Directory.Build.props"];
+
+    private static bool UsesXunitV3(string checkout) =>
+        BuildProps.Select(f => Path.Combine(checkout, f))
+            .Concat(Directory.EnumerateFiles(checkout, "*.csproj", SearchOption.AllDirectories).Take(200))
+            .Where(File.Exists)
+            .Any(f => File.ReadAllText(f).Contains("xunit.v3", StringComparison.OrdinalIgnoreCase));
+
+    private async Task<(int? ExitCode, string Output)> EngineAsync(IReadOnlyList<string> arguments, string folder, CancellationToken cancellationToken)
+    {
+        var output = new List<string>();
+        var outcome = await ProcessRunner.RunAsync(
+            new ProcessSpec(options.ContainerCommand, arguments, folder, null, options.EngineCommandTimeout), line => output.Add(line), cancellationToken);
+        return (outcome.NotStarted ? null : outcome.ExitCode, string.Join('\n', output.TakeLast(40)) + (outcome.Stderr.Length > 0 ? "\n" + outcome.Stderr : ""));
+    }
+
+    private static List<string> Files(string checkout) =>
+        [.. Directory.EnumerateFiles(checkout, "*", SearchOption.AllDirectories)
+            .Select(f => Relative(checkout, f))
+            .Where(f => !f.StartsWith(".git/", StringComparison.Ordinal))];
+
+    private static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
+
+    private static string? FirstLine(string file)
+    {
+        try
+        {
+            using var reader = new StreamReader(file);
+            var buffer = new char[256];
+            var read = reader.Read(buffer, 0, buffer.Length);
+            var text = new string(buffer, 0, read);
+            return text.Split('\n')[0].TrimEnd('\r');
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static string Seconds(TimeSpan duration) => Math.Round(duration.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>A custom step prompt that names a file under <c>.factory/</c>, as the step runner reads it.</summary>
+    [GeneratedRegex(@"^[\w./-]+\.(md|txt)$")]
+    private static partial Regex PromptFile();
+}

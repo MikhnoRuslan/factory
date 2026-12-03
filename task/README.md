@@ -64,7 +64,7 @@
 | [T-023: UI: Inbox, Решение человека, Новая задача](T-023-ui-human-loop.md) | ✅ | T-022 | 🟢 done |
 | [T-024: UI: Настройки проекта](T-024-ui-project-settings.md) |  | T-022, T-006 | 🟢 done |
 | [T-025: Доступ: локально без авторизации, на сервере AD](T-025-auth.md) |  | T-021 | ⚪ todo |
-| [T-035: Проверка готовности проекта](T-035-project-readiness-check.md) |  | T-016, T-017, T-024, T-007 | ⚪ todo |
+| [T-035: Проверка готовности проекта](T-035-project-readiness-check.md) |  | T-016, T-017, T-024, T-007 | 🟢 done |
 | [T-036: Файлы профиля и скиллы, которые хранит фабрика](T-036-factory-stored-project-files.md) |  | T-024, T-033, T-006 | ⚪ todo |
 
 ## M5 — Evals и эксплуатация
