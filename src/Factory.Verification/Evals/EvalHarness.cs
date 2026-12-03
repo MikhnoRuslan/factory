@@ -88,6 +88,21 @@ public sealed partial class EvalHarness(
         return true;
     }
 
+    /// <summary>
+    /// Puts one case of a run back in line as a new attempt; a finished run is reopened for it (see
+    /// <see cref="EvalRepository.RerunCaseAsync"/>). The worker picks it up within its poll interval.
+    /// </summary>
+    public async Task<EvalRerunOutcome> RerunCaseAsync(long runId, string caseId, CancellationToken cancellationToken)
+    {
+        var outcome = await evals.RerunCaseAsync(runId, caseId, cancellationToken);
+        if (outcome == EvalRerunOutcome.Queued)
+        {
+            LogCaseRerun(runId, caseId);
+        }
+
+        return outcome;
+    }
+
     /// <summary>Resumes a paused run: the worker picks it up where it was and resumes its task. False when not paused.</summary>
     public async Task<bool> ResumeRunAsync(long runId, CancellationToken cancellationToken)
     {
@@ -126,7 +141,8 @@ public sealed partial class EvalHarness(
             return true;
         }
 
-        foreach (var row in await evals.UnfinishedAsync(run.Id, cancellationToken))
+        // Looked up again after each case: a person may put a case back in line while another runs.
+        while (await evals.UnfinishedAsync(run.Id, cancellationToken) is [var row, ..])
         {
             EvalMeasurement? result;
             try
@@ -151,6 +167,7 @@ public sealed partial class EvalHarness(
             LogCaseFinished(run.Id, row.CaseId, result.Actual);
         }
 
+        // Not finished when a rerun came in meanwhile: the worker calls again at once and runs it.
         await evals.FinishRunAsync(run.Id, null, cancellationToken);
         return true;
     }
@@ -158,7 +175,7 @@ public sealed partial class EvalHarness(
     /// <summary>What the case measured; null when the run was stopped or paused meanwhile.</summary>
     private async Task<EvalMeasurement?> RunCaseAsync(long runId, EvalCaseResult row, EvalCaseFolder evalCase, CancellationToken cancellationToken)
     {
-        if (!await evals.IsRunningAsync(runId, cancellationToken))
+        if (await evals.CaseStatusAsync(row.Id, cancellationToken) != EvalRunStatus.Running)
         {
             return null;
         }
@@ -199,7 +216,7 @@ public sealed partial class EvalHarness(
 
             // Stopping the run stops the clones and test runs too: the next run need not wait for them.
             using var stopped = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var watch = WatchRunAsync(runId, stopped);
+            var watch = WatchRunAsync(row.Id, stopped);
             BranchMeasurement measured;
             try
             {
@@ -225,15 +242,15 @@ public sealed partial class EvalHarness(
         }
     }
 
-    /// <summary>Cancels the token once the run is no longer running.</summary>
-    private async Task WatchRunAsync(long runId, CancellationTokenSource stop)
+    /// <summary>Cancels the token once the case's run is no longer running for it.</summary>
+    private async Task WatchRunAsync(long caseResultId, CancellationTokenSource stop)
     {
         try
         {
             while (!stop.IsCancellationRequested)
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), stop.Token);
-                if (!await evals.IsRunningAsync(runId, stop.Token))
+                if (await evals.CaseStatusAsync(caseResultId, stop.Token) != EvalRunStatus.Running)
                 {
                     await stop.CancelAsync();
                 }
@@ -246,14 +263,13 @@ public sealed partial class EvalHarness(
     }
 
     /// <summary>
-    /// The case's project with its own origin, and its task in the queue. Named after the run and the case, so an
-    /// attempt cut short before the case recorded its task is picked up again instead of starting a second task.
-    /// </summary>
-    /// Null when the run was stopped meanwhile: the task is cancelled before it is admitted.
+    /// The case's project with its own origin, and its task in the queue. Named after the run, the case and the attempt,
+    /// so an attempt cut short before the case recorded its task is picked up again instead of starting a second task,
+    /// and a rerun starts afresh. Null when the run was stopped meanwhile: the task is cancelled before it is admitted.
     /// </summary>
     private async Task<long?> CaseTaskAsync(long runId, EvalCaseResult row, EvalCaseFolder evalCase, CancellationToken cancellationToken)
     {
-        var name = $"eval-{Id(runId)}-{row.CaseId}";
+        var name = $"eval-{Id(runId)}-{CaseFolder(row)}";
         long projectId;
         if (await evals.CaseProjectAsync(runId, name, cancellationToken) is { } existing)
         {
@@ -306,13 +322,17 @@ public sealed partial class EvalHarness(
         }
     }
 
+    /// <summary>The case's name in its project and folder: a rerun's attempt gets its own.</summary>
+    private static string CaseFolder(EvalCaseResult row) =>
+        row.Attempt > 1 ? string.Create(CultureInfo.InvariantCulture, $"{row.CaseId}-r{row.Attempt}") : row.CaseId;
+
     /// <summary>The task's time from its creation, without the time its run stood paused.</summary>
     public static TimeSpan ActiveTime(FactoryTask task, int pausedSeconds, DateTimeOffset now) =>
         (task.FinishedAt ?? now) - task.CreatedAt - TimeSpan.FromSeconds(pausedSeconds);
 
     private async Task<long> CreateProjectAsync(long runId, EvalCaseResult row, string name, EvalCaseFolder evalCase, CancellationToken cancellationToken)
     {
-        var folder = Path.Combine(options.WorkDirectory, Id(runId), row.CaseId);
+        var folder = Path.Combine(options.WorkDirectory, Id(runId), CaseFolder(row));
         var seed = Path.Combine(folder, "seed");
         var origin = Path.Combine(folder, "origin.git");
         WorkspaceManager.DeleteDirectory(folder);
@@ -377,7 +397,7 @@ public sealed partial class EvalHarness(
         var acted = new HashSet<(HumanActionKind, long)>();
         while (true)
         {
-            var status = await evals.StatusAsync(runId, cancellationToken);
+            var status = await evals.CaseStatusAsync(caseResultId, cancellationToken);
             if (status is not (EvalRunStatus.Running or EvalRunStatus.Paused))
             {
                 await ActAsync(taskId, HumanActionKind.Cancel, null, cancellationToken);
@@ -539,6 +559,9 @@ public sealed partial class EvalHarness(
     [LoggerMessage(Level = LogLevel.Information, Message = "Eval run {RunId} was resumed")]
     private partial void LogRunResumed(long runId);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Eval run {RunId}: case {CaseId} is run again")]
+    private partial void LogCaseRerun(long runId, string caseId);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Eval run {RunId}: case {CaseId} runs as task {TaskId}")]
     private partial void LogCaseStarted(long runId, string caseId, long taskId);
 
@@ -600,6 +623,8 @@ public static class EvalServiceCollectionExtensions
         services.TryAddSingleton<MemoryRepository>();
         services.AddSingleton<EvalMeasurer>();
         services.AddSingleton<EvalHarness>();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<EvalCatalog>();
         services.AddHostedService<EvalWorker>();
         return services;
     }

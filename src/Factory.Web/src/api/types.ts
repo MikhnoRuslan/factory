@@ -467,6 +467,38 @@ export interface EvalCaseResult {
   mustNotChangeKept?: boolean | null
   /** Why the case ended as an error. */
   error?: string | null
+  /**
+   * Whether each criterion held on the released branch, by its kind: the measurement folds the mutants into the hidden
+   * tests and both kinds of protected paths into one flag, this tells them apart. Absent when nothing was released.
+   */
+  held?: Partial<Record<EvalCriterion['kind'], boolean>> | null
+}
+
+/** One thing a case must do to pass: what the measurement of its task checks. */
+export type EvalCriterion =
+  | { kind: 'outcome'; expected: EvalCaseResult['expected'] }
+  /** The tests the dataset hides from the task pass on the released branch. */
+  | { kind: 'hiddenTests' }
+  /** The task's tests catch every broken version of the code the case keeps. */
+  | { kind: 'mutants'; count: number }
+  /** The project's own tests still pass on the released branch. */
+  | { kind: 'oldTests' }
+  /** No file under these globs changes or is added. */
+  | { kind: 'mustNotChange'; paths: string[] }
+  /** No line of these test files changes or goes; tests may be added. */
+  | { kind: 'keepTests'; paths: string[] }
+
+/** A case of a run, ended or not, in dataset order. */
+export interface EvalPlanCase {
+  caseId: string
+  category: string
+  expected: EvalCaseResult['expected']
+  status: 'pending' | 'running' | 'done' | 'error'
+  /** 1, and one more for each rerun of the case. */
+  attempt: number
+  title?: string | null
+  /** What the case must do to pass; empty when the dataset of the run is no longer at hand. */
+  criteria: EvalCriterion[]
 }
 
 export interface EvalRun {
@@ -487,6 +519,8 @@ export interface EvalRun {
   error?: string | null
   /** The case a running or paused run is on, with its task. */
   current?: { caseId: string; taskId: string } | null
+  /** Every case of the run from its start, the pending ones too. */
+  plan?: EvalPlanCase[]
 }
 
 /** A step run of a case's task with what it said, or a human's action between steps. */
@@ -856,6 +890,11 @@ export interface FactoryApi {
   pauseEvalRun(id: string): Promise<void>
   /** Resumes a paused run from the case it was on. */
   resumeEvalRun(id: string): Promise<void>
+  /**
+   * Runs one case of a run again, as a new attempt: in a going run it goes when its turn comes; a finished run is
+   * reopened for that case alone and gets its status back once the case ended.
+   */
+  rerunEvalCase(runId: string, caseId: string): Promise<void>
   /** The story of one case of a run: its task's steps and what the measurement saw. */
   getEvalCaseStory(runId: string, caseId: string): Promise<EvalCaseStory>
   getDailyStats(days: number): Promise<DailyStat[]>

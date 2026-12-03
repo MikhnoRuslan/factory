@@ -143,6 +143,7 @@ export const common = {
     eval_running: 'An eval run is already in progress',
     eval_not_running: 'The eval run is not running',
     eval_not_paused: 'The eval run is not paused',
+    eval_case_running: 'The case is running right now',
     eval_unknown: 'Unknown eval run {{id}}',
     eval_case_unknown: 'The run has no case {{id}}',
     readiness_fix_unknown: 'The latest check has no fix for {{key}}: run the check again',

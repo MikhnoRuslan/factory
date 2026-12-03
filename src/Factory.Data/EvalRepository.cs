@@ -64,6 +64,23 @@ public sealed record EvalCaseResult
 
     /// <summary>How long the run stood paused while the case's task had not ended: not the case's time.</summary>
     public int PausedSeconds { get; init; }
+
+    /// <summary>Which try of the case this is: 1, and one more for each rerun.</summary>
+    public int Attempt { get; init; } = 1;
+}
+
+public enum EvalRerunOutcome
+{
+    /// <summary>The case is in line: in its going run, or in its finished run reopened for it.</summary>
+    Queued,
+    UnknownRun,
+    UnknownCase,
+
+    /// <summary>The case is the one its going run is on: it cannot start again while it runs.</summary>
+    CaseRunning,
+
+    /// <summary>The run has ended and another one is going: one run at a time.</summary>
+    AnotherRunGoing,
 }
 
 public sealed record EvalRun(
@@ -97,7 +114,7 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
     private const long RunLock = 0x4576616C52756EL;
 
     private const string CaseColumns =
-        "id, run_id, case_id, category, expected, status, actual, task_id, hidden_tests_passed, old_tests_passed, gates_passed, must_not_change_kept, tokens, seconds, error, details, paused_seconds";
+        "id, run_id, case_id, category, expected, status, actual, task_id, hidden_tests_passed, old_tests_passed, gates_passed, must_not_change_kept, tokens, seconds, error, details, paused_seconds, attempt";
 
     /// <summary>Starts a run with its cases pending; null when another run is still going.</summary>
     public async Task<long?> StartAsync(string datasetVersion, string config, IReadOnlyList<EvalCase> cases, CancellationToken cancellationToken = default)
@@ -209,14 +226,17 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
     /// <summary>
     /// Stops a running or paused run and, in the same transaction, asks for the cancel of the tasks its cases are on: a
     /// factory stopped right after never leaves such a task going. The unfinished cases stay as they were and are not
-    /// shown. False when the run is neither running nor paused.
+    /// shown; a run reopened for a rerun gets its old status back. False when the run is neither running nor paused.
     /// </summary>
     public async Task<bool> CancelAsync(long runId, string actor, CancellationToken cancellationToken = default)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         await using (var stop = new NpgsqlCommand(
-            "UPDATE eval_runs SET status = 'cancelled', finished_at = now() WHERE id = @id AND status IN ('running', 'paused')", connection, transaction))
+            """
+            UPDATE eval_runs SET status = COALESCE(reopened_from, 'cancelled'), finished_at = now(), only_cases = NULL, reopened_from = NULL
+            WHERE id = @id AND status IN ('running', 'paused')
+            """, connection, transaction))
         {
             stop.Parameters.AddWithValue("id", runId);
             if (await stop.ExecuteNonQueryAsync(cancellationToken) == 0)
@@ -331,11 +351,19 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
         return await command.ExecuteScalarAsync(cancellationToken) as long?;
     }
 
-    /// <summary>The run's cases that are not finished: a case left running by a stopped factory goes on where it was.</summary>
+    /// <summary>
+    /// The run's cases that are not finished, in the order they go: a case left running by a stopped factory first, where
+    /// it was, then the rest in dataset order. A run reopened for a rerun takes only the cases it was reopened for.
+    /// </summary>
     public async Task<IReadOnlyList<EvalCaseResult>> UnfinishedAsync(long runId, CancellationToken cancellationToken = default)
     {
         await using var command = dataSource.CreateCommand(
-            $"SELECT {CaseColumns} FROM eval_case_results WHERE run_id = @run AND status IN ('pending', 'running') ORDER BY case_id");
+            $"""
+            SELECT {CaseColumns} FROM eval_case_results
+            WHERE run_id = @run AND status IN ('pending', 'running')
+              AND (SELECT r.only_cases IS NULL OR case_id = ANY (r.only_cases) FROM eval_runs r WHERE r.id = @run)
+            ORDER BY status = 'running' DESC, case_id
+            """);
         command.Parameters.AddWithValue("run", runId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var result = new List<EvalCaseResult>();
@@ -470,20 +498,141 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
 
     private static async Task<EvalRunStatus?> RunStatusAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, long caseResultId, CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand(
-            "SELECT r.status FROM eval_runs r JOIN eval_case_results c ON c.run_id = r.id WHERE c.id = @id FOR SHARE OF r", connection, transaction);
+        await using var command = new NpgsqlCommand($"SELECT {CaseRunStatus} FROM eval_runs r JOIN eval_case_results c ON c.run_id = r.id WHERE c.id = @id FOR SHARE OF r", connection, transaction);
         command.Parameters.AddWithValue("id", caseResultId);
         return await command.ExecuteScalarAsync(cancellationToken) is string status ? DbValues.EvalRunStatus.FromDb(status) : null;
     }
 
-    public async Task FinishRunAsync(long runId, string? error, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// The run's status as a case sees it: a run reopened for other cases is not going for this one (a case a stop cut
+    /// short, still on the worker when a rerun reopened the run, must not go on).
+    /// </summary>
+    private const string CaseRunStatus = "CASE WHEN r.only_cases IS NULL OR c.case_id = ANY (r.only_cases) THEN r.status ELSE 'cancelled' END";
+
+    /// <summary>The status of the case's run as the case sees it (see <see cref="CaseRunStatus"/>); null when there is no such case.</summary>
+    public async Task<EvalRunStatus?> CaseStatusAsync(long caseResultId, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand($"SELECT {CaseRunStatus} FROM eval_runs r JOIN eval_case_results c ON c.run_id = r.id WHERE c.id = @id");
+        command.Parameters.AddWithValue("id", caseResultId);
+        return await command.ExecuteScalarAsync(cancellationToken) is string status ? DbValues.EvalRunStatus.FromDb(status) : null;
+    }
+
+    /// <summary>
+    /// Ends the running run: done, or failed with <paramref name="error"/>. A run reopened for a rerun gets the status it
+    /// had back (and a failed one its error), unless it failed now. A run with a case it takes still in line (a rerun
+    /// that came in after the worker last looked) is not done: false, and the worker goes on with that case.
+    /// </summary>
+    public async Task<bool> FinishRunAsync(long runId, string? error, CancellationToken cancellationToken = default)
     {
         await using var command = dataSource.CreateCommand(
-            "UPDATE eval_runs SET status = @status, error = @error, finished_at = now() WHERE id = @id AND status = 'running'");
+            """
+            UPDATE eval_runs
+            SET status = CASE WHEN @error IS NULL THEN COALESCE(reopened_from, 'done') ELSE 'failed' END,
+                error = COALESCE(@error, CASE WHEN reopened_from = 'failed' THEN error END),
+                finished_at = now(), only_cases = NULL, reopened_from = NULL
+            WHERE id = @id AND status = 'running'
+              AND (@error IS NOT NULL OR NOT EXISTS (
+                  SELECT 1 FROM eval_case_results c
+                  WHERE c.run_id = @id AND c.status IN ('pending', 'running') AND (only_cases IS NULL OR c.case_id = ANY (only_cases))))
+            """);
         command.Parameters.AddWithValue("id", runId);
-        command.Parameters.AddWithValue("status", error is null ? "done" : "failed");
         command.Parameters.Add(new NpgsqlParameter("error", NpgsqlDbType.Text) { Value = (object?)error ?? DBNull.Value });
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+    }
+
+    /// <summary>
+    /// Puts one case of the run back in line, as a new attempt with nothing measured yet. In a running or paused run the
+    /// case goes when its turn comes (one going on now is refused); a finished run is reopened as running for that case
+    /// alone, and gets its status back once the case ended. The case's old task and project stay as they were.
+    /// </summary>
+    public async Task<EvalRerunOutcome> RerunCaseAsync(long runId, string caseId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        EvalRunStatus status;
+        await using (var run = new NpgsqlCommand("SELECT status FROM eval_runs WHERE id = @id FOR UPDATE", connection, transaction))
+        {
+            run.Parameters.AddWithValue("id", runId);
+            if (await run.ExecuteScalarAsync(cancellationToken) is not string found)
+            {
+                return EvalRerunOutcome.UnknownRun;
+            }
+
+            status = DbValues.EvalRunStatus.FromDb(found);
+        }
+
+        EvalCaseStatus caseStatus;
+        await using (var row = new NpgsqlCommand(
+            "SELECT status FROM eval_case_results WHERE run_id = @run AND case_id = @case FOR UPDATE", connection, transaction))
+        {
+            row.Parameters.AddWithValue("run", runId);
+            row.Parameters.AddWithValue("case", caseId);
+            if (await row.ExecuteScalarAsync(cancellationToken) is not string found)
+            {
+                return EvalRerunOutcome.UnknownCase;
+            }
+
+            caseStatus = DbValues.EvalCaseStatus.FromDb(found);
+        }
+
+        var going = status is EvalRunStatus.Running or EvalRunStatus.Paused;
+        if (going && caseStatus == EvalCaseStatus.Running)
+        {
+            return EvalRerunOutcome.CaseRunning;
+        }
+
+        if (!going)
+        {
+            await using var busy = new NpgsqlCommand("SELECT EXISTS (SELECT 1 FROM eval_runs WHERE status IN ('running', 'paused'))", connection, transaction);
+            if (await busy.ExecuteScalarAsync(cancellationToken) is true)
+            {
+                return EvalRerunOutcome.AnotherRunGoing;
+            }
+        }
+
+        // A case still pending in a going run has not been tried yet: it only joins the cases a reopened run takes.
+        // Anything else starts afresh, so a case a stopped run left halfway never picks up its old task.
+        // A finished run also puts back the case a stop left halfway (its task cancelled): it is not going on, and a
+        // later rerun of it starts afresh too.
+        if (!going || caseStatus != EvalCaseStatus.Pending)
+        {
+            await using var reset = new NpgsqlCommand(
+                """
+                UPDATE eval_case_results
+                SET status = 'pending', actual = NULL, task_id = NULL, hidden_tests_passed = NULL, old_tests_passed = NULL,
+                    gates_passed = NULL, must_not_change_kept = NULL, tokens = 0, seconds = 0, error = NULL, details = NULL,
+                    started_at = NULL, finished_at = NULL, paused_seconds = 0, attempt = attempt + 1
+                WHERE run_id = @run AND (case_id = @case OR (@reopen AND status = 'running'))
+                """, connection, transaction);
+            reset.Parameters.AddWithValue("run", runId);
+            reset.Parameters.AddWithValue("case", caseId);
+            reset.Parameters.AddWithValue("reopen", !going);
+            await reset.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using (var reopen = new NpgsqlCommand(
+            going
+                ? "UPDATE eval_runs SET only_cases = array_append(only_cases, @case) WHERE id = @id AND only_cases IS NOT NULL AND NOT @case = ANY (only_cases)"
+                : """
+                  UPDATE eval_runs SET status = 'running', reopened_from = status, only_cases = ARRAY[@case], finished_at = NULL, paused_at = NULL
+                  WHERE id = @id
+                  """, connection, transaction))
+        {
+            reopen.Parameters.AddWithValue("id", runId);
+            reopen.Parameters.AddWithValue("case", caseId);
+            try
+            {
+                await reopen.ExecuteNonQueryAsync(cancellationToken);
+            }
+            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
+            {
+                // Another run started between the check and the reopen.
+                return EvalRerunOutcome.AnotherRunGoing;
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return EvalRerunOutcome.Queued;
     }
 
     /// <summary>All tokens the task spent: its steps and the sessions around them.</summary>
@@ -538,5 +687,6 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
         Error = reader.IsDBNull(14) ? null : reader.GetString(14),
         DetailsJson = reader.IsDBNull(15) ? null : reader.GetString(15),
         PausedSeconds = reader.GetInt32(16),
+        Attempt = reader.GetInt32(17),
     };
 }
