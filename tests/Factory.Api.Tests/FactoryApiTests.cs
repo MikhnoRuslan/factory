@@ -65,6 +65,11 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
         var listed = await GetJsonAsync("/api/projects");
         Assert.Equal(project.GetProperty("id").GetString(), Assert.Single(listed.EnumerateArray().ToList()).GetProperty("id").GetString());
 
+        // A path on this machine is a local working copy: no pull requests, its tasks end with a branch pushed into it.
+        Assert.Equal("local", info.GetProperty("scm").GetString());
+        var profile = await GetJsonAsync($"/api/projects/{project.GetProperty("id").GetString()}/profile");
+        Assert.False(profile.GetProperty("steps").EnumerateArray().Single(s => s.GetProperty("kind").GetString() == "publish").GetProperty("enabled").GetBoolean());
+
         await AssertProblemAsync(await _client.PostAsJsonAsync("/api/projects/inspect", new { repoUrl = _origin }, Ct), HttpStatusCode.Conflict, "repo_already_connected");
         await AssertProblemAsync(await _client.PostAsJsonAsync("/api/projects/inspect", new { repoUrl = "ftp://example.com/x" }, Ct), HttpStatusCode.BadRequest, "repo_url_invalid");
     }

@@ -12,6 +12,7 @@ export const project: Messages<typeof en> = {
   settings: 'Настройки',
   newTask: '+ Задача',
   notFound: 'Проект {{id}} не найден',
+  branchOnly: 'ветка factory/<задача>, без PR',
   prOnly: 'PR only',
   autoMerge: 'auto-merge',
   slots: 'слоты {{running}}/{{max}}',
