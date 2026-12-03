@@ -6,6 +6,14 @@ import type {
   EvalCaseStory,
   EvalRun,
   FactoryApi,
+  FileChange,
+  FileContent,
+  FileIssue,
+  FilesImportInput,
+  FilesImportPreview,
+  FilesSaveResult,
+  FilesSource,
+  FilesVersion,
   Limits,
   LiveEvent,
   LogLine,
@@ -19,8 +27,11 @@ import type {
   ProfileValidationError,
   ProjectCheck,
   Project,
+  ProjectFiles,
   ProjectId,
   RepositoryInfo,
+  SaveFileInput,
+  SkillStepsInput,
   StopAction,
   Task,
   TaskId,
@@ -144,6 +155,71 @@ export class HttpFactoryApi implements FactoryApi {
     const response = await this.fetch('GET', `/projects/${encodeURIComponent(projectId)}/profile/yaml`)
     await this.check(response)
     return response.text()
+  }
+
+  // ---------- stored project files (T-036) ----------
+
+  getProjectFiles(projectId: ProjectId, version?: number) {
+    return this.get<ProjectFiles>(`${this.files(projectId)}${version === undefined ? '' : `?version=${version}`}`)
+  }
+
+  listFilesVersions(projectId: ProjectId) {
+    return this.get<FilesVersion[]>(`${this.files(projectId)}/versions`)
+  }
+
+  getFilesChanges(projectId: ProjectId, version: number) {
+    return this.get<FileChange[]>(`${this.files(projectId)}/versions/${version}/changes`)
+  }
+
+  getFileContent(projectId: ProjectId, path: string, version?: number) {
+    const query = new URLSearchParams({ path })
+    if (version !== undefined) query.set('version', String(version))
+    return this.get<FileContent>(`${this.files(projectId)}/content?${query}`)
+  }
+
+  /** The new version, or the blocking issues (422) that kept it from being saved. */
+  async saveFile(projectId: ProjectId, input: SaveFileInput): Promise<FilesSaveResult> {
+    return this.saveResult(await this.fetch('PUT', `${this.files(projectId)}/content`, input))
+  }
+
+  async deleteFile(projectId: ProjectId, path: string, baseVersion: number): Promise<FilesSaveResult> {
+    const query = new URLSearchParams({ path, baseVersion: String(baseVersion) })
+    return this.saveResult(await this.fetch('DELETE', `${this.files(projectId)}?${query}`))
+  }
+
+  /** An import that cannot be applied comes back as its preview (422), without a version. */
+  async importFiles(projectId: ProjectId, input: FilesImportInput): Promise<FilesImportPreview> {
+    const response = await this.fetch('POST', `${this.files(projectId)}/import`, input)
+    if (response.status === 422) return (await response.json()) as FilesImportPreview
+    await this.check(response)
+    return (await response.json()) as FilesImportPreview
+  }
+
+  async exportFilesZip(projectId: ProjectId, version?: number) {
+    const response = await this.fetch('GET', `${this.files(projectId)}/export${version === undefined ? '' : `?version=${version}`}`)
+    await this.check(response)
+    return response.blob()
+  }
+
+  async setFilesSource(projectId: ProjectId, source: FilesSource) {
+    await this.request('PUT', `${this.files(projectId)}/source`, { source })
+  }
+
+  async bindSkillSteps(projectId: ProjectId, input: SkillStepsInput): Promise<ProfileValidationError[]> {
+    const response = await this.fetch('PUT', `${this.files(projectId)}/skill-steps`, input)
+    if (response.status === 422) return (await response.json()) as ProfileValidationError[]
+    await this.check(response)
+    return []
+  }
+
+  private files(projectId: ProjectId) {
+    return `/projects/${encodeURIComponent(projectId)}/files`
+  }
+
+  private async saveResult(response: Response): Promise<FilesSaveResult> {
+    if (response.status === 422) return { issues: (await response.json()) as FileIssue[] }
+    await this.check(response)
+    return { version: (await response.json()) as FilesVersion }
   }
 
   // ---------- readiness check (T-035) ----------

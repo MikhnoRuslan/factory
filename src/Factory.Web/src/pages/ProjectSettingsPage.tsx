@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { useApi, useQuery } from '../api/context'
 import type { Profile, ProfileValidationError } from '../api/types'
 import { DiffView } from '../components/DiffView'
@@ -11,6 +11,10 @@ import { ErrorBox, Loading } from '../components/ui'
 import { errorText, validationText } from '../i18n'
 import { StepsByStage } from './settings/StepsByStage'
 import { MemorySettingsCard } from './settings/MemorySettingsCard'
+import { ProjectFilesTab } from './settings/ProjectFilesTab'
+import { currentSearchParams } from '../hooks/usePagination'
+
+const TABS = ['profile', 'files'] as const
 import { ReadinessCard } from './settings/ReadinessCard'
 
 export function ProjectSettingsPage() {
@@ -23,6 +27,15 @@ export function ProjectSettingsPage() {
   const [draft, setDraft] = useState<Profile | null>(null)
   const [errors, setErrors] = useState<ProfileValidationError[]>([])
   const [showDiff, setShowDiff] = useState(false)
+  const [params, setParams] = useSearchParams()
+  // The tab is in the URL, so a link can open the project's skills and files directly.
+  const tab = params.get('tab') === 'files' ? 'files' : 'profile'
+  const setTab = (next: (typeof TABS)[number]) => {
+    const search = currentSearchParams()
+    if (next === 'files') search.set('tab', 'files')
+    else search.delete('tab')
+    setParams(search)
+  }
   usePageTitle(t('settings.pageTitle'), { label: projectName, to: `/projects/${id}` })
 
   if (profileQ.error) return <main className="main"><ErrorBox error={profileQ.error} /></main>
@@ -82,14 +95,26 @@ export function ProjectSettingsPage() {
       <div className="page-head">
         <h1>{t('settings.heading', { id: projectName })}</h1>
         <span className="subtitle">{t('settings.profileVersion', { n: server.version })}</span>
-        <div className="actions">
-          <button className="btn" onClick={exportYaml}>{t('settings.exportYaml')}</button>
-          <button className="btn" disabled={!dirty} onClick={() => { setDraft(null); setErrors([]) }}>{t('settings.reset')}</button>
-          <button className="btn primary" disabled={!dirty || visibleErrors.length > 0} onClick={save}>{t('settings.save')}</button>
-        </div>
+        {tab === 'profile' && (
+          <div className="actions">
+            <button className="btn" onClick={exportYaml}>{t('settings.exportYaml')}</button>
+            <button className="btn" disabled={!dirty} onClick={() => { setDraft(null); setErrors([]) }}>{t('settings.reset')}</button>
+            <button className="btn primary" disabled={!dirty || visibleErrors.length > 0} onClick={save}>{t('settings.save')}</button>
+          </div>
+        )}
       </div>
 
-      {server.repoChange && (
+      <div className="tabs" role="tablist" aria-label={t('settings.tabs.label')}>
+        {TABS.map((v) => (
+          <button key={v} role="tab" aria-selected={tab === v} className={`tab${tab === v ? ' active' : ''}`} onClick={() => setTab(v)}>
+            {t(`settings.tabs.${v}`)}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'files' && <ProjectFilesTab projectId={id} profile={server} />}
+
+      {tab === 'profile' && server.repoChange && (
         <div className="banner warn" style={{ marginBottom: 12 }}>
           <div className="grow">
             <div className="banner-title">{t('settings.repoChange.title')}</div>
@@ -103,16 +128,16 @@ export function ProjectSettingsPage() {
         </div>
       )}
 
-      {visibleErrors.length > 0 && (
+      {tab === 'profile' && visibleErrors.length > 0 && (
         <div className="error-box" role="alert" style={{ marginBottom: 12 }}>
           <div>{t('settings.errorsSummary')}</div>
           {visibleErrors.map((e) => <div key={e.path}><span className="mono">{e.path}</span>: {validationText(e)}</div>)}
         </div>
       )}
 
-      <div style={{ marginBottom: 12 }}><ReadinessCard projectId={id} /></div>
+      {tab === 'profile' && <div style={{ marginBottom: 12 }}><ReadinessCard projectId={id} /></div>}
 
-      <div className="settings-grid">
+      {tab === 'profile' && <div className="settings-grid">
         <div className="stack">
           <StepsByStage profile={current} errorFor={errorFor} update={update}
             reviewerErrors={visibleErrors.filter((e) => e.path.startsWith('release.reviewers')).map(validationText)} />
@@ -129,7 +154,8 @@ export function ProjectSettingsPage() {
           </div>
           <MemorySettingsCard projectId={id} settings={current.memory} budgetError={errorFor('memory.budgetTokens')} update={update} />
         </div>
-      </div>
+      </div>}
+
     </main>
   )
 }

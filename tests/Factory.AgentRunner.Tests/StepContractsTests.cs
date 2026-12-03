@@ -270,7 +270,7 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         // The factory's skill and the project's skill in the skill format load natively; other project skills stay files.
         // A project skill named like the factory's is kept under its own name next to it.
         Assert.Equal(["commit-and-pr", "pr-format", "project-commit-and-pr"], invocation.Skills!.Select(s => s.Name));
-        Assert.StartsWith("---\nname: commit-and-pr", invocation.Skills![0].Files["SKILL.md"].ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.StartsWith("---\nname: commit-and-pr", invocation.Skills![0].Text("SKILL.md").ReplaceLineEndings("\n"), StringComparison.Ordinal);
         Assert.Equal(["SKILL.md", "examples.md"], invocation.Skills![1].Files.Keys.Order(StringComparer.Ordinal));
         Assert.Contains("- `commit-and-pr` (factory)\n- `pr-format` (project)", invocation.Prompt, StringComparison.Ordinal);
         Assert.Contains("- `.factory/skills/notes`", invocation.Prompt, StringComparison.Ordinal);
@@ -317,7 +317,7 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         Assert.Equal(BuiltinSkills.Names.Order(StringComparer.Ordinal), used.Select(s => s.Name).Order(StringComparer.Ordinal));
         foreach (var skill in used)
         {
-            var text = skill.Files["SKILL.md"].ReplaceLineEndings("\n");
+            var text = skill.Text("SKILL.md").ReplaceLineEndings("\n");
             Assert.StartsWith($"---\nname: {skill.Name}\ndescription: ", text, StringComparison.Ordinal);
             Assert.DoesNotContain(".factory-run/skills", text, StringComparison.Ordinal);
         }

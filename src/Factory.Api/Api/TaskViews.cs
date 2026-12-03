@@ -38,12 +38,14 @@ public sealed class TaskViews(TaskRepository tasks, HumanActionRepository steps,
     {
         var runs = await steps.ListStepRunsAsync(task.Id, cancellationToken);
         var tokens = await reads.StepTokensAsync(task.Id, cancellationToken);
+        var filesVersions = await reads.StepFilesVersionsAsync(task.Id, cancellationToken);
         var events = await tasks.ListEventsAsync(task.Id, cancellationToken);
 
         var views = runs.Select(r => new StepRunDto(
             Id(r.Id), DbValues.StepKind.ToDb(r.Step.Kind), r.Name, DbValues.Executor.ToDb(r.Executor), r.Model, State(r.Status),
             r.Round, r.Fix, Ms(r.StartedAt ?? (r.Status == StepRunStatus.Queued ? null : r.CreatedAt)), Ms(r.FinishedAt),
-            tokens.GetValueOrDefault(r.Id), r.Verdict)).ToList();
+            tokens.GetValueOrDefault(r.Id), r.Verdict, filesVersions.TryGetValue(r.Id, out var files) ? files : null)).ToList();
+
 
         // Plan approval is a human gate, not a queued step: the journal says when a plan was approved.
         foreach (var approved in events.Where(e => e.Kind == "approve_plan"))

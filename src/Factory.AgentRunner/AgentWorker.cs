@@ -173,6 +173,7 @@ public static class AgentWorkerServiceCollectionExtensions
         services.AddSingleton<IAgentBackend, ClaudeCodeBackend>();
         services.AddSingleton<IAgentBackend, CodexBackend>();
         services.AddSingleton<ProfileRepository>();
+        services.TryAddSingleton<ProjectFilesRepository>();
         services.AddSingleton<AgentRunRepository>();
         services.AddSingleton<HumanActionRepository>();
         services.AddSingleton<IStepContracts, Steps.StepContracts>();

@@ -26,6 +26,7 @@ export const task = {
   criticRound: 'Critic round',
   fixes: 'Fixes',
   tokens: 'Tokens',
+  filesVersion: 'files v{{n}}',
   nOfMax: '{{n}} of {{max}}',
   rounds: 'Critic rounds',
   description: 'Description',

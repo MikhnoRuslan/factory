@@ -27,6 +27,7 @@ export const task: Messages<typeof en> = {
   created: 'Создана',
   criticRound: 'Раунд критика',
   fixes: 'Фиксы',
+  filesVersion: 'файлы v{{n}}',
   tokens: 'Токены',
   nOfMax: '{{n}} из {{max}}',
   rounds: 'Раунды критика',

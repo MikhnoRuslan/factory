@@ -231,11 +231,18 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
         var parser = new CodexStreamParser(onEvent);
         ProcessOutcome outcome;
         var skillFolders = new List<string>();
+        string? rulesOverride = null;
         try
         {
             if (request.Skills is { Count: > 0 } skills)
             {
                 StepSkills.WriteCodexSkills(request.WorkDir, skills, skillFolders);
+            }
+
+            // Rules the factory stores (T-036) replace the worktree's AGENTS.md for this session only.
+            if (request.RulesOutsideRepo && request.RulesFilePath is { } rules && File.Exists(rules))
+            {
+                rulesOverride = await AgentRules.WriteCodexOverrideAsync(request.WorkDir, rules, cancellationToken);
             }
 
             await using var raw = RawLog.Open(request.RawLogPath);
@@ -251,7 +258,12 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
         finally
         {
             StepSkills.RemoveCodexSkills(request.WorkDir, skillFolders);
+            if (rulesOverride is not null)
+            {
+                File.Delete(rulesOverride);
+            }
         }
+
 
         var answer = ReadAnswer(answerPath);
         var result = outcome switch

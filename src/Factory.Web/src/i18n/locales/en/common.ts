@@ -148,6 +148,18 @@ export const common = {
     fact_unknown: 'Unknown fact {{id}}',
     fact_invalid_state: 'Fact {{id}} has changed — refresh the page',
     fact_invalid: 'The fact is not valid',
+    files_outdated: 'The project files were changed meanwhile (now version {{version}}): reload and try again',
+    files_version_unknown: 'Unknown file version {{id}}',
+    file_unknown: 'No file {{id}}',
+    file_path_invalid: '“{{path}}”: the factory keeps files under .factory/ (except factory.yaml), AGENTS.md and CLAUDE.md',
+    file_content_invalid: 'The file content could not be read',
+    files_import_empty: 'Choose a zip archive or enter a folder on the server',
+    files_archive_invalid: 'Not a zip archive, or larger than the factory stores',
+    files_path_missing: 'The server has no folder {{path}}',
+    files_path_link: '{{path}} is a link: the import does not follow links',
+    files_import_changed: 'The files changed since the preview: preview the import again',
+
+    files_source_invalid: 'Unknown file source {{source}}',
   },
   validation: {
     range: 'must be between {{min}} and {{max}}',
@@ -159,6 +171,8 @@ export const common = {
     gate_mandatory: 'the {{gate}} gate is mandatory',
     after_outside_stage: 'the step must follow a step of its own stage',
     unknown_step: 'unknown step',
+    human_gate: 'Plan approval is a human gate: nothing attaches to it',
+
     prompt_required: 'an agent step needs a prompt',
     command_required: 'a command step needs a command',
     project_unknown: 'unknown project',

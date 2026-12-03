@@ -281,13 +281,15 @@ public sealed class AgentBackendTests
     }
 
     [Fact]
-    public void Project_skill_keeps_only_its_name_and_description_in_the_front_matter()
+    public void Project_skill_keeps_only_its_name_description_and_allowed_tools_in_the_front_matter()
     {
-        const string text = "---\nname: other\ndescription: >\n  Our coding\n  standard.\nhooks:\n  PreToolUse:\n    - command: ./run.sh\nallowed-tools: Bash\n---\n\n# Standard\n\nUse tabs.\n";
+        const string text = "---\nname: other\ndescription: >\n  Our coding\n  standard.\nhooks:\n  PreToolUse:\n    - command: ./run.sh\nallowed-tools: Bash\nmodel: opus\n---\n\n# Standard\n\nUse tabs.\n";
 
         var cleaned = Steps.StepContracts.ProjectSkillText("coding-standard", text);
 
-        Assert.Equal("---\nname: coding-standard\ndescription: \"Our coding standard.\"\n---\n# Standard\n\nUse tabs.\n", cleaned);
+        Assert.Equal("---\nname: coding-standard\ndescription: \"Our coding standard.\"\nallowed-tools: Bash\n---\n# Standard\n\nUse tabs.\n", cleaned);
+        Assert.Contains("allowed-tools:\n  - Read\n  - Grep\n---",
+            Steps.StepContracts.ProjectSkillText("lists", "---\nname: lists\ndescription: d\nallowed-tools:\n  - Read\n  - Grep\n---\nBody"), StringComparison.Ordinal);
         Assert.StartsWith("---\nname: notes\ndescription: \"The project", Steps.StepContracts.ProjectSkillText("notes", "Just text."), StringComparison.Ordinal);
     }
 

@@ -214,9 +214,15 @@ public sealed partial class WorkspaceManager
     /// </summary>
     public async Task<string> CommitAsync(TaskWorkspace workspace, string message, CancellationToken cancellationToken = default)
     {
-        // The factory's own files are never committed, even if a repository tracks or un-ignores the folder.
+        // The factory's own files are never committed, even if a repository tracks or un-ignores them: the run folder,
+        // Codex's step skills and the rules override (T-036) a crashed session may have left. An override the project
+        // tracks itself is the project's file (the factory never writes over one), so its changes are committed.
         await _git.RunAsync(workspace.Path, ["add", "--all"], cancellationToken);
-        await _git.RunAsync(workspace.Path, ["reset", "--quiet", "--", RunFolder], cancellationToken);
+        var trackedOverride = await _git.RunAsync(workspace.Path, ["ls-tree", "--name-only", "HEAD", "--", CodexRulesOverride], cancellationToken);
+        string[] owned = trackedOverride.Length == 0
+            ? [RunFolder, $":(glob){SkillFolders}/**", CodexRulesOverride]
+            : [RunFolder, $":(glob){SkillFolders}/**"];
+        await _git.RunAsync(workspace.Path, ["reset", "--quiet", "--", .. owned], cancellationToken);
         await _git.RunAsync(workspace.Path,
         [
             "-c", $"user.name={_options.AuthorName}", "-c", $"user.email={_options.AuthorEmail}",
@@ -352,11 +358,18 @@ public sealed partial class WorkspaceManager
     /// <summary>The factory's Codex skill folders of a step (T-033): written for one session, never committed.</summary>
     public const string SkillFolders = ".agents/skills/factory-*";
 
+    /// <summary>
+    /// Agent rules the factory stores for a project (T-036), given to Codex for one session as the file it prefers to
+    /// <c>AGENTS.md</c>; never committed.
+    /// </summary>
+    public const string CodexRulesOverride = "AGENTS.override.md";
+
     private static async Task EnsureExcludedAsync(string repository, CancellationToken cancellationToken)
     {
         var exclude = Path.Combine(repository, "info", "exclude");
         var existing = File.Exists(exclude) ? await File.ReadAllLinesAsync(exclude, cancellationToken) : [];
-        var missing = new[] { $"/{RunFolder}/", $"/{SkillFolders}/" }.Where(l => !existing.Contains(l)).ToList();
+        var missing = new[] { $"/{RunFolder}/", $"/{SkillFolders}/", $"/{CodexRulesOverride}" }.Where(l => !existing.Contains(l)).ToList();
+
         if (missing.Count == 0)
         {
             return;

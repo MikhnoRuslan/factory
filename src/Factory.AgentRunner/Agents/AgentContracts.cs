@@ -11,6 +11,10 @@ public enum AgentAccess
 }
 
 /// <summary>One headless agent session (ADR-0007: a new session per step, the task through stdin, JSON out).</summary>
+/// <param name="RulesOutsideRepo">
+/// The rules file is the factory's stored copy (T-036), not the worktree's <c>AGENTS.md</c>: Codex, which reads its
+/// rules from the worktree, gets it as <c>AGENTS.override.md</c> for the session.
+/// </param>
 public sealed record AgentRequest(
     string WorkDir,
     string Prompt,
@@ -21,7 +25,8 @@ public sealed record AgentRequest(
     string? RulesFilePath,
     TimeSpan Timeout,
     string RawLogPath,
-    IReadOnlyList<SkillPackage>? Skills = null);
+    IReadOnlyList<SkillPackage>? Skills = null,
+    bool RulesOutsideRepo = false);
 
 public sealed record TokenUsage(long Input, long CacheRead, long CacheWrite, long Output)
 {

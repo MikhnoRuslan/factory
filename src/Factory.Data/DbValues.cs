@@ -56,6 +56,18 @@ public static class DbValues
         [Domain.ProfileSource.Ui] = "ui",
     });
 
+    public static readonly DbValueMap<FilesSource> FilesSource = new(new Dictionary<FilesSource, string>
+    {
+        [Domain.Profiles.FilesSource.Repo] = "repo",
+        [Domain.Profiles.FilesSource.Factory] = "factory",
+    });
+
+    public static readonly DbValueMap<FilesOrigin> FilesOrigin = new(new Dictionary<FilesOrigin, string>
+    {
+        [Domain.Profiles.FilesOrigin.Import] = "import",
+        [Domain.Profiles.FilesOrigin.Ui] = "ui",
+    });
+
     public static readonly DbValueMap<TaskSource> TaskSource = new(new Dictionary<TaskSource, string>
     {
         [Domain.TaskSource.Manual] = "manual",

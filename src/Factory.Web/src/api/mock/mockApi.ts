@@ -4,6 +4,13 @@ import type {
   DailyStat,
   EvalRun,
   FactoryApi,
+  FileChange,
+  FileContent,
+  FilesImportInput,
+  FilesImportPreview,
+  FilesSaveResult,
+  FilesSource,
+  FilesVersion,
   Limits,
   LiveEvent,
   LogLine,
@@ -20,6 +27,9 @@ import type {
   Profile,
   ProfileValidationError,
   Project,
+  ProjectFiles,
+  SaveFileInput,
+  SkillStepsInput,
   ProjectCheck,
   StepKind,
   StepRun,
@@ -30,6 +40,12 @@ import type {
 import { defaultProfile, seed } from './seed'
 import { memorySeed } from './memorySeed'
 import { evalCaseStory } from './evalStory'
+import { filesSeed, type FilesStore } from './filesSeed'
+import {
+  checkFiles, diffFiles, filesDigest, folderFiles, frontMatter, fromBase64, isBinary, isStoredPath, normalizeFile, normalizePath, profilePath, readZip,
+
+  selectImport, skillFolders, skillName, textOf, toBase64, writeZip, SKILL_FILE, type StoredFile,
+} from '../../domain/projectFiles'
 import { readinessItems } from './readinessSeed'
 import { readinessVerdict } from '../../domain/readiness'
 import { projectNameError } from '../../domain/project'
@@ -60,6 +76,13 @@ export class MockFactoryApi implements FactoryApi {
   private readonly evalRuns: EvalRun[]
   private readonly facts: MemoryFact[]
   private readonly memoryEvents: MemoryEvent[]
+  /** Per project: where its files come from and the versions the factory stores (T-036). */
+  private readonly storedFiles: Record<string, FilesStore>
+  /**
+   * Per project: the steps each skill folder is bound to, by its full profile path (`skills[].path`), as the real
+   * profile keeps them; folders never bound here fall back on the seed's step skills (by name).
+   */
+  private readonly skillBindings: Record<string, Record<string, string[]>> = {}
   /** Per task: snapshots of the facts issued to its steps, the ids they cited, the ids it learned, dropped guesses. */
   private readonly receipts: Record<TaskId, { given: MemoryFact[]; cited: string[]; learned: string[]; dropped: string[] }>
   private memoryEventSeq: number
@@ -90,6 +113,7 @@ export class MockFactoryApi implements FactoryApi {
     this.acceptance = data.acceptanceReports
     this.profiles = data.profiles
     this.evalRuns = data.evalRuns
+    this.storedFiles = filesSeed(this.now())
     // Every seeded project was checked an hour ago, against its current profile.
     for (const project of this.projects) this.finishCheck(project.id, this.now() - 3_600_000)
     const memory = memorySeed(this.now())
@@ -372,6 +396,189 @@ export class MockFactoryApi implements FactoryApi {
 
   async exportProfileYaml(projectId: string) {
     return toYaml(await this.getProfile(projectId))
+  }
+
+  // ---------- stored project files (T-036) ----------
+  async getProjectFiles(projectId: string, version?: number): Promise<ProjectFiles> {
+    const store = this.filesOf(projectId)
+    const found = version === undefined ? store.versions.at(-1) : store.versions.find((v) => v.info.number === version)
+    if (version !== undefined && !found) throw new FactoryApiError('files_version_unknown', { id: String(version) })
+    const files = found?.files ?? []
+    const profile = this.profiles[projectId]
+    if (!profile) throw new FactoryApiError('project_unknown', { id: projectId })
+    return clone({
+      projectId,
+      source: store.source,
+      profileVersion: profile.version,
+      version: found?.info,
+      files: files.map((f) => ({ path: f.path, size: f.content.length, executable: f.executable, binary: isBinary(f.content) })),
+      skills: skillFolders(files).map((folder) => {
+        const content = [...folderFiles(files, folder).values()]
+        const main = content.find((f) => f.path === `${folder}/${SKILL_FILE}`)
+        return {
+          name: skillName(folder),
+          folder,
+          profilePath: profilePath(folder),
+          steps: this.skillSteps(projectId, folder),
+          files: content.length,
+          bytes: content.reduce((s, f) => s + f.content.length, 0),
+          allowedTools: !!main && 'allowed-tools' in (frontMatter(textOf(main)) ?? {}),
+        }
+      }),
+      issues: checkFiles(files),
+    })
+  }
+
+  async listFilesVersions(projectId: string): Promise<FilesVersion[]> {
+    return clone(this.filesOf(projectId).versions.map((v) => v.info).reverse())
+  }
+
+  async getFilesChanges(projectId: string, version: number): Promise<FileChange[]> {
+    const versions = this.filesOf(projectId).versions
+    const found = versions.find((v) => v.info.number === version)
+    if (!found) throw new FactoryApiError('files_version_unknown', { id: String(version) })
+    return diffFiles(versions.find((v) => v.info.number === version - 1)?.files ?? [], found.files)
+  }
+
+  async getFileContent(projectId: string, path: string, version?: number): Promise<FileContent> {
+    const versions = this.filesOf(projectId).versions
+    const found = version === undefined ? versions.at(-1) : versions.find((v) => v.info.number === version)
+    const file = found?.files.find((f) => f.path === path)
+    if (!found || !file) throw new FactoryApiError('file_unknown', { id: path })
+    return isBinary(file.content)
+      ? { path, version: found.info.number, executable: file.executable, binary: true, base64: toBase64(file.content) }
+      : { path, version: found.info.number, executable: file.executable, binary: false, text: textOf(file) }
+  }
+
+  async saveFile(projectId: string, input: SaveFileInput): Promise<FilesSaveResult> {
+    const path = normalizePath(input.path)
+    if (!path || !isStoredPath(path)) throw new FactoryApiError('file_path_invalid', { path: input.path })
+    let content: Uint8Array
+    try {
+      content = input.base64 !== undefined ? fromBase64(input.base64) : new TextEncoder().encode(input.text ?? '')
+    } catch {
+      throw new FactoryApiError('file_content_invalid')
+    }
+    const current = this.filesAt(projectId, input.baseVersion)
+    const executable = input.executable ?? current.find((f) => f.path === path)?.executable ?? false
+    const next = [...current.filter((f) => f.path !== path), normalizeFile({ path, content, executable })]
+    return this.saveFiles(projectId, next, 'ui')
+  }
+
+  async deleteFile(projectId: string, path: string, baseVersion: number): Promise<FilesSaveResult> {
+    const current = this.filesAt(projectId, baseVersion)
+    const target = path.replace(/\/+$/, '')
+    const next = current.filter((f) => f.path !== target && !f.path.startsWith(`${target}/`))
+    if (next.length === current.length) throw new FactoryApiError('file_unknown', { id: path })
+    return this.saveFiles(projectId, next, 'ui')
+  }
+
+  async importFiles(projectId: string, input: FilesImportInput): Promise<FilesImportPreview> {
+    let entries: StoredFile[]
+    if (input.zip !== undefined) {
+      try {
+        entries = await readZip(fromBase64(input.zip))
+      } catch {
+        throw new FactoryApiError('files_archive_invalid')
+      }
+    } else if (input.serverPath?.trim()) {
+      // The mock has no server disk: every folder is missing.
+      throw new FactoryApiError('files_path_missing', { path: input.serverPath })
+    } else {
+      throw new FactoryApiError('files_import_empty')
+    }
+    const current = this.filesAt(projectId, input.baseVersion)
+    const { files, issues } = selectImport(entries)
+    issues.push(...checkFiles(files))
+    // A file with a secret is listed without its diff, so the secret is not shown back.
+    const secrets = new Set(issues.filter((i) => i.code === 'secret_found').map((i) => i.path))
+    const changes = diffFiles(current, files).map((c) => (secrets.has(c.path) ? { path: c.path, change: c.change } : c))
+    const preview: FilesImportPreview = { changes, issues, digest: await filesDigest(files) }
+    if (!input.apply || issues.some((i) => i.blocking)) return preview
+    if (input.digest !== undefined && input.digest !== preview.digest) throw new FactoryApiError('files_import_changed')
+    const saved = this.saveFiles(projectId, files, 'import')
+    return { ...preview, version: saved.version }
+  }
+
+  async exportFilesZip(projectId: string, version?: number): Promise<Blob> {
+    const versions = this.filesOf(projectId).versions
+    const found = version === undefined ? versions.at(-1) : versions.find((v) => v.info.number === version)
+    return new Blob([writeZip(found?.files ?? []) as BlobPart], { type: 'application/zip' })
+  }
+
+  async setFilesSource(projectId: string, source: FilesSource) {
+    if (source !== 'repo' && source !== 'factory') throw new FactoryApiError('files_source_invalid', { source })
+    this.filesOf(projectId).source = source
+    this.emit({ type: 'profile_updated', projectId })
+  }
+
+  async bindSkillSteps(projectId: string, input: SkillStepsInput): Promise<ProfileValidationError[]> {
+    const profile = this.profiles[projectId]
+    if (!profile) throw new FactoryApiError('project_unknown', { id: projectId })
+    if (profile.version !== input.profileVersion) throw new FactoryApiError('profile_outdated', { version: profile.version })
+    const builtin = new Set(profile.steps.map((s) => s.kind as string))
+    const custom = new Set(profile.customSteps.map((c) => c.name))
+    const errors: ProfileValidationError[] = []
+    input.steps.forEach((step, j) => {
+      if (step === 'plan_approval') errors.push({ path: `skills.steps[${j}]`, code: 'human_gate', params: { step } })
+      else if (!builtin.has(step) && !custom.has(step)) errors.push({ path: `skills.steps[${j}]`, code: 'unknown_step', params: { step } })
+    })
+    if (errors.length > 0) return errors
+
+    const name = skillName(input.folder)
+    const bindings = (this.skillBindings[projectId] ??= {})
+    bindings[profilePath(input.folder)] = [...new Set(input.steps)]
+    // The step's skill list shows names; another folder with the same name keeps its own bindings.
+    for (const step of profile.steps) {
+      const others = (step.skills ?? []).filter((s) => !(s.source === 'project' && s.name === name))
+      const bound = Object.entries(bindings).some(([p, steps]) => skillName(p) === name && steps.includes(step.kind))
+      step.skills = bound ? [...others, { name, source: 'project' }] : others
+    }
+    profile.version += 1
+    this.emit({ type: 'profile_updated', projectId })
+    return []
+  }
+
+  private filesOf(projectId: string): FilesStore {
+    this.requireProject(projectId)
+    return (this.storedFiles[projectId] ??= { source: 'repo', versions: [] })
+  }
+
+  /** The files of `baseVersion`, which must be the current version: a change is made on what the user saw. */
+  private filesAt(projectId: string, baseVersion: number): StoredFile[] {
+    const latest = this.filesOf(projectId).versions.at(-1)
+    if ((latest?.info.number ?? 0) !== baseVersion) throw new FactoryApiError('files_outdated', { version: latest?.info.number ?? 0 })
+    return latest?.files ?? []
+  }
+
+  private saveFiles(projectId: string, files: StoredFile[], origin: FilesVersion['origin']): FilesSaveResult {
+    const issues = checkFiles(files)
+    if (issues.some((i) => i.blocking)) return { issues }
+    const store = this.filesOf(projectId)
+    const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : 1))
+    const info: FilesVersion = {
+      number: (store.versions.at(-1)?.info.number ?? 0) + 1, origin, createdAt: this.now(),
+      files: sorted.length, bytes: sorted.reduce((s, f) => s + f.content.length, 0),
+    }
+    store.versions.push({ info, files: sorted })
+    this.emit({ type: 'profile_updated', projectId })
+    return { version: clone(info) }
+  }
+
+  /** Steps a skill folder is bound to, by its full path; a folder never bound in the mock takes the seed's by name. */
+  private skillSteps(projectId: string, folder: string): string[] {
+    const bound = this.skillBindings[projectId]?.[profilePath(folder)]
+    if (bound) return [...bound]
+    const name = skillName(folder)
+    return (this.profiles[projectId]?.steps ?? [])
+      .filter((s) => s.skills?.some((k) => k.source === 'project' && k.name === name))
+      .map((s) => s.kind as string)
+  }
+
+  /** The stored file version an agent step of the project works with, when it reads its files from the factory. */
+  private filesVersionFor(projectId: string): number | undefined {
+    const store = this.storedFiles[projectId]
+    return store?.source === 'factory' ? (store.versions.at(-1)?.info.number ?? 0) : undefined
   }
 
   // ---------- readiness check (T-035) ----------
@@ -818,6 +1025,9 @@ export class MockFactoryApi implements FactoryApi {
     }
     const model = this.profiles[t.projectId]?.steps.find((x) => x.kind === kind)?.model
     const step: StepRun = { ...this.newStep(kind, names[kind], executor[kind], model), ...extra }
+    const filesVersion = executor[kind] === 'claude' || executor[kind] === 'codex' ? this.filesVersionFor(t.projectId) : undefined
+    if (filesVersion !== undefined) step.filesVersion = filesVersion
+
     t.steps.push(step)
     if (message) this.addLog(t.id, step.id, 'message', message)
     this.touch(t)

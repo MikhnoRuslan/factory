@@ -10,6 +10,8 @@ public sealed partial class SchemaValuesTests(PostgresFixture postgres) : Databa
     {
         { "projects", "scm", [.. DbValues.Scm.DbValues] },
         { "project_profiles", "source", [.. DbValues.ProfileSource.DbValues] },
+        { "projects", "files_source", [.. DbValues.FilesSource.DbValues] },
+        { "project_file_versions", "origin", [.. DbValues.FilesOrigin.DbValues] },
         { "tasks", "source", [.. DbValues.TaskSource.DbValues] },
         { "tasks", "status", [.. DbValues.TaskStatus.DbValues] },
         { "tasks", "waiting_kind", [.. DbValues.WaitingKind.DbValues] },

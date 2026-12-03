@@ -93,6 +93,7 @@ export function TaskPage() {
                       {s.verdict && <span className="tl-verdict">{s.verdict}</span>}
                     </div>
                     <div className="tl-meta">
+                      {s.filesVersion !== undefined && <span className="mono faint">{t('task.filesVersion', { n: s.filesVersion })}</span>}
                       {s.model && <span className="mono">{s.model}</span>}
                       <span className="mono">{duration > 0 ? formatDuration(duration) : '—'}</span>
                       <span className="mono" style={{ minWidth: 48, textAlign: 'right' }}>{s.tokens > 0 ? formatTokens(s.tokens) : '—'}</span>

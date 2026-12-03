@@ -16,9 +16,10 @@ public sealed record NewProjectInput(
 
 public sealed record QueueReasonDto(string Code, int? Running = null, int? Capacity = null);
 
+/// <summary><c>FilesVersion</c>: the version of the project's stored files the step worked with (T-036); absent for the repository's.</summary>
 public sealed record StepRunDto(
     string Id, string Kind, string Name, string Executor, string? Model, string State, int? Round, int? Fix,
-    long? StartedAt, long? FinishedAt, long Tokens, string? Verdict);
+    long? StartedAt, long? FinishedAt, long Tokens, string? Verdict, int? FilesVersion = null);
 
 public sealed record QuestionDto(string Id, string Text, string? Answer = null);
 

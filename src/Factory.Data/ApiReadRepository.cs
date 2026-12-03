@@ -26,6 +26,22 @@ public sealed class ApiReadRepository(NpgsqlDataSource dataSource)
         return tokens;
     }
 
+    /// <summary>The version of the project's stored files each step of a task worked with (T-036); steps on the repository's files are left out.</summary>
+    public async Task<IReadOnlyDictionary<long, int>> StepFilesVersionsAsync(long taskId, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            "SELECT id, files_version FROM step_runs WHERE task_id = @task_id AND files_version IS NOT NULL");
+        command.Parameters.AddWithValue("task_id", taskId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var versions = new Dictionary<long, int>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            versions[reader.GetInt64(0)] = reader.GetInt32(1);
+        }
+
+        return versions;
+    }
+
     /// <summary>
     /// The log lines of one written batch (its <c>agent_logs</c> notification names the id range). Batches of one task
     /// written at once can commit out of id order, so the live stream reads each batch by its own range.

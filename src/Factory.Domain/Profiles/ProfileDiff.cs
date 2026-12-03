@@ -51,7 +51,7 @@ public sealed record ProfileDiff(IReadOnlyList<string> ChangedPaths, string Text
     }
 
     /// <summary>A unified diff by longest common subsequence; profiles are a few hundred lines at most.</summary>
-    private static string Unified(string[] before, string[] after)
+    internal static string Unified(string[] before, string[] after, string from = "current", string to = "repository")
     {
         var lcs = new int[before.Length + 1, after.Length + 1];
         for (var i = before.Length - 1; i >= 0; i--)
@@ -82,7 +82,7 @@ public sealed record ProfileDiff(IReadOnlyList<string> ChangedPaths, string Text
             }
         }
 
-        var text = new StringBuilder("--- current\n+++ repository\n");
+        var text = new StringBuilder($"--- {from}\n+++ {to}\n");
         var index = 0;
         while (index < edits.Count)
         {

@@ -26,6 +26,7 @@ public static class FactoryApi
         services.TryAddSingleton<TaskRepository>();
         services.TryAddSingleton<ProjectRepository>();
         services.TryAddSingleton<ProfileRepository>();
+        services.TryAddSingleton<ProjectFilesRepository>();
         services.TryAddSingleton<AgentRunRepository>();
         services.TryAddSingleton<AcceptanceReportRepository>();
         services.TryAddSingleton<ApiReadRepository>();
@@ -73,6 +74,8 @@ public static class FactoryApi
         var api = app.MapGroup("/api");
         api.MapProjectEndpoints();
         api.MapProfileEndpoints();
+        api.MapProjectFilesEndpoints();
+
         api.MapTaskEndpoints();
         api.MapLimitEndpoints();
         api.MapMemoryEndpoints();
