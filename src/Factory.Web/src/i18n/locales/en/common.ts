@@ -126,6 +126,8 @@ export const common = {
     profile_outdated: 'The profile was changed meanwhile (now version {{version}}): reload it and apply your changes again',
     answers_required: 'Answer every question',
     origin_forbidden: 'This page may not change the factory',
+    signed_out: 'Your sign-in has ended; reload the page to sign in again',
+    access_denied: 'Your account may not use this factory; ask its administrator for access',
     action_pending: 'The factory has not applied the action yet; check the task in a moment',
     not_available: 'Not available in this version of the factory yet',
     server_error: 'The factory could not answer; try again',

@@ -2,6 +2,7 @@
 
   <!-- Host process for now: Factory API plus the workers, wired in Program.cs. -->
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
   </ItemGroup>
 

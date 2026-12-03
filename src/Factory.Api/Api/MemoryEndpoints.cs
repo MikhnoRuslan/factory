@@ -1,4 +1,6 @@
+using System.Security.Claims;
 using Factory.AgentRunner.Memory;
+using Factory.Api.Startup;
 using Factory.Data;
 using Factory.Domain.Memory;
 using Factory.Workspace;
@@ -53,8 +55,6 @@ public sealed record MemoryReviewInput(string Action);
 /// </summary>
 public static class MemoryEndpoints
 {
-    private const string Actor = "local";
-
     public static void MapMemoryEndpoints(this IEndpointRouteBuilder api)
     {
         api.MapGet("/projects/{id}/memory", ListAsync);
@@ -107,17 +107,19 @@ public static class MemoryEndpoints
     }
 
     private static async Task<IResult> AddAsync(
-        string id, MemoryFactInputDto input, ProjectRepository projects, MemoryRepository memory, CancellationToken cancellationToken)
+        string id, MemoryFactInputDto input, ClaimsPrincipal user, ProjectRepository projects, MemoryRepository memory, CancellationToken cancellationToken)
     {
         var project = await ProjectAsync(id, projects, cancellationToken);
-        var fact = await Run(() => memory.AddAsync(project.Id, ToInput(input), Actor, cancellationToken));
+        var fact = await Run(() => memory.AddAsync(project.Id, ToInput(input), Access.ActorOf(user), cancellationToken));
         return Results.Created($"/api/memory/{FactIds.Format(fact.Id)}", ToDto(fact));
     }
 
-    private static async Task<MemoryFactDto> UpdateAsync(string id, MemoryFactInputDto input, MemoryRepository memory, CancellationToken cancellationToken) =>
-        ToDto(await Run(() => memory.UpdateAsync(FactId(id), ToInput(input), Actor, cancellationToken)));
+    private static async Task<MemoryFactDto> UpdateAsync(
+        string id, MemoryFactInputDto input, ClaimsPrincipal user, MemoryRepository memory, CancellationToken cancellationToken) =>
+        ToDto(await Run(() => memory.UpdateAsync(FactId(id), ToInput(input), Access.ActorOf(user), cancellationToken)));
 
-    private static async Task<IResult> ReviewAsync(string id, MemoryReviewInput input, MemoryRepository memory, CancellationToken cancellationToken)
+    private static async Task<IResult> ReviewAsync(
+        string id, MemoryReviewInput input, ClaimsPrincipal user, MemoryRepository memory, CancellationToken cancellationToken)
     {
         var action = input.Action switch
         {
@@ -131,16 +133,17 @@ public static class MemoryEndpoints
         };
         await Run(async () =>
         {
-            await memory.ReviewAsync(FactId(id), action, Actor, cancellationToken);
+            await memory.ReviewAsync(FactId(id), action, Access.ActorOf(user), cancellationToken);
             return true;
         });
         return Results.NoContent();
     }
 
-    private static async Task<IResult> ExportAsync(string id, ProjectRepository projects, MemoryRepository memory, CancellationToken cancellationToken)
+    private static async Task<IResult> ExportAsync(
+        string id, ClaimsPrincipal user, ProjectRepository projects, MemoryRepository memory, CancellationToken cancellationToken)
     {
         var project = await ProjectAsync(id, projects, cancellationToken);
-        return Results.Text(await memory.ExportAsync(project.Id, project.Name, Actor, cancellationToken), "text/markdown; charset=utf-8");
+        return Results.Text(await memory.ExportAsync(project.Id, project.Name, Access.ActorOf(user), cancellationToken), "text/markdown; charset=utf-8");
     }
 
     private static async Task<T> Run<T>(Func<Task<T>> action)

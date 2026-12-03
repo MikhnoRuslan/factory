@@ -16,6 +16,8 @@ export type ApiErrorCode =
   | 'profile_outdated'
   | 'answers_required'
   | 'origin_forbidden'
+  | 'signed_out'
+  | 'access_denied'
   | 'action_pending'
   | 'not_available'
   | 'server_error'

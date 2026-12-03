@@ -87,7 +87,8 @@ public sealed record FactoryTask
     public DateTimeOffset? FinishedAt { get; init; }
 }
 
-public sealed record NewTask(long ProjectId, TaskSource Source, string? ExternalRef, string Title, string Description);
+/// <param name="CreatedBy">Who created a manual task (T-025): the signed-in user, or <c>local</c> without sign-in.</param>
+public sealed record NewTask(long ProjectId, TaskSource Source, string? ExternalRef, string Title, string Description, string? CreatedBy = null);
 
 public enum EventActor
 {
