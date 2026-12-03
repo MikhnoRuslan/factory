@@ -18,6 +18,8 @@ export const readiness = {
   showOutput: 'Output',
   hideOutput: 'Hide output',
   fix: 'Fix',
+  groupRunning: 'checking…',
+  groupWaiting: 'waiting',
   fixHint: 'Writes {{path}} into the profile as a new version and checks again',
   fixed: 'Fix saved as a new profile version; checking again',
   started: 'Check started',

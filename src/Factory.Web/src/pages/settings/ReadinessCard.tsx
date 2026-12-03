@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation } from 'react-router-dom'
 import { useApi, useQuery } from '../../api/context'
@@ -6,7 +6,7 @@ import type { ProjectCheck, ReadinessItem, ReadinessStatus } from '../../api/typ
 import { useToast } from '../../components/toast-context'
 import { Hint } from '../../components/Tooltip'
 import { ErrorBox, Loading } from '../../components/ui'
-import { groupItems, splitKey } from '../../domain/readiness'
+import { checkGroups, splitKey } from '../../domain/readiness'
 import { formatAgoPhrase } from '../../domain/format'
 import { useNow } from '../../hooks/useNow'
 import i18n, { errorText } from '../../i18n'
@@ -33,7 +33,9 @@ function itemText(item: ReadinessItem): string {
 
 /**
  * The readiness check on the settings screen (T-035): what the factory needs for this project, item by item, with the
- * output of what failed and a one-click fix where the factory knows one. Reloads on `project_checked`.
+ * output of what failed and a one-click fix where the factory knows one. Reloads on `project_checked`. Folded by
+ * default (its state stays in the head); a check that runs fills in group by group, the group being checked with a
+ * loader.
  */
 export function ReadinessCard({ projectId }: { projectId: string }) {
   const { t } = useTranslation()
@@ -42,14 +44,25 @@ export function ReadinessCard({ projectId }: { projectId: string }) {
   const now = useNow(30_000)
   const checkQ = useQuery((a) => a.getProjectCheck(projectId), [projectId])
   const [busy, setBusy] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
   const location = useLocation()
+  // A link to the check ("Open the check") opens it.
+  const [open, setOpen] = useState(() => location.hash === '#readiness')
+  // ...also when the page is already open: the hash changes without a remount.
+  const [hash, setHash] = useState(location.hash)
+  if (hash !== location.hash) {
+    setHash(location.hash)
+    if (location.hash === '#readiness') setOpen(true)
+  }
+  const bodyId = useId()
+  const ref = useRef<HTMLElement>(null)
   const loaded = !!checkQ.data
   useEffect(() => {
     if (loaded && location.hash === '#readiness') ref.current?.scrollIntoView({ block: 'start' })
   }, [loaded, location.hash])
 
   const act = async (fn: () => Promise<unknown>, done: string) => {
+    // Asking for a check shows it being run.
+    setOpen(true)
     setBusy(true)
     try {
       await fn()
@@ -64,17 +77,23 @@ export function ReadinessCard({ projectId }: { projectId: string }) {
   const check = checkQ.data?.projectId === projectId ? checkQ.data : undefined
   const pending = check?.status === 'requested' || check?.status === 'running'
   return (
-    <div className="card" id="readiness" ref={ref}>
-      <div className="card-head">
-        {t('readiness.title')}
-        {check && <span className={`readiness-state ${stateTone(check)}`}>{stateText(check)}</span>}
-        <span className="grow" />
+    <section className={`card stage readiness-card${open ? '' : ' collapsed'}`} id="readiness" ref={ref} aria-labelledby={`${bodyId}-title`}>
+      <div className="readiness-head">
+        <button className="stage-head" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((v) => !v)}>
+          <span className="chevron" aria-hidden>›</span>
+          <span id={`${bodyId}-title`} className="stage-title">{t('readiness.title')}</span>
+          {check && <span className={`readiness-state ${stateTone(check)}`}>{pending && <span className="st running" aria-hidden />}{stateText(check)}</span>}
+        </button>
+        {/* Spinners are not read aloud: the group being checked is announced here. */}
+        <span className="sr-only" aria-live="polite">
+          {check?.running ? `${t(`readiness.groups.${check.running}`)}: ${t('readiness.groupRunning')}` : ''}
+        </span>
         <button className="btn" disabled={busy || pending || !check}
           onClick={() => act(() => api.runProjectCheck(projectId), t('readiness.started'))}>
           {check && check.status !== 'none' ? t('readiness.rerun') : t('readiness.run')}
         </button>
       </div>
-      <div className="card-body stack">
+      <div className="card-body stack" id={bodyId} hidden={!open}>
         {checkQ.error && <ErrorBox error={checkQ.error} />}
         {!check && !checkQ.error && <Loading />}
         {check && (
@@ -91,9 +110,12 @@ export function ReadinessCard({ projectId }: { projectId: string }) {
               </div>
             )}
             {check.status === 'failed' && check.error && <div className="error-box" role="alert">{t('readiness.state.error', { error: check.error })}</div>}
-            {groupItems(check.items).map(({ group, items }) => (
-              <section key={group} className="readiness-group" aria-label={t(`readiness.groups.${group}`)}>
-                <div className="readiness-group-head">{t(`readiness.groups.${group}`)}</div>
+            {checkGroups(check).map(({ group, items, state }) => (
+              <section key={group} className="readiness-group" aria-label={t(`readiness.groups.${group}`)} aria-busy={state === 'running'}>
+                <div className="readiness-group-head">
+                  {t(`readiness.groups.${group}`)}
+                  <GroupState state={state} />
+                </div>
                 {items.map((item) => (
                   <Row key={item.key} item={item} busy={busy}
                     onFix={() => act(() => api.applyReadinessFix(projectId, item.key), t('readiness.fixed'))} />
@@ -103,8 +125,15 @@ export function ReadinessCard({ projectId }: { projectId: string }) {
           </>
         )}
       </div>
-    </div>
+    </section>
   )
+}
+
+/** Where a running check is with a group: checking it now (a loader) or not there yet. */
+function GroupState({ state }: { state: ReturnType<typeof checkGroups>[number]['state'] }) {
+  if (state === 'running') return <span className="readiness-group-state"><span className="st running" aria-hidden />{i18n.t('readiness.groupRunning')}</span>
+  if (state === 'waiting') return <span className="readiness-group-state faint">{i18n.t('readiness.groupWaiting')}</span>
+  return null
 }
 
 function Row({ item, busy, onFix }: { item: ReadinessItem; busy: boolean; onFix: () => void }) {

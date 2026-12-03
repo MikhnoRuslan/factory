@@ -789,7 +789,12 @@ export interface ProjectCheck {
   requestedAt?: number | null
   startedAt?: number | null
   finishedAt?: number | null
+  /** A finished check's items; while one is asked for or runs, what it found so far. */
   items: ReadinessItem[]
+  /** While the check runs: the group it checks now. */
+  running?: ReadinessGroup | null
+  /** While the check runs: the groups it finished. */
+  checked?: ReadinessGroup[] | null
 }
 
 export type ValidationCode =

@@ -23,14 +23,15 @@ public sealed record ProjectCheck(
     string? Error,
     DateTimeOffset RequestedAt,
     DateTimeOffset? StartedAt,
-    DateTimeOffset? FinishedAt);
+    DateTimeOffset? FinishedAt,
+    string? ProgressJson = null);
 
 /// <summary>The latest readiness check of each project (T-035): asked for, claimed by the worker, finished.</summary>
 public sealed class ProjectCheckRepository(NpgsqlDataSource dataSource)
 {
     public const string Channel = "project_checks";
 
-    private const string Columns = "project_id, status, profile_version, commit, report, error, requested_at, started_at, finished_at";
+    private const string Columns = "project_id, status, profile_version, commit, report, error, requested_at, started_at, finished_at, progress";
 
     /// <summary>
     /// Asks for a check of the project's profile version; false when one is already asked for (it reads the profile when
@@ -59,7 +60,7 @@ public sealed class ProjectCheckRepository(NpgsqlDataSource dataSource)
     {
         await using var command = dataSource.CreateCommand(
             $"""
-            UPDATE project_checks SET status = 'running', started_at = now()
+            UPDATE project_checks SET status = 'running', started_at = now(), progress = NULL
             WHERE project_id = (
                 SELECT project_id FROM project_checks WHERE status = 'requested' ORDER BY requested_at LIMIT 1 FOR UPDATE SKIP LOCKED)
             RETURNING {Columns}
@@ -74,7 +75,7 @@ public sealed class ProjectCheckRepository(NpgsqlDataSource dataSource)
     public async Task<int> RequeueRunningAsync(CancellationToken cancellationToken = default)
     {
         await using var command = dataSource.CreateCommand(
-            "UPDATE project_checks SET status = 'requested', started_at = NULL, rerun = false WHERE status = 'running'");
+            "UPDATE project_checks SET status = 'requested', started_at = NULL, rerun = false, progress = NULL WHERE status = 'running'");
         return await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -90,7 +91,7 @@ public sealed class ProjectCheckRepository(NpgsqlDataSource dataSource)
             SET status = CASE WHEN rerun THEN 'requested' ELSE @status END,
                 requested_at = CASE WHEN rerun THEN now() ELSE requested_at END,
                 started_at = CASE WHEN rerun THEN NULL ELSE started_at END,
-                rerun = false,
+                rerun = false, progress = NULL,
                 profile_version = @version, commit = @commit, report = @report, error = @error, finished_at = now()
             WHERE project_id = @project AND status = 'running'
             """);
@@ -100,6 +101,15 @@ public sealed class ProjectCheckRepository(NpgsqlDataSource dataSource)
         command.Parameters.Add(new NpgsqlParameter("commit", NpgsqlDbType.Text) { Value = (object?)commit ?? DBNull.Value });
         command.Parameters.Add(new NpgsqlParameter("report", NpgsqlDbType.Jsonb) { Value = (object?)reportJson ?? DBNull.Value });
         command.Parameters.Add(new NpgsqlParameter("error", NpgsqlDbType.Text) { Value = (object?)error ?? DBNull.Value });
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>How far the running check got (JSON of <c>ReadinessProgress</c>); the screen follows it live.</summary>
+    public async Task ProgressAsync(long projectId, string progressJson, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand("UPDATE project_checks SET progress = @progress WHERE project_id = @project AND status = 'running'");
+        command.Parameters.AddWithValue("project", projectId);
+        command.Parameters.Add(new NpgsqlParameter("progress", NpgsqlDbType.Jsonb) { Value = progressJson });
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -134,5 +144,6 @@ public sealed class ProjectCheckRepository(NpgsqlDataSource dataSource)
         reader.IsDBNull(5) ? null : reader.GetString(5),
         reader.GetFieldValue<DateTimeOffset>(6),
         reader.IsDBNull(7) ? null : reader.GetFieldValue<DateTimeOffset>(7),
-        reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8));
+        reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8),
+        reader.IsDBNull(9) ? null : reader.GetString(9));
 }

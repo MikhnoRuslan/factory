@@ -16,6 +16,8 @@ public sealed class ScmReadiness(ScmGateway gateway, WorkspaceManager workspaces
 {
     public int Order => 10;
 
+    public ReadinessGroup FirstGroup => ReadinessGroup.Access;
+
     /// <summary>
     /// A local working copy (T-039): a task ends with its <c>factory/&lt;task&gt;</c> branch pushed into it, the checked-out
     /// branch and the files there untouched. Publish PR has nothing to open there: on, it only records a pull request

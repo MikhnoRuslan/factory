@@ -15,6 +15,26 @@ public static class ReadinessJson
 
     public static string Write(IReadOnlyList<ReadinessItem> items) => JsonSerializer.Serialize(items, Options);
 
+    public static string Write(ReadinessProgress progress) => JsonSerializer.Serialize(progress, Options);
+
+    /// <summary>The stored progress of a running check; null when there is none or it is not readable.</summary>
+    public static ReadinessProgress? ReadProgress(string? json)
+    {
+        if (json is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<ReadinessProgress>(json, Options);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The stored items; none when the JSON is missing or not readable (an older format).</summary>
     public static IReadOnlyList<ReadinessItem> Read(string? json)
     {

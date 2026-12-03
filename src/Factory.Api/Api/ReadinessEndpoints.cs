@@ -13,7 +13,8 @@ public sealed record ReadinessItemDto(
 
 /// <summary>
 /// A project's latest readiness check (UI: <c>ProjectCheck</c>). <see cref="Status"/> is <c>none</c> before the first
-/// one; <see cref="Stale"/> says the profile changed since it ran.
+/// one; <see cref="Stale"/> says the profile changed since it ran. A check asked for or running shows what it found so
+/// far: <see cref="Running"/> is the group it checks now, <see cref="Checked"/> the groups it finished.
 /// </summary>
 public sealed record ProjectCheckDto(
     string ProjectId,
@@ -27,7 +28,9 @@ public sealed record ProjectCheckDto(
     long? RequestedAt,
     long? StartedAt,
     long? FinishedAt,
-    IReadOnlyList<ReadinessItemDto> Items);
+    IReadOnlyList<ReadinessItemDto> Items,
+    string? Running = null,
+    IReadOnlyList<string>? Checked = null);
 
 public sealed record ReadinessFixInput(string Key);
 
@@ -121,7 +124,10 @@ public static class ReadinessEndpoints
             return new ProjectCheckDto(TaskViews.Id(projectId), "none", null, false, null, currentVersion, null, null, null, null, null, []);
         }
 
-        var items = ReadinessJson.Read(check.ReportJson);
+        // A new check starts from nothing: the previous items would read as the new ones.
+        var going = check.Status is ProjectCheckStatus.Requested or ProjectCheckStatus.Running;
+        var progress = going ? ReadinessJson.ReadProgress(check.ProgressJson) : null;
+        var items = going ? progress?.Items ?? [] : ReadinessJson.Read(check.ReportJson);
         var done = check.Status == ProjectCheckStatus.Done;
         return new ProjectCheckDto(
             TaskViews.Id(projectId),
@@ -136,7 +142,9 @@ public static class ReadinessEndpoints
             check.StartedAt?.ToUnixTimeMilliseconds(),
             check.FinishedAt?.ToUnixTimeMilliseconds(),
             [.. items.Select(i => new ReadinessItemDto(
-                Snake(i.Group), i.Key, Snake(i.Status), i.Code, i.Params, i.Output, i.Fix is null ? null : new ReadinessFixDto(i.Fix.Path, i.Fix.Value)))]);
+                Snake(i.Group), i.Key, Snake(i.Status), i.Code, i.Params, i.Output, i.Fix is null ? null : new ReadinessFixDto(i.Fix.Path, i.Fix.Value)))],
+            progress?.Running is { } running ? Snake(running) : null,
+            going ? [.. (progress?.Checked ?? []).Select(Snake)] : null);
     }
 
     private static string Snake<T>(T value) where T : struct, Enum => value.ToString().ToLowerInvariant();

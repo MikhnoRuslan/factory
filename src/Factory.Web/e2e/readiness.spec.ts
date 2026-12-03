@@ -14,9 +14,14 @@ test('a red readiness check warns on the project page and links to its output', 
 test('the fix of an item saves a new profile version and checks again', async ({ page }) => {
   await page.goto('/projects/orders-api/settings')
   const card = page.locator('#readiness')
+  // Folded by default: the head keeps the state, the items open on a click.
+  await expect(card.locator('.readiness-row')).toHaveCount(0)
+  await card.getByRole('button', { name: /Readiness check/ }).click()
   await expect(card.locator('.readiness-row.warning', { hasText: 'Unit' })).toBeVisible()
   await card.getByRole('button', { name: 'Fix' }).click()
-  await expect(page.getByText('profile v2')).toBeVisible()
+  // The new check fills in group by group: one is being checked, the previous items are gone.
+  await expect(card.locator('.readiness-group[aria-busy="true"]')).toHaveCount(1)
+  await expect(page.getByText('profile v2')).toBeVisible({ timeout: 15_000 })
   await expect(card.locator('.readiness-row.ok', { hasText: 'Unit' })).toBeVisible({ timeout: 15_000 })
   await expect(card.getByRole('button', { name: 'Fix' })).toHaveCount(0)
 })

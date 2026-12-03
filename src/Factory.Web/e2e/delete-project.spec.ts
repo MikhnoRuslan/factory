@@ -7,7 +7,7 @@ test('a project is deleted from the factory after its name is typed', async ({ p
   await page.getByRole('button', { name: 'Connect project' }).click()
   await expect(page).toHaveURL(/\/projects\/legacy-crm\/settings$/)
   // The check that starts on connection keeps the project until it ends.
-  await expect(page.locator('#readiness .readiness-row').first()).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('#readiness .readiness-state')).toHaveClass(/ (ok|warning|failed)$/, { timeout: 15_000 })
 
   const card = page.locator('#delete-project')
   await card.getByRole('button', { name: 'Delete project…' }).click()

@@ -427,11 +427,21 @@ fieldset.release-grid:disabled { opacity: .55; }
 .round-expand { position: absolute; top: 9px; right: 9px; }
 
 /* ---------- Readiness check (T-035) ---------- */
-.readiness-state { font-weight: 500; font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--surface-2); color: var(--text-2); }
+.readiness-state { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--surface-2); color: var(--text-2); }
+.readiness-state .st { width: 11px; height: 11px; }
 .readiness-state.ok { background: var(--st-done-soft); color: var(--st-done); }
 .readiness-state.warning { background: var(--ex-orch-soft); color: var(--ex-orch); }
 .readiness-state.failed { background: var(--st-failed-soft); color: var(--st-failed); }
-.readiness-group-head { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); margin: 4px 0 2px; }
+.readiness-group-head { display: flex; align-items: center; gap: 10px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); margin: 4px 0 2px; }
+.readiness-group-state { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--text-2); }
+.readiness-group-state .st { width: 12px; height: 12px; }
+/* The check's head: the fold toggle takes the row, the button to run it sits at its end. */
+.readiness-head { display: flex; align-items: center; gap: 8px; padding-right: 12px; }
+.readiness-card:not(.collapsed) .readiness-head { border-bottom: 1px solid var(--border); }
+.readiness-card .readiness-head .stage-head { flex: 1; min-width: 0; }
+.readiness-card:not(.collapsed) .readiness-head .stage-head { border-bottom: none; }
+/* `.stack` sets display, which would show a folded body despite `hidden`. */
+.readiness-card > .card-body[hidden] { display: none; }
 .readiness-row { display: grid; grid-template-columns: 18px minmax(160px, 260px) 1fr auto; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 6px; font-size: 13px; }
 .readiness-row:hover { background: var(--surface-2); }
 .readiness-mark { font-weight: 700; text-align: center; }

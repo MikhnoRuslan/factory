@@ -19,13 +19,17 @@ public sealed partial class GateReadiness(
 
     public int Order => 100;
 
+    public ReadinessGroup FirstGroup => ReadinessGroup.Profile;
+
     public async Task<IReadOnlyList<ReadinessItem>> CheckAsync(ReadinessContext context, CancellationToken cancellationToken = default)
     {
         var items = new List<ReadinessItem>();
         items.AddRange(ProfileFiles(context));
         items.AddRange(context.Files is { } stored ? Interpreters(stored) : Interpreters(context.Checkout));
+        await context.CheckingAsync(ReadinessGroup.Security, items, cancellationToken);
         items.AddRange(await SecurityAsync(context, cancellationToken));
-        items.AddRange(await BuildAndGatesAsync(context, cancellationToken));
+        await context.CheckingAsync(ReadinessGroup.Build, items, cancellationToken);
+        items.AddRange(await BuildAndGatesAsync(context, items, cancellationToken));
         return items;
     }
 
@@ -155,7 +159,7 @@ public sealed partial class GateReadiness(
     }
 
     /// <summary>Restore, build and services as acceptance prepares them, then every test gate on the base commit.</summary>
-    private async Task<IReadOnlyList<ReadinessItem>> BuildAndGatesAsync(ReadinessContext context, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<ReadinessItem>> BuildAndGatesAsync(ReadinessContext context, IReadOnlyList<ReadinessItem> before, CancellationToken cancellationToken)
     {
         var items = new List<ReadinessItem>();
         var tests = context.Profile.Acceptance.Tests;
@@ -188,6 +192,7 @@ public sealed partial class GateReadiness(
 
             if (prepared.Status == PreparationStatus.Ready)
             {
+                await context.CheckingAsync(ReadinessGroup.Gates, [.. before, .. items], cancellationToken);
                 results = await gates.RunAsync(workspace, prepared, tests, new GateRun(GatePurpose.Readiness, context.Commit), cancellationToken);
             }
             else

@@ -15,6 +15,26 @@ export function groupItems(items: readonly ReadinessItem[]): { group: ReadinessG
   return READINESS_GROUPS.map((group) => ({ group, items: items.filter((i) => i.group === group) })).filter((g) => g.items.length > 0)
 }
 
+/** How a group stands while a check runs: checked, being checked, or not reached yet; `done` once the check ended. */
+export type GroupState = 'done' | 'running' | 'waiting'
+
+/**
+ * The groups to show: a finished check's groups with items; a running one's every group, the ones it finished with
+ * their items, the one it checks now and the ones it has not reached (a finished group without items is left out).
+ */
+export function checkGroups(check: ProjectCheck): { group: ReadinessGroup; items: ReadinessItem[]; state: GroupState }[] {
+  const going = check.status === 'requested' || check.status === 'running'
+  if (!going) return groupItems(check.items).map((g) => ({ ...g, state: 'done' as const }))
+  const checked = new Set(check.checked ?? [])
+  return READINESS_GROUPS
+    .map((group) => ({
+      group,
+      items: check.items.filter((i) => i.group === group),
+      state: (group === check.running ? 'running' : checked.has(group) ? 'done' : 'waiting') as GroupState,
+    }))
+    .filter((g) => g.state !== 'done' || g.items.length > 0)
+}
+
 /**
  * An item's key split into what was checked and its subject: `gate.unit` has no subject, `skill:.factory/skills/x`
  * is a skill with its path, `restore:dotnet restore` a restore command.

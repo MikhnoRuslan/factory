@@ -145,6 +145,8 @@ export function ProjectSettingsPage() {
         <div className="stack">
           <StepsByStage profile={current} errorFor={errorFor} update={update}
             reviewerErrors={visibleErrors.filter((e) => e.path.startsWith('release.reviewers')).map(validationText)} />
+          {/* In the column of the stages, so it is as wide as they are. */}
+          <DeleteProjectCard projectId={id} name={projectName} />
         </div>
 
         <div className="stack">
@@ -160,7 +162,6 @@ export function ProjectSettingsPage() {
         </div>
       </div>}
 
-      {tab === 'profile' && <div style={{ marginTop: 12 }}><DeleteProjectCard projectId={id} name={projectName} /></div>}
 
     </main>
   )
