@@ -14,7 +14,10 @@ public static class WebUi
     public static bool IsBuilt(string? root) =>
         !string.IsNullOrWhiteSpace(root) && File.Exists(Path.Combine(root, "index.html"));
 
-    public static WebApplication MapFactoryWeb(this WebApplication app, string? root)
+    /// <param name="signedIn">
+    /// Server mode: the files are only for signed-in users, so no shared cache may keep them (<c>private</c>, T-025).
+    /// </param>
+    public static WebApplication MapFactoryWeb(this WebApplication app, string? root, bool signedIn = false)
     {
         if (!IsBuilt(root))
         {
@@ -33,7 +36,7 @@ public static class WebUi
                 var headers = context.Context.Response.Headers;
                 if (context.Context.Request.Path.StartsWithSegments("/assets"))
                 {
-                    headers[HeaderNames.CacheControl] = "public, max-age=31536000, immutable";
+                    headers[HeaderNames.CacheControl] = $"{(signedIn ? "private" : "public")}, max-age=31536000, immutable";
                 }
                 else
                 {

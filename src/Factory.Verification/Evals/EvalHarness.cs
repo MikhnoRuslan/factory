@@ -57,11 +57,12 @@ public sealed partial class EvalHarness(
 
     /// <summary>
     /// Stops the running run: no further case starts and the task of the case going on is cancelled; the worker also
-    /// cancels a task its case started meanwhile. False when the run is not running.
+    /// cancels a task its case started meanwhile. The cancel is recorded with <paramref name="actor"/>, the person who
+    /// stopped the run. False when the run is not running.
     /// </summary>
-    public async Task<bool> CancelRunAsync(long runId, CancellationToken cancellationToken)
+    public async Task<bool> CancelRunAsync(long runId, string actor, CancellationToken cancellationToken)
     {
-        if (!await evals.CancelAsync(runId, Actor, cancellationToken))
+        if (!await evals.CancelAsync(runId, actor, cancellationToken))
         {
             return false;
         }

@@ -105,14 +105,19 @@ builder.Services.AddFactoryGitHubIntake(new GitHubIntakeOptions
 
 builder.Services.AddHealthChecks().AddCheck<FactoryDbHealthCheck>("factory-db", tags: ["ready"]);
 builder.Services.AddFactoryApi(liveEvents: builder.Configuration.GetValue("Factory:Api:LiveEvents", true));
+builder.Services.AddFactoryAccess(builder.Configuration);
 
 var app = builder.Build();
 
-// Liveness answers without dependencies; readiness includes Factory DB.
-app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false });
-app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") });
+// Server mode signs people in before anything but the health checks answers (ADR-0017, T-025).
+app.UseFactoryAccess();
+
+// Liveness answers without dependencies; readiness includes Factory DB. Both stay open for a load balancer's probes.
+app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") }).AllowAnonymous();
 app.MapFactoryApi();
-app.MapFactoryWeb(app.Services.GetRequiredService<IOptions<FactoryOptions>>().Value.ResolveWebRoot());
+var factoryOptions = app.Services.GetRequiredService<IOptions<FactoryOptions>>().Value;
+app.MapFactoryWeb(factoryOptions.ResolveWebRoot(), signedIn: factoryOptions.Mode == FactoryMode.Server);
 
 var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Factory.Startup");
 if (!await FactoryStartup.PrepareAsync(app.Services, app.Configuration, checkOnly, logger, app.Lifetime.ApplicationStopping))
