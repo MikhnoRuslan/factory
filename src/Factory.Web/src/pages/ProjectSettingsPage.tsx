@@ -15,6 +15,7 @@ import { ProjectFilesTab } from './settings/ProjectFilesTab'
 import { currentSearchParams } from '../hooks/usePagination'
 
 const TABS = ['profile', 'files'] as const
+import { ReadinessCard } from './settings/ReadinessCard'
 
 export function ProjectSettingsPage() {
   const { t } = useTranslation()
@@ -133,6 +134,8 @@ export function ProjectSettingsPage() {
           {visibleErrors.map((e) => <div key={e.path}><span className="mono">{e.path}</span>: {validationText(e)}</div>)}
         </div>
       )}
+
+      {tab === 'profile' && <div style={{ marginBottom: 12 }}><ReadinessCard projectId={id} /></div>}
 
       {tab === 'profile' && <div className="settings-grid">
         <div className="stack">

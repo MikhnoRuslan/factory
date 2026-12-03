@@ -241,8 +241,13 @@ public sealed partial class TestServices(VerificationOptions options, ILogger<Te
     /// Stops the services of this factory's tasks that ended or no longer exist (a worker that died in the middle of
     /// acceptance leaves them running). Returns the projects it cleaned up completely.
     /// </summary>
+    /// <param name="checking">
+    /// The projects whose readiness check runs now (T-035): their <c>-readiness</c> services are kept, those of the
+    /// others are stopped. Asked after the services were found, so a check that started meanwhile is seen running.
+    /// </param>
     public async Task<IReadOnlyList<string>> RemoveEndedAsync(
         Func<IReadOnlyList<long>, CancellationToken, Task<IReadOnlyDictionary<long, FactoryTaskStatus>>> statuses,
+        Func<CancellationToken, Task<IReadOnlySet<long>>>? checking = null,
         CancellationToken cancellationToken = default)
     {
         var projects = new HashSet<string>(StringComparer.Ordinal);
@@ -299,12 +304,16 @@ public sealed partial class TestServices(VerificationOptions options, ILogger<Te
             return [];
         }
 
-        var known = await statuses([.. tasks.Values.Distinct()], cancellationToken);
+        // A readiness check names its services after the project, not a task: those never look at task statuses.
+        bool Readiness(string project) => project.EndsWith("-readiness", StringComparison.Ordinal);
+        var known = await statuses([.. tasks.Where(t => !Readiness(t.Key)).Select(t => t.Value).Distinct()], cancellationToken);
+        var running = tasks.Keys.Any(Readiness) && checking is not null ? await checking(cancellationToken) : new HashSet<long>();
         var cleaned = new List<string>();
-        foreach (var (project, taskId) in tasks)
+        foreach (var (project, id) in tasks)
         {
-            var ended = !known.TryGetValue(taskId, out var status)
-                || status is FactoryTaskStatus.Done or FactoryTaskStatus.Stopped or FactoryTaskStatus.Cancelled;
+            var ended = Readiness(project)
+                ? !running.Contains(id)
+                : !known.TryGetValue(id, out var status) || status is FactoryTaskStatus.Done or FactoryTaskStatus.Stopped or FactoryTaskStatus.Cancelled;
             if (ended && (await StopAsync(project, cancellationToken)).Count == 0)
             {
                 cleaned.Add(project);

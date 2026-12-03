@@ -7,6 +7,7 @@ import { useToast } from '../components/toast-context'
 import { Loading } from '../components/ui'
 import { errorText } from '../i18n'
 import { taskKey } from '../domain/task'
+import { ReadinessBanner } from '../components/ReadinessBanner'
 
 /** Manual task: text first; refinement questions and plan approval then happen on the task page. */
 export function NewTaskPage() {
@@ -62,6 +63,7 @@ export function NewTaskPage() {
             {projectsQ.data.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </div>
+        {project && <ReadinessBanner projectId={project} />}
         <div className="field">
           <label htmlFor="title">{t('newTask.taskTitle')}</label>
           <input id="title" className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t('newTask.titlePlaceholder')} aria-invalid={touched && !!errors.title} autoFocus />

@@ -94,4 +94,12 @@ public interface IScmProvider
     /// </summary>
     Task<IReadOnlyList<ReviewComment>> ListReviewCommentsAsync(ScmRepository repository, int number, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<ReviewComment>>([]);
+
+    /// <summary>What the factory's token may do in the repository (T-035); null where the provider cannot tell.</summary>
+    Task<ScmAccess?> AccessAsync(ScmRepository repository, CancellationToken cancellationToken = default) =>
+        Task.FromResult<ScmAccess?>(null);
+
+    /// <summary>Whether the repository has an issue label (the intake's trigger, T-035); null where the provider cannot tell.</summary>
+    Task<bool?> HasLabelAsync(ScmRepository repository, string label, CancellationToken cancellationToken = default) =>
+        Task.FromResult<bool?>(null);
 }

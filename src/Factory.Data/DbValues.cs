@@ -313,6 +313,14 @@ public static class DbValues
         [Data.EvalRunStatus.Cancelled] = "cancelled",
     });
 
+    public static readonly DbValueMap<ProjectCheckStatus> ProjectCheckStatus = new(new Dictionary<ProjectCheckStatus, string>
+    {
+        [Data.ProjectCheckStatus.Requested] = "requested",
+        [Data.ProjectCheckStatus.Running] = "running",
+        [Data.ProjectCheckStatus.Done] = "done",
+        [Data.ProjectCheckStatus.Failed] = "failed",
+    });
+
     public static readonly DbValueMap<EvalCaseStatus> EvalCaseStatus = new(new Dictionary<EvalCaseStatus, string>
     {
         [Data.EvalCaseStatus.Pending] = "pending",

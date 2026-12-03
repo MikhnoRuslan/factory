@@ -34,6 +34,9 @@ public sealed class FactoryOptions
 
     public StartupOptions Startup { get; set; } = new();
 
+    /// <summary>Sign-in through Entra ID in server mode (T-025); unused in local mode.</summary>
+    public AuthOptions Auth { get; set; } = new();
+
     /// <summary>
     /// Folder of the built UI (<c>npm run build:api</c>, <c>src/Factory.Web/dist-api</c>) that the API serves on its own
     /// port; empty, or a folder without <c>index.html</c>, serves no UI (the Vite dev server does, T-022).
@@ -94,6 +97,42 @@ public sealed class CodexOptions : ToolOptions
 
     /// <summary>The factory's own Codex home (<c>CODEX_HOME</c>).</summary>
     public string? Home { get; set; }
+}
+
+/// <summary>
+/// The factory's app registration in Entra ID (<c>Factory:Auth</c>). The API signs people in itself (OpenID Connect,
+/// authorization code flow) and keeps them in a cookie, so the UI needs no sign-in code of its own (ADR-0017).
+/// </summary>
+public sealed class AuthOptions
+{
+    /// <summary>The sign-in authority host; another cloud (e.g. a national one) has its own.</summary>
+    public string Instance { get; set; } = "https://login.microsoftonline.com/";
+
+    /// <summary>Directory (tenant) id or a verified domain of the organisation.</summary>
+    public string? TenantId { get; set; }
+
+    /// <summary>Application (client) id of the factory's app registration.</summary>
+    public string? ClientId { get; set; }
+
+    /// <summary>Client secret of the app registration; set it through an environment variable or a secret store, never in a committed file.</summary>
+    public string? ClientSecret { get; set; }
+
+    /// <summary>
+    /// Optional object id of the Entra ID group whose members may use the factory; empty lets every signed-in user of
+    /// the tenant in. Needs the <c>groups</c> claim in the app registration's token configuration.
+    /// </summary>
+    public string? AllowedGroup { get; set; }
+
+    /// <summary>Where Entra ID returns after sign-in; registered as a redirect URI of the app.</summary>
+    public string CallbackPath { get; set; } = "/signin-oidc";
+
+    /// <summary>Where Entra ID returns after sign-out.</summary>
+    public string SignedOutCallbackPath { get; set; } = "/signout-callback-oidc";
+
+    /// <summary>How long a sign-in lasts without activity; each request in the second half renews it.</summary>
+    public TimeSpan SessionLifetime { get; set; } = TimeSpan.FromHours(12);
+
+    public string Authority => $"{Instance.TrimEnd('/')}/{TenantId}/v2.0";
 }
 
 public sealed class StartupOptions

@@ -25,6 +25,7 @@ import type {
   NewTaskInput,
   Profile,
   ProfileValidationError,
+  ProjectCheck,
   Project,
   ProjectFiles,
   ProjectId,
@@ -47,9 +48,15 @@ export class HttpFactoryApi implements FactoryApi {
   private hub: HubConnection | undefined
 
   private readonly base: string
+  private readonly onSignedOut: () => void
 
-  constructor(base = '/api') {
+  /**
+   * @param onSignedOut what to do when the API answers 401 (server mode, the sign-in ended): by default the page loads
+   * again, and the factory sends the browser to Entra ID and back (T-025). Local mode never answers 401.
+   */
+  constructor(base = '/api', onSignedOut: () => void = signInAgain) {
     this.base = base
+    this.onSignedOut = onSignedOut
   }
 
   listProjects() {
@@ -215,8 +222,30 @@ export class HttpFactoryApi implements FactoryApi {
     return { version: (await response.json()) as FilesVersion }
   }
 
-  // ---------- project memory (T-031) ----------
+  // ---------- readiness check (T-035) ----------
 
+  getProjectCheck(projectId: ProjectId) {
+    return this.get<ProjectCheck>(`/projects/${encodeURIComponent(projectId)}/check`)
+  }
+
+  /** 202 without a body: the check as it stands is read after it. */
+  async runProjectCheck(projectId: ProjectId) {
+    await this.request('POST', `/projects/${encodeURIComponent(projectId)}/check`)
+    return this.getProjectCheck(projectId)
+  }
+
+  /** 422 when the fixed profile is not valid: its field errors become one message. */
+  async applyReadinessFix(projectId: ProjectId, key: string) {
+    const response = await this.fetch('POST', `/projects/${encodeURIComponent(projectId)}/check/fix`, { key })
+    if (response.status === 422) {
+      const errors = (await response.json()) as ProfileValidationError[]
+      throw new FactoryApiError('readiness_fix_invalid', { errors: errors.map((e) => `${e.path}: ${e.code}`).join('; ') })
+    }
+    await this.check(response)
+    return (await response.json()) as ProjectCheck
+  }
+
+  // ---------- project memory (T-031) ----------
 
   listMemory(projectId: ProjectId) {
     return this.get<MemoryFact[]>(`/projects/${encodeURIComponent(projectId)}/memory`)
@@ -327,7 +356,9 @@ export class HttpFactoryApi implements FactoryApi {
       await hub.start()
       // What happened between the page's first reads and the connection is not on the hub: everything reloads once.
       this.emit({ type: 'limits_updated' })
-    } catch {
+    } catch (error) {
+      // Negotiation refused: the server-mode sign-in ended, the page signs in again (T-025).
+      if ((error as { statusCode?: number } | undefined)?.statusCode === 401) this.onSignedOut()
       if (this.hub === hub && hub.state === HubConnectionState.Disconnected) {
         setTimeout(() => void this.start(hub, attempt + 1), Math.min(30_000, 1_000 * 2 ** Math.min(attempt, 5)))
       }
@@ -355,18 +386,25 @@ export class HttpFactoryApi implements FactoryApi {
     return (await response.json()) as T
   }
 
-  private fetch(method: string, path: string, body?: unknown) {
-    return fetch(`${this.base}${path}`, {
+  private async fetch(method: string, path: string, body?: unknown) {
+    const response = await fetch(`${this.base}${path}`, {
       method,
       headers: body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
+    if (response.status === 401) {
+      this.onSignedOut()
+      throw new FactoryApiError('signed_out')
+    }
+
+    return response
   }
 
   /** A failed answer as the UI's error: the problem's code and params, or a generic code for anything else. */
   private async check(response: Response) {
     if (response.ok) return
-    let code: ApiErrorCode = 'server_error'
+    // The factory's sign-in lets this user in, but not into this factory (server mode: not in the allowed group).
+    let code: ApiErrorCode = response.status === 403 ? 'access_denied' : 'server_error'
     let params: ErrorParams = {}
     try {
       const problem = (await response.json()) as { code?: string; params?: ErrorParams }
@@ -378,4 +416,17 @@ export class HttpFactoryApi implements FactoryApi {
 
     throw new FactoryApiError(code, params)
   }
+}
+
+const SignInAgainKey = 'factory.signInAgainAt'
+
+/**
+ * Loads the page again so the factory signs the user in (server mode). Not more than once a minute: when the sign-in
+ * does not help, the error stays on screen instead of reloading the page in a loop.
+ */
+export function signInAgain(now = Date.now(), storage: Storage = sessionStorage, reload: () => void = () => window.location.reload()) {
+  const last = Number(storage.getItem(SignInAgainKey) ?? 0)
+  if (now - last < 60_000) return
+  storage.setItem(SignInAgainKey, String(now))
+  reload()
 }

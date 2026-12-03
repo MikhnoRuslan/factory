@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactoryApiError } from '../errors'
-import { HttpFactoryApi } from './httpApi'
+import { HttpFactoryApi, signInAgain } from './httpApi'
 import type { Profile } from '../types'
 
 type Call = { url: string; method: string; body?: unknown }
@@ -33,6 +33,29 @@ describe('HttpFactoryApi', () => {
     fakeFetch({ status: 502, text: '<html>Bad gateway</html>' })
 
     await expect(new HttpFactoryApi().listProjects()).rejects.toMatchObject({ code: 'server_error' })
+  })
+
+  it('signs in again when the server-mode sign-in has ended, and names a refused account', async () => {
+    fakeFetch({ status: 401 }, { status: 403 })
+    const signIn = vi.fn()
+    const api = new HttpFactoryApi('/api', signIn)
+
+    await expect(api.listProjects()).rejects.toMatchObject({ code: 'signed_out' })
+    expect(signIn).toHaveBeenCalledOnce()
+    await expect(api.listProjects()).rejects.toMatchObject({ code: 'access_denied' })
+    expect(signIn).toHaveBeenCalledOnce()
+  })
+
+  it('reloads the page to sign in at most once a minute', () => {
+    const stored = new Map<string, string>()
+    const storage = { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => void stored.set(k, v) } as Storage
+    const reload = vi.fn()
+
+    signInAgain(100_000, storage, reload)
+    signInAgain(130_000, storage, reload)
+    expect(reload).toHaveBeenCalledOnce()
+    signInAgain(170_000, storage, reload)
+    expect(reload).toHaveBeenCalledTimes(2)
   })
 
   it('reads an unknown task and a missing report as nothing', async () => {

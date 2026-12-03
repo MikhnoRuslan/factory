@@ -60,14 +60,31 @@ public sealed class StartupTests
         Assert.True(new FactoryOptionsValidator().Validate(null, new FactoryOptions()).Succeeded);
     }
 
-    [Theory]
-    [InlineData(FactoryMode.Server)]
-    [InlineData((FactoryMode)2)]
-    public void Every_mode_but_local_is_refused_until_sign_in_exists(FactoryMode mode)
+    [Fact]
+    public void A_number_that_is_no_mode_is_refused()
     {
-        var result = new FactoryOptionsValidator().Validate(null, new FactoryOptions { Mode = mode });
+        var result = new FactoryOptionsValidator().Validate(null, new FactoryOptions { Mode = (FactoryMode)2 });
 
-        Assert.Contains(result.Failures!, f => f.Contains("T-025", StringComparison.Ordinal));
+        Assert.Contains(result.Failures!, f => f.StartsWith("Factory:Mode", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Server_mode_needs_the_app_registration_it_signs_in_with()
+    {
+        var failures = new FactoryOptionsValidator().Validate(null, new FactoryOptions { Mode = FactoryMode.Server }).Failures!;
+
+        Assert.Contains(failures, f => f.StartsWith("Factory:Auth:TenantId", StringComparison.Ordinal));
+        Assert.Contains(failures, f => f.StartsWith("Factory:Auth:ClientId", StringComparison.Ordinal));
+        Assert.Contains(failures, f => f.StartsWith("Factory:Auth:ClientSecret", StringComparison.Ordinal));
+
+        var configured = new FactoryOptions { Mode = FactoryMode.Server };
+        configured.Auth.TenantId = "contoso.example";
+        configured.Auth.ClientId = "00000000-0000-0000-0000-000000000002";
+        configured.Auth.ClientSecret = "not-a-secret";
+        Assert.True(new FactoryOptionsValidator().Validate(null, configured).Succeeded);
+
+        configured.Auth.Instance = "http://login.example";
+        Assert.Contains(new FactoryOptionsValidator().Validate(null, configured).Failures!, f => f.StartsWith("Factory:Auth:Instance", StringComparison.Ordinal));
     }
 
     [Fact]

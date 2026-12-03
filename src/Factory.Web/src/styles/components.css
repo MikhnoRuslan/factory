@@ -412,3 +412,21 @@ fieldset.release-grid:disabled { opacity: .55; }
 .round-wrap > .round { height: 100%; }
 .round-wrap > .round > .row:first-child { padding-right: 30px; }
 .round-expand { position: absolute; top: 9px; right: 9px; }
+
+/* ---------- Readiness check (T-035) ---------- */
+.readiness-state { font-weight: 500; font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--surface-2); color: var(--text-2); }
+.readiness-state.ok { background: var(--st-done-soft); color: var(--st-done); }
+.readiness-state.warning { background: var(--ex-orch-soft); color: var(--ex-orch); }
+.readiness-state.failed { background: var(--st-failed-soft); color: var(--st-failed); }
+.readiness-group-head { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); margin: 4px 0 2px; }
+.readiness-row { display: grid; grid-template-columns: 18px minmax(160px, 260px) 1fr auto; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 6px; font-size: 13px; }
+.readiness-row:hover { background: var(--surface-2); }
+.readiness-mark { font-weight: 700; text-align: center; }
+.readiness-row.ok .readiness-mark { color: var(--st-done); }
+.readiness-row.warning .readiness-mark { color: var(--ex-orch); }
+.readiness-row.failed .readiness-mark { color: var(--st-failed); }
+.readiness-row.off { color: var(--text-3); }
+.readiness-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.readiness-text { min-width: 0; overflow-wrap: anywhere; }
+.readiness-actions { display: flex; gap: 6px; }
+.readiness-output { margin: 2px 0 6px 26px; padding: 8px; background: var(--surface-2); border-radius: 6px; font-size: 12px; max-height: 240px; overflow: auto; white-space: pre-wrap; }

@@ -311,7 +311,7 @@ public sealed partial class AcceptanceEnvironment(VerificationOptions options, T
 }
 
 /// <summary>Stops test services of tasks that ended while their acceptance was running (a worker died in the middle).</summary>
-public sealed partial class ServicesJanitor(TestServices services, TaskRepository tasks, ILogger<ServicesJanitor> logger) : BackgroundService
+public sealed partial class ServicesJanitor(TestServices services, TaskRepository tasks, ProjectCheckRepository checks, ILogger<ServicesJanitor> logger) : BackgroundService
 {
     public TimeSpan Interval { get; init; } = TimeSpan.FromMinutes(10);
 
@@ -322,7 +322,8 @@ public sealed partial class ServicesJanitor(TestServices services, TaskRepositor
             try
             {
                 var stopped = await services.RemoveEndedAsync(
-                    async (ids, cancellationToken) => await tasks.GetStatusesAsync(ids, cancellationToken), stoppingToken);
+                    async (ids, cancellationToken) => await tasks.GetStatusesAsync(ids, cancellationToken),
+                    checks.RunningAsync, stoppingToken);
                 foreach (var project in stopped)
                 {
                     LogStopped(project);
@@ -351,6 +352,7 @@ public static class VerificationServiceCollectionExtensions
     {
         services.AddSingleton(options);
         services.TryAddSingleton<TaskRepository>();
+        services.TryAddSingleton<ProjectCheckRepository>();
         services.AddSingleton<TestServices>();
         services.AddSingleton<AcceptanceEnvironment>();
         services.AddSingleton<Gates.AcceptanceGates>();

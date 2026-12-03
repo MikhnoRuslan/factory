@@ -10,10 +10,14 @@ public sealed class FactoryOptionsValidator : IValidateOptions<FactoryOptions>
     {
         var errors = new List<string>();
 
-        // Anything but Local is refused, including a number that binds to no defined mode: only Local is safe without sign-in.
-        if (options.Mode != FactoryMode.Local)
+        // A number that binds to no defined mode is refused: only Local runs without sign-in, only Server with it.
+        if (!Enum.IsDefined(options.Mode))
         {
-            errors.Add($"Factory:Mode = {options.Mode} is not available: server mode needs Entra ID sign-in, which is not implemented yet (T-025). Use Local.");
+            errors.Add($"Factory:Mode = {options.Mode} is not a mode: use Local or Server.");
+        }
+        else if (options.Mode == FactoryMode.Server)
+        {
+            ValidateAuth(errors, options.Auth);
         }
 
         if (string.IsNullOrWhiteSpace(options.DataDirectory))
@@ -27,6 +31,34 @@ public sealed class FactoryOptionsValidator : IValidateOptions<FactoryOptions>
         ValidateTool(errors, "Codex", options.Codex);
 
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
+    }
+
+    /// <summary>Server mode does not start without the app registration it signs people in with (ADR-0017).</summary>
+    private static void ValidateAuth(List<string> errors, AuthOptions? auth)
+    {
+        if (auth is null)
+        {
+            errors.Add("Factory:Auth is missing: server mode signs people in through Entra ID.");
+            return;
+        }
+
+        foreach (var (key, value) in new[] { ("TenantId", auth.TenantId), ("ClientId", auth.ClientId), ("ClientSecret", auth.ClientSecret) })
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                errors.Add($"Factory:Auth:{key} is empty: server mode signs people in through Entra ID.");
+            }
+        }
+
+        if (!Uri.TryCreate(auth.Instance, UriKind.Absolute, out var instance) || instance.Scheme != Uri.UriSchemeHttps)
+        {
+            errors.Add($"Factory:Auth:Instance '{auth.Instance}' is not an https address.");
+        }
+
+        if (auth.SessionLifetime <= TimeSpan.Zero)
+        {
+            errors.Add("Factory:Auth:SessionLifetime must be positive.");
+        }
     }
 
     private static void ValidateTool(List<string> errors, string key, ToolOptions? tool)

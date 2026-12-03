@@ -28,7 +28,7 @@ public sealed class LiveEvents(IHubContext<LiveHub> hub)
 
 /// <summary>
 /// Turns Factory DB notifications into live events: task transitions (<c>task_events</c>), agent log lines
-/// (<c>agent_logs</c>), limit readings (<c>rate_limits</c>), project memory changes (<c>memory</c>) and eval runs (<c>evals</c>). Notifications come on commit, so the UI never sees a
+/// (<c>agent_logs</c>), limit readings (<c>rate_limits</c>), project memory changes (<c>memory</c>), eval runs (<c>evals</c>) and readiness checks (<c>project_checks</c>). Notifications come on commit, so the UI never sees a
 /// state that was rolled back. After a lost connection, what was missed meanwhile is unknown: every unfinished task
 /// gets a <c>task_updated</c> (the UI refetches it, log included) and the limits a <c>limits_updated</c>.
 /// </summary>
@@ -49,7 +49,7 @@ public sealed partial class LiveEventsBridge(
                 var pending = new ConcurrentQueue<NpgsqlNotificationEventArgs>();
                 connection.Notification += (_, e) => pending.Enqueue(e);
                 await using (var listen = new NpgsqlCommand(
-                    $"LISTEN {TaskRepository.EventsChannel}; LISTEN {AgentRunRepository.LogsChannel}; LISTEN rate_limits; LISTEN {MemoryRepository.Channel}; LISTEN {EvalRepository.Channel}", connection))
+                    $"LISTEN {TaskRepository.EventsChannel}; LISTEN {AgentRunRepository.LogsChannel}; LISTEN rate_limits; LISTEN {MemoryRepository.Channel}; LISTEN {EvalRepository.Channel}; LISTEN {ProjectCheckRepository.Channel}", connection))
                 {
                     await listen.ExecuteNonQueryAsync(stoppingToken);
                 }
@@ -109,6 +109,10 @@ public sealed partial class LiveEventsBridge(
 
             case MemoryRepository.Channel when Field(notification.Payload, "project_id") is { } projectId:
                 await live.SendAsync(new LiveEventDto("memory_updated", ProjectId: TaskViews.Id(projectId)), cancellationToken);
+                break;
+
+            case ProjectCheckRepository.Channel when Field(notification.Payload, "project_id") is { } checkedProject:
+                await live.SendAsync(new LiveEventDto("project_checked", ProjectId: TaskViews.Id(checkedProject)), cancellationToken);
                 break;
 
             case EvalRepository.Channel when Field(notification.Payload, "run_id") is { } runId:

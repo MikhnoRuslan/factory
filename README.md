@@ -100,7 +100,10 @@ dotnet format --verify-no-changes     # проверка стиля, как в C
 
 | Ключ | По умолчанию | Что задаёт |
 |---|---|---|
-| `Factory:Mode` | `Local` | `Local` — без входа, API только на loopback; `Server` — вход через Entra ID (появится в T-025, пока отказ при старте) |
+| `Factory:Mode` | `Local` | `Local` — без входа, API только на loopback; `Server` — вход через Entra ID (см. «Серверный режим» ниже) |
+| `Factory:Auth:TenantId`, `ClientId`, `ClientSecret` | — | Регистрация приложения в Entra ID; в режиме `Server` обязательны. Секрет — только через переменную окружения или хранилище секретов |
+| `Factory:Auth:AllowedGroup` | — | Object id группы Entra ID, которой разрешён доступ; без него — всем пользователям тенанта, которым разрешено приложение |
+| `Factory:Auth:Instance`, `CallbackPath`, `SignedOutCallbackPath`, `SessionLifetime` | `https://login.microsoftonline.com/`, `/signin-oidc`, `/signout-callback-oidc`, `12:00:00` | Адрес входа (другое облако), адреса возврата, срок сессии без активности |
 | `Factory:DataDirectory` | `%LOCALAPPDATA%\DarkFactory` | Сырые логи агентов, worktree, профили агентов |
 | `Factory:Git`, `Factory:ContainerEngine` | `git`, `podman` | `Command`, `MinVersion`, `MaxVersion`; `ContainerEngine:Command = docker` тоже работает |
 | `Factory:Claude` | `claude`, 2.1.332 – <3.0.0 | плюс `ConfigDir` — отдельный профиль Claude Code (`CLAUDE_CONFIG_DIR`), по умолчанию `DataDirectory/claude` |
@@ -113,6 +116,27 @@ dotnet format --verify-no-changes     # проверка стиля, как в C
 | `ConnectionStrings:FactoryDb` | база из `compose.yml` (порт 55433) | В режиме `Server` обязательна |
 
 Верхняя граница версии CLI — защита от смены формата стрима: новую major-версию сначала проверяем, потом поднимаем `MaxVersion`.
+
+### Серверный режим: вход через Entra ID
+
+Локально (`./factory.ps1 up`) входа нет. На общем сервере (`Factory:Mode = Server`) фабрика сама проводит вход через Entra ID (OpenID Connect) и держит сессию в cookie; без входа недоступны ни UI, ни `/api` (включая хаб `/api/live` и `/api/openapi.json`), открыты только `/health` и `/health/ready`. Решение — в [ADR-0017](docs/adr/0017-notifications-and-access.md).
+
+1. В Entra ID: App registrations → New registration, платформа «Web», Redirect URIs `https://<адрес фабрики>/signin-oidc` и `https://<адрес фабрики>/signout-callback-oidc` (второй — возврат после выхода).
+2. Certificates & secrets → новый client secret. API permissions: достаточно `openid`, `profile`, `email` (Microsoft Graph, delegated).
+3. Если доступ только для группы: Token configuration → Add groups claim (Security groups, в ID token), object id группы — в `Factory:Auth:AllowedGroup`. При членстве больше чем в 200 группах Entra ID не кладёт их в токен — тогда лучше назначить группу приложению (Enterprise applications → Users and groups, «Assignment required») и не задавать `AllowedGroup`.
+4. Настройки фабрики — переменными окружения, ничего реального в репозиторий:
+
+```bash
+Factory__Mode=Server
+Factory__Auth__TenantId=<directory (tenant) id>
+Factory__Auth__ClientId=<application (client) id>
+Factory__Auth__ClientSecret=<client secret>
+Factory__Auth__AllowedGroup=<object id группы>   # необязательно
+ConnectionStrings__FactoryDb=<строка подключения>
+ASPNETCORE_FORWARDEDHEADERS_ENABLED=true          # за обратным прокси / балансировщиком с HTTPS
+```
+
+Фабрика должна открываться по HTTPS (cookie входа помечена `Secure`); за прокси, который снимает TLS, включите `ASPNETCORE_FORWARDEDHEADERS_ENABLED`, иначе адрес возврата будет `http://`. Выход — `POST /auth/sign-out`. Файлы UI в этом режиме кэшируются только браузером (`Cache-Control: private`), соединение хаба закрывается, когда истекает вход. Действия человека записываются с его именем входа (UPN) вместо `local`.
 
 ## Стек
 

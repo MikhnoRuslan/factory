@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Factory.Domain;
 using Npgsql;
 using NpgsqlTypes;
@@ -69,7 +70,9 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         }
 
         var actor = task.Source == TaskSource.Manual ? EventActor.Human : EventActor.System;
-        await InsertEventAsync(connection, transaction, created.Id, "created", actor, null, null, cancellationToken);
+        // The person who created a manual task, under the key a human action's event names its actor with.
+        var detail = task.CreatedBy is null ? null : new JsonObject { ["actor"] = task.CreatedBy }.ToJsonString();
+        await InsertEventAsync(connection, transaction, created.Id, "created", actor, null, detail, cancellationToken);
 
         await transaction.CommitAsync(cancellationToken);
         return (created, true);

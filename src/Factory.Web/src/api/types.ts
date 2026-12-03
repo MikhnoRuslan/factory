@@ -697,6 +697,51 @@ export type LiveEvent =
   | { type: 'profile_updated'; projectId: ProjectId }
   | { type: 'eval_updated'; runId: string }
   | { type: 'memory_updated'; projectId: ProjectId }
+  | { type: 'project_checked'; projectId: ProjectId }
+
+// ---------- readiness check (T-035) ----------
+
+export type ReadinessStatus = 'ok' | 'warning' | 'failed' | 'off'
+export type ReadinessGroup = 'profile' | 'access' | 'agents' | 'build' | 'gates' | 'security'
+
+/** A change of the profile that fixes an item: `value` written at `path` of the profile document (factory.yaml shape). */
+export interface ReadinessFix {
+  path: string
+  value: string
+}
+
+/**
+ * One item of the check: what was checked (`key`, e.g. `gate.unit`), how it came out, why as a code with parameters
+ * the screen words (`code`, e.g. `no_command`), the command output when there is one, and a fix when the factory knows one.
+ */
+export interface ReadinessItem {
+  group: ReadinessGroup
+  key: string
+  status: ReadinessStatus
+  code: string
+  params?: Record<string, string> | null
+  output?: string | null
+  fix?: ReadinessFix | null
+}
+
+/** `none` before the first check; `failed` when the check itself could not run (`error`). */
+export type ProjectCheckStatus = 'none' | 'requested' | 'running' | 'done' | 'failed'
+
+/** A project's latest readiness check; `stale` once the profile changed after it ran. The API leaves out empty fields. */
+export interface ProjectCheck {
+  projectId: ProjectId
+  status: ProjectCheckStatus
+  verdict?: 'ok' | 'warning' | 'failed' | null
+  stale: boolean
+  profileVersion?: number | null
+  currentVersion: number
+  commit?: string | null
+  error?: string | null
+  requestedAt?: number | null
+  startedAt?: number | null
+  finishedAt?: number | null
+  items: ReadinessItem[]
+}
 
 export type ValidationCode =
   | 'range'
@@ -766,6 +811,12 @@ export interface FactoryApi {
   /** Binds a skill folder to steps in the profile; no steps unbinds it. Field errors come back as a list. */
   bindSkillSteps(projectId: ProjectId, input: SkillStepsInput): Promise<ProfileValidationError[]>
 
+  /** The latest readiness check of the project (T-035). */
+  getProjectCheck(projectId: ProjectId): Promise<ProjectCheck>
+  /** Asks for a new check; it runs in the background and ends with `project_checked`. */
+  runProjectCheck(projectId: ProjectId): Promise<ProjectCheck>
+  /** Writes the fix of the item into the profile as a new version and checks again. */
+  applyReadinessFix(projectId: ProjectId, key: string): Promise<ProjectCheck>
 
   listMemory(projectId: ProjectId): Promise<MemoryFact[]>
   listMemoryEvents(projectId: ProjectId): Promise<MemoryEvent[]>

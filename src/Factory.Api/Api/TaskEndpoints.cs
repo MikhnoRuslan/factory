@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Security.Claims;
 using System.Text.Json.Nodes;
+using Factory.Api.Startup;
 using Factory.Data;
 using Factory.Data.Queue;
 using Factory.Domain;
@@ -140,8 +142,8 @@ public static class TaskEndpoints
     }
 
     private static async Task<IResult> CreateAsync(
-        NewTaskInput input, ProjectRepository projects, TaskRepository tasks, TaskEngine engine, TaskViews views, QueueReasons queue,
-        CancellationToken cancellationToken)
+        NewTaskInput input, ClaimsPrincipal user, ProjectRepository projects, TaskRepository tasks, TaskEngine engine, TaskViews views,
+        QueueReasons queue, CancellationToken cancellationToken)
     {
         var projectId = TaskViews.ParseId(input.ProjectId ?? "", "project_unknown");
         if (await projects.GetAsync(projectId, cancellationToken) is null)
@@ -154,7 +156,7 @@ public static class TaskEndpoints
             throw ApiException.Invalid("title_required");
         }
 
-        var (task, _) = await tasks.AddAsync(new NewTask(projectId, TaskSource.Manual, null, input.Title.Trim(), input.Description?.Trim() ?? ""), cancellationToken);
+        var (task, _) = await tasks.AddAsync(new NewTask(projectId, TaskSource.Manual, null, input.Title.Trim(), input.Description?.Trim() ?? "", Access.ActorOf(user)), cancellationToken);
         await engine.AdmitAllAsync(cancellationToken);
         task = await tasks.GetAsync(task.Id, cancellationToken) ?? task;
         return Results.Created($"/api/tasks/{task.Id}", await views.ViewAsync(task, (await queue.LoadAsync(cancellationToken))(task.ProjectId), cancellationToken));
@@ -165,7 +167,7 @@ public static class TaskEndpoints
 }
 
 /// <summary>Records a human action and applies it at once, so the caller learns whether the task took it.</summary>
-public sealed class ActionRunner(TaskRepository tasks, HumanActionRepository actions, TaskEngine engine)
+public sealed class ActionRunner(TaskRepository tasks, HumanActionRepository actions, TaskEngine engine, IHttpContextAccessor http)
 {
     /// <summary>How long the answer waits for the action to be applied when the Orchestrator's loop holds it.</summary>
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
@@ -173,7 +175,8 @@ public sealed class ActionRunner(TaskRepository tasks, HumanActionRepository act
     public async Task<IResult> RunAsync(string id, HumanActionKind kind, JsonObject? payload, CancellationToken cancellationToken)
     {
         var task = await TaskEndpoints.RequireAsync(tasks, id, cancellationToken);
-        var action = await actions.AddAsync(task.Id, kind, payload?.ToJsonString(), "local", cancellationToken);
+        // Recorded with who did it: the signed-in user in server mode, "local" without sign-in (T-025).
+        var action = await actions.AddAsync(task.Id, kind, payload?.ToJsonString(), Access.ActorOf(http.HttpContext?.User), cancellationToken);
 
         // Applied here at once; when the Orchestrator's loop took the action first (it skips locked rows), its answer
         // is waited for, so a rejection is never reported as success.

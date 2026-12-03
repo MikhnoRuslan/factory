@@ -41,7 +41,7 @@
 
 Сделано (2026-12-03):
 
-- Схема `V0014__project_files.sql`: `projects.files_source`, `project_file_versions`, `project_files`, `step_runs.files_version`; `ProjectFilesRepository` в Data. Правка — новая версия всего дерева поверх текущей (`files_outdated`, если её сменили).
+- Схема `V0015__project_files.sql`: `projects.files_source`, `project_file_versions`, `project_files`, `step_runs.files_version`; `ProjectFilesRepository` в Data. Правка — новая версия всего дерева поверх текущей (`files_outdated`, если её сменили).
 - Домен: `Profiles/ProjectFiles.cs` (дерево, нормализация, проверки, дифф) и `ProjectFilesImport.cs` (zip, папка на сервере, zip-экспорт). `.claude/skills/<имя>/` хранится как `.factory/skills/<имя>/`, `factory.yaml` не хранится (у профиля свои версии).
 - Шаг: `AgentStepRunner` берёт последнюю версию, если источник — фабрика, и пишет её номер в шаг; `StepContracts` берёт из неё скиллы, скиллы-файлы (в `.factory-run/project/`) и промпты. `SkillPackage` — байты и флаг исполняемости; Codex получает `${CLAUDE_SKILL_DIR}` уже подставленным. Правила: `AgentRules` (Claude — `--append-system-prompt-file`, Codex — `AGENTS.override.md` на время сессии, в exclude).
 - Хуки фабрика пока не исполняет (только описаны в профиле): когда исполнитель появится, он должен брать скрипт из той же версии.

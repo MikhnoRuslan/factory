@@ -179,6 +179,7 @@ public static class AgentWorkerServiceCollectionExtensions
         services.AddSingleton<IStepContracts, Steps.StepContracts>();
         // Built on demand: it needs IStepContracts, which arrive with T-008; the worker asks for it only when they exist.
         services.AddSingleton(provider => ActivatorUtilities.CreateInstance<AgentStepRunner>(provider));
+        services.AddSingleton<Factory.Domain.Readiness.IReadinessCheck, Agents.AgentReadiness>();
         services.AddHostedService<AgentWorker>();
         return services;
     }

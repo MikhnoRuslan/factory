@@ -32,8 +32,10 @@ public static class FactoryApi
         services.TryAddSingleton<ApiReadRepository>();
         services.TryAddSingleton<MemoryRepository>();
         services.TryAddSingleton<EvalRepository>();
+        services.TryAddSingleton<ProjectCheckRepository>();
         services.AddSingleton<TaskViews>();
         services.AddSingleton<QueueReasons>();
+        services.AddHttpContextAccessor();
         services.AddSingleton<ActionRunner>();
         services.AddSingleton<LiveEvents>();
         if (liveEvents)
@@ -78,7 +80,9 @@ public static class FactoryApi
         api.MapLimitEndpoints();
         api.MapMemoryEndpoints();
         api.MapEvalEndpoints();
-        app.MapHub<LiveHub>(LiveHub.Path);
+        api.MapReadinessEndpoints();
+        // Server mode (T-025): a connection ends with its sign-in, so live events do not outlast the session.
+        app.MapHub<LiveHub>(LiveHub.Path, options => options.CloseOnAuthenticationExpiration = true);
         return app;
     }
 

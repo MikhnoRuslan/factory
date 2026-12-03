@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using Factory.Api.Startup;
 using Factory.Data;
 using Factory.Domain.Evals;
 using Factory.Verification.Evals;
@@ -43,10 +45,10 @@ public static class EvalEndpoints
         api.MapGet("/evals/{id}/cases/{caseId}", EvalStoryViews.StoryAsync);
     }
 
-    private static async Task<IResult> CancelAsync(string id, EvalHarness harness, EvalRepository evals, CancellationToken cancellationToken)
+    private static async Task<IResult> CancelAsync(string id, ClaimsPrincipal user, EvalHarness harness, EvalRepository evals, CancellationToken cancellationToken)
     {
         var runId = TaskViews.ParseId(id, "eval_unknown");
-        if (await harness.CancelRunAsync(runId, cancellationToken))
+        if (await harness.CancelRunAsync(runId, Access.ActorOf(user), cancellationToken))
         {
             return Results.NoContent();
         }
