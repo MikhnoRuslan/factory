@@ -3,6 +3,7 @@ import type { common as en } from '../en/common'
 
 export const common: Messages<typeof en> = {
   app: { name: 'Dark Factory', loading: 'Загрузка…', error: 'Ошибка: {{message}}', notFound: 'Страница не найдена.', steps: 'Шаги: {{list}}', close: 'Закрыть', backToDashboard: 'На дашборд' },
+  scm: { github: 'GitHub', bitbucket: 'Bitbucket', local: 'Локальная папка' },
   nav: {
     navigation: 'Навигация',
     newTask: '+ Новая задача',

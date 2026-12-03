@@ -180,6 +180,14 @@ export class MockFactoryApi implements FactoryApi {
    * names containing "legacy" or "new" have no `.factory/` and no `AGENTS.md`.
    */
   async inspectRepository(repoUrl: string): Promise<RepositoryInfo> {
+    // A path on this machine is a local working copy (the factory runs in local mode); never a network share.
+    const path = repoUrl.trim()
+    if (/^([A-Za-z]:[\\/]|\/(?!\/))/.test(path)) {
+      const existingLocal = this.projects.find((p) => p.repoUrl.toLowerCase() === path.toLowerCase())
+      if (existingLocal) throw new FactoryApiError('repo_already_connected', { name: existingLocal.name })
+      const folder = path.replace(/[\\/]+$/, '').split(/[\\/]/).pop()!.replace(/\.git$/i, '').toLowerCase()
+      return { repoUrl: path, scm: 'local', name: folder, defaultBranch: 'main', branches: ['main', 'develop'], hasFactoryProfile: false, hasAgentsMd: true }
+    }
     // Two accepted forms: https://host/owner/repo[.git] and git@host:owner/repo[.git].
     const m = /^https:\/\/(?:www\.)?(github\.com|bitbucket\.org)\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(repoUrl.trim())
       ?? /^git@(github\.com|bitbucket\.org):([\w.-]+)\/([\w.-]+?)(?:\.git)?$/i.exec(repoUrl.trim())
@@ -222,6 +230,8 @@ export class MockFactoryApi implements FactoryApi {
       repoUrl: repo.repoUrl, defaultBranch: input.defaultBranch,
     }
     const profile = defaultProfile(id, mergePolicy, maxParallel)
+    // A local working copy has no pull requests: its tasks end with a branch pushed into it.
+    if (repo.scm === 'local') profile.steps = profile.steps.map((s) => (s.kind === 'publish' ? { ...s, enabled: false } : s))
     if (fromRepo) {
       // Simulated import of .factory/factory.yaml: the repository sets its own thresholds and reviewers.
       profile.thresholds.coverage = 85

@@ -122,7 +122,7 @@ function ProjectsTable({ projects, tasks, today }: { projects: Project[]; tasks:
                 <td className="num">{mine.filter((x) => x.status === 'done' && x.updatedAt >= today).length}</td>
                 <td className="num" style={stops ? { color: 'var(--st-failed)' } : undefined}>{stops}</td>
                 <td className="num mono">{formatTokens(mine.reduce((s, x) => s + totalTokens(x), 0))}</td>
-                <td className="muted">{p.mergePolicy === 'auto_merge' ? t('dashboard.autoMerge') : t('dashboard.prOnly')} · {p.scm === 'github' ? 'GitHub' : 'Bitbucket'}</td>
+                <td className="muted">{p.scm === 'local' ? t('scm.local') : `${p.mergePolicy === 'auto_merge' ? t('dashboard.autoMerge') : t('dashboard.prOnly')} · ${t(`scm.${p.scm}`)}`}</td>
               </tr>
             )
           })}

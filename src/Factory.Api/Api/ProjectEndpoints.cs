@@ -153,6 +153,12 @@ public static partial class ProjectEndpoints
             var document = ProfileDocument.Defaults();
             document["tasks"]!["max_parallel"] = input.MaxParallel;
             document["release"]!["merge"] = input.MergePolicy == "auto_merge" ? "auto_merge" : "pr_only";
+
+            // A local working copy has no pull requests: its tasks end with their branch pushed into it (branch_ready).
+            if (scm == Domain.Scm.Local)
+            {
+                document["steps"]!["publish"]!["enabled"] = false;
+            }
             profile = ProfileLoader.FromJson(document.ToJsonString());
             source = ProfileSource.Default;
         }
@@ -223,7 +229,7 @@ public static partial class ProjectEndpoints
 
     /// <summary>
     /// <c>https://host/owner/repo[.git]</c> and <c>git@host:owner/repo[.git]</c> on GitHub or Bitbucket become the https
-    /// form; in local mode a path to a repository on this machine is taken as it is.
+    /// form; in local mode a path to a repository on this machine is taken as it is, as a local working copy (T-039).
     /// </summary>
     public static (string Url, Domain.Scm Scm, string Name) Normalize(string? repoUrl, bool allowLocal)
     {
@@ -241,7 +247,7 @@ public static partial class ProjectEndpoints
             && Directory.Exists(text))
         {
             var name = Path.GetFileName(text.TrimEnd('/', '\\'));
-            return (text, Domain.Scm.GitHub, (name.EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name).ToLowerInvariant());
+            return (text, Domain.Scm.Local, (name.EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name).ToLowerInvariant());
         }
 
         throw ApiException.Invalid("repo_url_invalid");

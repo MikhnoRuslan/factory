@@ -41,7 +41,9 @@ export function ProjectPage() {
         <span className="project-dot" style={{ background: project.color, width: 12, height: 12 }} />
         <h1>{project.name}</h1>
         <span className="subtitle">
-          <a href={project.repoUrl} target="_blank" rel="noreferrer">{project.scm === 'github' ? 'GitHub' : 'Bitbucket'}</a> · <span className="mono">{project.defaultBranch}</span> · {project.mergePolicy === 'auto_merge' ? t('project.autoMerge') : t('project.prOnly')} · {t('project.slots', { running, max: project.maxParallel })}
+          {project.scm === 'local'
+            ? <span className="mono">{project.repoUrl}</span>
+            : <a href={project.repoUrl} target="_blank" rel="noreferrer">{t(`scm.${project.scm}`)}</a>} · <span className="mono">{project.defaultBranch}</span> · {project.scm === 'local' ? t('project.branchOnly') : project.mergePolicy === 'auto_merge' ? t('project.autoMerge') : t('project.prOnly')} · {t('project.slots', { running, max: project.maxParallel })}
         </span>
         <div className="actions">
           <Link className="btn" to={`/projects/${id}/memory`}>

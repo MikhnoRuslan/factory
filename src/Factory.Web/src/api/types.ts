@@ -4,7 +4,8 @@
 export type ProjectId = string
 export type TaskId = string
 
-export type Scm = 'github' | 'bitbucket'
+/** `local`: a repository on the factory's machine (local mode); its tasks end with a `factory/<task>` branch pushed into it. */
+export type Scm = 'github' | 'bitbucket' | 'local'
 export type MergePolicy = 'pr_only' | 'auto_merge'
 export type TaskSource = 'manual' | 'jira' | 'github'
 export type Executor = 'claude' | 'codex' | 'tool' | 'human' | 'orchestrator'

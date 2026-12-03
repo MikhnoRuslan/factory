@@ -11,6 +11,7 @@ export const project = {
   newTask: '+ Task',
   notFound: 'Project {{id}} not found',
   prOnly: 'PR only',
+  branchOnly: 'factory/<task> branch, no PR',
   autoMerge: 'auto-merge',
   slots: 'slots {{running}}/{{max}}',
   memoryToReview_one: '{{count}} fact to review',

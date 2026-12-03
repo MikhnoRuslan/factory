@@ -16,6 +16,17 @@ public sealed class ScmReadiness(ScmGateway gateway, WorkspaceManager workspaces
 {
     public int Order => 10;
 
+    /// <summary>
+    /// A local working copy (T-039): a task ends with its <c>factory/&lt;task&gt;</c> branch pushed into it, the checked-out
+    /// branch and the files there untouched. Publish PR has nothing to open there: on, it only records a pull request
+    /// nobody can see, so it warns.
+    /// </summary>
+    public static ReadinessItem LocalItem(Project project, FactoryProfile profile) => profile.Steps.Publish.Enabled
+        ? new ReadinessItem(ReadinessGroup.Access, "scm.local", ReadinessStatus.Warning, "local_publish_on",
+            new Dictionary<string, string> { ["path"] = project.RepoUrl })
+        : new ReadinessItem(ReadinessGroup.Access, "scm.local", ReadinessStatus.Ok, "local_branches",
+            new Dictionary<string, string> { ["path"] = project.RepoUrl });
+
     public async Task<IReadOnlyList<ReadinessItem>> CheckAsync(ReadinessContext context, CancellationToken cancellationToken = default)
     {
         var project = context.Project;
@@ -29,6 +40,7 @@ public sealed class ScmReadiness(ScmGateway gateway, WorkspaceManager workspaces
 
         if (project.Scm == Domain.Scm.Local)
         {
+            items.Add(LocalItem(project, context.Profile));
             return items;
         }
 

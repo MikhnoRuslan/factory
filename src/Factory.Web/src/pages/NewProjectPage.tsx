@@ -112,8 +112,10 @@ export function NewProjectPage() {
             {repo && (
               <ul className="checklist" aria-label={t('newProject.repository.found')}>
                 <li className="ok">
-                  <Trans i18nKey="newProject.repository.access" values={{ scm: repo.scm === 'github' ? 'GitHub' : 'Bitbucket', branch: repo.defaultBranch }} components={CODE} />
+                  <Trans i18nKey="newProject.repository.access" values={{ scm: t(`scm.${repo.scm}`), branch: repo.defaultBranch }} components={CODE} />
                 </li>
+                {/* An imported profile keeps its own Publish PR setting: the readiness check warns when it is on. */}
+                {repo.scm === 'local' && profileSource === 'default' && <li className="ok"><Trans i18nKey="newProject.repository.local" components={CODE} /></li>}
                 <li className={repo.hasFactoryProfile ? 'ok' : 'warn'}>
                   <Trans i18nKey={repo.hasFactoryProfile ? 'newProject.repository.factoryFound' : 'newProject.repository.factoryMissing'} components={CODE} />
                 </li>
@@ -172,7 +174,7 @@ export function NewProjectPage() {
 
               {profileSource === 'default' && (
                 <div className="grid-2">
-                  <fieldset className="field">
+                  {repo.scm !== 'local' && <fieldset className="field">
                     <legend className="label">{t('newProject.project.release')}</legend>
                     <div className="segmented radio-segmented">
                       {([['pr_only', t('newProject.project.prOnly')], ['auto_merge', t('newProject.project.autoMerge')]] as const).map(([value, text]) => (
@@ -181,7 +183,7 @@ export function NewProjectPage() {
                         </label>
                       ))}
                     </div>
-                  </fieldset>
+                  </fieldset>}
                   <div className="field">
                     <label htmlFor={ids.parallel}>{t('newProject.project.maxParallel')}</label>
                     <input id={ids.parallel} className="input" type="number" min={1} max={5} value={maxParallel}

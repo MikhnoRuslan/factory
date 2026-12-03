@@ -1,6 +1,7 @@
 // Shared vocabulary: navigation, statuses, formatting, pagination and API errors.
 export const common = {
   app: { name: 'Dark Factory', loading: 'Loading…', error: 'Error: {{message}}', notFound: 'Page not found.', steps: 'Steps: {{list}}', backToDashboard: 'Back to dashboard', close: 'Close' },
+  scm: { github: 'GitHub', bitbucket: 'Bitbucket', local: 'Local folder' },
   nav: {
     navigation: 'Navigation',
     newTask: '+ New task',
