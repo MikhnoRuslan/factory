@@ -815,26 +815,81 @@ export class MockFactoryApi implements FactoryApi {
       config: 'Current factory configuration',
       cases: [],
       total: prev?.cases.length ?? 0,
+      // Every case is listed from the start, pending until its turn.
+      plan: clone(prev?.plan ?? []).map((c) => ({ ...c, status: 'pending' as const, attempt: 1 })),
     }
     this.evalRuns.unshift(run)
     this.emit({ type: 'eval_updated', runId: run.id })
-    this.finishEvalLater(run)
+    this.advanceEval(run)
     return clone(run)
   }
 
-  /** The simulated run ends a while later with the previous run's cases, unless it was paused or stopped meanwhile. */
+  /** A run reopened for a rerun: the cases it takes and the status it returns to. */
+  private readonly evalReopened = new Map<string, { from: EvalRun['status']; only: string[] }>()
+  /** The simulated run goes case by case; a pause or stop ends the chain, a resume starts a new one. */
   private readonly evalTimers = new Map<string, number>()
 
-  private finishEvalLater(run: EvalRun) {
+  /** Starts the next case of a running run now, and ends it a moment later with the previous run's result. */
+  private advanceEval(run: EvalRun) {
     const generation = (this.evalTimers.get(run.id) ?? 0) + 1
     this.evalTimers.set(run.id, generation)
+    const plan = run.plan ?? []
+    const reopened = this.evalReopened.get(run.id)
+    const next = plan.find((c) => c.status === 'running')
+      ?? plan.find((c) => c.status === 'pending' && (!reopened || reopened.only.includes(c.caseId)))
+    if (!next) {
+      run.status = reopened?.from ?? 'done'
+      this.evalReopened.delete(run.id)
+      this.emit({ type: 'eval_updated', runId: run.id })
+      return
+    }
+    next.status = 'running'
+    this.emit({ type: 'eval_updated', runId: run.id })
+    // A whole run takes about as long as before: the cases share the time.
     this.later(() => {
       if (run.status !== 'running' || this.evalTimers.get(run.id) !== generation) return
-      const prev = this.evalRuns.find((r) => r.status === 'done' && r.startedAt < run.startedAt)
-      run.status = 'done'
-      run.cases = clone(prev?.cases ?? []).map((c) => ({ ...c, tokens: Math.round(c.tokens * 0.95) }))
+      const prev = this.evalRuns.find((r) => r.id !== run.id && r.status === 'done' && r.cases.some((c) => c.caseId === next.caseId))
+      const result = clone(prev?.cases.find((c) => c.caseId === next.caseId))
+      if (result) {
+        run.cases = [...run.cases.filter((c) => c.caseId !== next.caseId), { ...result, tokens: Math.round(result.tokens * 0.95) }]
+        next.status = result.actual === 'error' ? 'error' : 'done'
+      } else {
+        next.status = 'error'
+        run.cases = [...run.cases.filter((c) => c.caseId !== next.caseId), {
+          caseId: next.caseId, category: next.category, expected: next.expected, actual: 'error', hiddenTestsPassed: false,
+          tokens: 0, minutes: 0, error: 'No earlier result to replay in the mock',
+        }]
+      }
+      this.advanceEval(run)
+    }, (this.agentDelay * 1.5) / Math.max(1, plan.length))
+  }
+
+  async rerunEvalCase(runId: string, caseId: string) {
+    const run = this.evalRuns.find((r) => r.id === runId)
+    if (!run) throw new FactoryApiError('eval_unknown', { id: runId })
+    const planned = run.plan?.find((c) => c.caseId === caseId)
+    if (!planned) throw new FactoryApiError('eval_case_unknown', { id: caseId })
+    const going = run.status === 'running' || run.status === 'paused'
+    if (going && planned.status === 'running') throw new FactoryApiError('eval_case_running')
+    if (!going && this.evalRuns.some((r) => r.status === 'running' || r.status === 'paused')) throw new FactoryApiError('eval_running')
+    if (!going || planned.status !== 'pending') {
+      planned.status = 'pending'
+      planned.attempt += 1
+      run.cases = run.cases.filter((c) => c.caseId !== caseId)
+    }
+    const reopened = this.evalReopened.get(run.id)
+    if (going) {
+      if (reopened && !reopened.only.includes(caseId)) reopened.only.push(caseId)
       this.emit({ type: 'eval_updated', runId: run.id })
-    }, this.agentDelay * 1.5)
+      return
+    }
+    // The case a stop left halfway is not going on: it starts afresh when rerun too.
+    for (const stale of run.plan ?? []) {
+      if (stale.status === 'running') { stale.status = 'pending'; stale.attempt += 1 }
+    }
+    this.evalReopened.set(run.id, { from: run.status, only: [caseId] })
+    run.status = 'running'
+    this.advanceEval(run)
   }
 
   async getEvalCaseStory(runId: string, caseId: string) {
@@ -849,7 +904,9 @@ export class MockFactoryApi implements FactoryApi {
     const run = this.evalRuns.find((r) => r.id === id)
     if (!run) throw new FactoryApiError('eval_unknown', { id })
     if (run.status !== 'running' && run.status !== 'paused') throw new FactoryApiError('eval_not_running')
-    run.status = 'cancelled'
+    // A run reopened for a rerun gets its old status back.
+    run.status = this.evalReopened.get(run.id)?.from ?? 'cancelled'
+    this.evalReopened.delete(run.id)
     this.emit({ type: 'eval_updated', runId: run.id })
   }
 
@@ -866,8 +923,7 @@ export class MockFactoryApi implements FactoryApi {
     if (!run) throw new FactoryApiError('eval_unknown', { id })
     if (run.status !== 'paused') throw new FactoryApiError('eval_not_paused')
     run.status = 'running'
-    this.emit({ type: 'eval_updated', runId: run.id })
-    this.finishEvalLater(run)
+    this.advanceEval(run)
   }
 
   subscribe(listener: (e: LiveEvent) => void) {

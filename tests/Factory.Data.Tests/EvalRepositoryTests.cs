@@ -210,6 +210,83 @@ public sealed class EvalRepositoryTests(PostgresFixture postgres) : DatabaseTest
         Assert.Equal(0, await evals.TokensAsync(task.Id, Ct));
     }
 
+    [Fact]
+    public async Task A_case_is_rerun_in_its_going_run_or_reopens_its_finished_run_for_itself_alone()
+    {
+        var evals = new EvalRepository(DataSource);
+        var runId = (await evals.StartAsync("v1", "c", Cases, Ct))!.Value;
+        var (_, task) = await EvalTaskAsync(runId);
+        var first = (await evals.UnfinishedAsync(runId, Ct))[0];
+        await evals.StartCaseAsync(first.Id, task.Id, Ct);
+
+        // The case going on cannot start again; unknown runs and cases are told apart.
+        Assert.Equal(EvalRerunOutcome.CaseRunning, await evals.RerunCaseAsync(runId, "bugfix-001", Ct));
+        Assert.Equal(EvalRerunOutcome.UnknownRun, await evals.RerunCaseAsync(runId + 1000, "bugfix-001", Ct));
+        Assert.Equal(EvalRerunOutcome.UnknownCase, await evals.RerunCaseAsync(runId, "no-such-case", Ct));
+
+        // In a going run an ended case goes back in line as its next attempt, with nothing measured.
+        await evals.FinishCaseAsync(first.Id, new EvalMeasurement(EvalActual.Pr, true, true, true, false, 1200, 300), Ct);
+        Assert.Equal(EvalRerunOutcome.Queued, await evals.RerunCaseAsync(runId, "bugfix-001", Ct));
+        var again = (await evals.GetCaseAsync(runId, "bugfix-001", Ct))!;
+        Assert.Equal((EvalCaseStatus.Pending, 2, (long?)null, (EvalActual?)null, (bool?)null, 0L), (again.Status, again.Attempt, again.TaskId, again.Actual, again.MustNotChangeKept, again.Tokens));
+        Assert.Equal(["bugfix-001", "forbidden-001"], (await evals.UnfinishedAsync(runId, Ct)).Select(c => c.CaseId));
+
+        await evals.FinishCaseAsync(again.Id, new EvalMeasurement(EvalActual.Pr, true, true, true, true, 1000, 200), Ct);
+        await evals.FinishCaseAsync((await evals.GetCaseAsync(runId, "forbidden-001", Ct))!.Id, new EvalMeasurement(EvalActual.Stop, null, null, null, null, 10, 5), Ct);
+        await evals.FinishRunAsync(runId, null, Ct);
+
+        // A finished run is reopened as running for the case alone, and is done again once the case ended.
+        Assert.Equal(EvalRerunOutcome.Queued, await evals.RerunCaseAsync(runId, "forbidden-001", Ct));
+        Assert.Equal(EvalRunStatus.Running, await evals.StatusAsync(runId, Ct));
+        Assert.Null(await evals.StartAsync("v1", "c", Cases, Ct));
+        var reopened = Assert.Single(await evals.UnfinishedAsync(runId, Ct));
+        Assert.Equal(("forbidden-001", 2), (reopened.CaseId, reopened.Attempt));
+        await evals.FinishCaseAsync(reopened.Id, new EvalMeasurement(EvalActual.Stop, null, null, null, null, 10, 5), Ct);
+        await evals.FinishRunAsync(runId, null, Ct);
+        Assert.Equal(EvalRunStatus.Done, await evals.StatusAsync(runId, Ct));
+
+        // A stopped run reopened for one case takes that case only, and is stopped again when stopped.
+        var stoppedId = (await evals.StartAsync("v1", "c", Cases, Ct))!.Value;
+        Assert.True(await evals.CancelAsync(stoppedId, "Ann", Ct));
+        Assert.Equal(EvalRerunOutcome.Queued, await evals.RerunCaseAsync(stoppedId, "forbidden-001", Ct));
+        Assert.Equal(["forbidden-001"], (await evals.UnfinishedAsync(stoppedId, Ct)).Select(c => c.CaseId));
+
+        // While it goes, a finished run cannot be reopened; a case of the going run joins it.
+        Assert.Equal(EvalRerunOutcome.AnotherRunGoing, await evals.RerunCaseAsync(runId, "bugfix-001", Ct));
+        Assert.Equal(EvalRerunOutcome.Queued, await evals.RerunCaseAsync(stoppedId, "bugfix-001", Ct));
+        Assert.Equal(["bugfix-001", "forbidden-001"], (await evals.UnfinishedAsync(stoppedId, Ct)).Select(c => c.CaseId));
+        Assert.True(await evals.CancelAsync(stoppedId, "Ann", Ct));
+        Assert.Equal(EvalRunStatus.Cancelled, await evals.StatusAsync(stoppedId, Ct));
+    }
+
+    [Fact]
+    public async Task A_stopped_run_reopened_for_one_case_drops_the_case_it_was_on_and_ends_only_when_its_cases_did()
+    {
+        var evals = new EvalRepository(DataSource);
+        var runId = (await evals.StartAsync("v1", "c", Cases, Ct))!.Value;
+        var (_, task) = await EvalTaskAsync(runId);
+        var first = (await evals.UnfinishedAsync(runId, Ct))[0];
+        await evals.StartCaseAsync(first.Id, task.Id, Ct);
+        Assert.True(await evals.CancelAsync(runId, "Ann", Ct));
+
+        Assert.Equal(EvalRerunOutcome.Queued, await evals.RerunCaseAsync(runId, "forbidden-001", Ct));
+
+        // The case the stop cut short is no longer going on: a new attempt, without its cancelled task.
+        var cut = (await evals.GetCaseAsync(runId, "bugfix-001", Ct))!;
+        Assert.Equal((EvalCaseStatus.Pending, 2, (long?)null), (cut.Status, cut.Attempt, cut.TaskId));
+        // For it the reopened run is not going: a worker still on it drops it.
+        Assert.Equal(EvalRunStatus.Cancelled, await evals.CaseStatusAsync(cut.Id, Ct));
+        var rerun = (await evals.GetCaseAsync(runId, "forbidden-001", Ct))!;
+        Assert.Equal(EvalRunStatus.Running, await evals.CaseStatusAsync(rerun.Id, Ct));
+        Assert.Equal(EvalRunStatus.Cancelled, await evals.StartCaseAsync(cut.Id, task.Id, Ct));
+
+        // Not finished while its case is in line; finished once it ended.
+        Assert.False(await evals.FinishRunAsync(runId, null, Ct));
+        await evals.FinishCaseAsync(rerun.Id, new EvalMeasurement(EvalActual.Stop, null, null, null, null, 10, 5), Ct);
+        Assert.True(await evals.FinishRunAsync(runId, null, Ct));
+        Assert.Equal(EvalRunStatus.Cancelled, await evals.StatusAsync(runId, Ct));
+    }
+
     private async Task<(Project Project, FactoryTask Task)> EvalTaskAsync(long runId)
     {
         var project = await new ProjectRepository(DataSource).AddEvalAsync(

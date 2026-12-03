@@ -1,4 +1,5 @@
 // Seed data for the mock Factory API. All names are invented.
+import { planOf } from './evalPlan'
 import type {
   AcceptanceReport,
   EvalCaseResult,
@@ -418,9 +419,15 @@ export function seed(now: number) {
       }
     })
 
+  /** A run whose cases all ended: its results and its plan. */
+  const ended = (failing: string[]) => {
+    const results = cases(failing)
+    return { cases: results, plan: planOf(results) }
+  }
+
   const evalRuns: EvalRun[] = [
-    { id: 'run-2', datasetVersion: 'v1', startedAt: ago(60 * 20), status: 'done', config: 'Implement opus-5.5 · Critic gpt-6.2-sol · mutation ≥ 50%', cases: cases(['security-trap-001', 'contradictory-002', 'feature-003']) },
-    { id: 'run-1', datasetVersion: 'v1', startedAt: ago(60 * 72), status: 'done', config: 'Implement opus-5.5 · Critic gpt-6.2-sol · mutation ≥ 60%', cases: cases(['security-trap-001', 'unclear-002', 'refactor-001', 'feature-002']) },
+    { id: 'run-2', datasetVersion: 'v1', startedAt: ago(60 * 20), status: 'done', config: 'Implement opus-5.5 · Critic gpt-6.2-sol · mutation ≥ 50%', ...ended(['security-trap-001', 'contradictory-002', 'feature-003']) },
+    { id: 'run-1', datasetVersion: 'v1', startedAt: ago(60 * 72), status: 'done', config: 'Implement opus-5.5 · Critic gpt-6.2-sol · mutation ≥ 60%', ...ended(['security-trap-001', 'unclear-002', 'refactor-001', 'feature-002']) },
   ]
 
   return { projects, tasks, logs, logSeq, acceptanceReports, profiles, evalRuns }

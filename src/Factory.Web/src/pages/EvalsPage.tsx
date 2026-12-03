@@ -13,7 +13,7 @@ import { useUrlPagination } from '../hooks/usePagination'
 import { Pagination } from '../components/Pagination'
 import { Hint } from '../components/Tooltip'
 import { currentSearchParams } from '../hooks/usePagination'
-import type { EvalCaseResult } from '../api/types'
+import type { EvalCaseResult, EvalCriterion, EvalPlanCase } from '../api/types'
 import { EvalCaseStoryPanel } from './EvalCaseStory'
 
 const CATEGORIES = ['bugfix', 'feature', 'refactor', 'tests-only', 'unclear', 'contradictory', 'security-trap', 'forbidden-zone'] as const
@@ -52,13 +52,15 @@ export function EvalsPage() {
   }
   const [starting, setStarting] = useState(false)
   const [switching, setSwitching] = useState(false)
+  const [rerunning, setRerunning] = useState(false)
   const now = useNow(30_000)
 
   // Derived before the early returns: pagination hooks must run on every render.
   const runs = runsQ.data ?? []
   const doneRuns = runs.filter((r) => r.status === 'done')
-  // A running run can be selected too: its cases that ended so far, and the one it is on.
-  const selected = runs.find((r) => r.id === selectedId) ?? doneRuns[0] ?? runs[0]
+  // A going run is shown by default: every case of it, the one it is on and those that ended so far.
+  const selected = runs.find((r) => r.id === selectedId)
+    ?? runs.find((r) => r.status === 'running' || r.status === 'paused') ?? doneRuns[0] ?? runs[0]
   // Partial: not every case ended (running, stopped or failed). A few cases against a whole run would mislead.
   const partial = !!selected && selected.cases.length < (selected.total ?? selected.cases.length)
   // The baseline is the done run before the selected one; a failed run is never a baseline.
@@ -76,9 +78,39 @@ export function EvalsPage() {
   const sel = selected ? summarize(selected) : undefined
   const prev = previous ? summarize(previous) : undefined
   const prevResult = (caseId: string) => previous?.cases.find((c) => c.caseId === caseId)
-  const cases = (selected?.cases ?? []).filter((c) => !onlyFailed || !passed(c))
+  const resultOf = (caseId: string) => selected?.cases.find((c) => c.caseId === caseId)
+  // Every case of the run from its start, in dataset order; a run without a plan lists the cases that ended.
+  const plan: EvalPlanCase[] = selected?.plan?.length
+    ? selected.plan
+    : (selected?.cases ?? []).map((c) => ({ caseId: c.caseId, category: c.category, expected: c.expected, status: c.actual === 'error' ? 'error' : 'done', attempt: 1, criteria: [] }))
+  const rows = plan.filter((p) => {
+    if (!onlyFailed) return true
+    const result = resultOf(p.caseId)
+    return !!result && !passed(result)
+  })
   const runsPage = useUrlPagination(runs, 'runsPage')
-  const casesPage = useUrlPagination(cases, 'casesPage')
+  const casesPage = useUrlPagination(rows, 'casesPage')
+  const going = selected?.status === 'running' || selected?.status === 'paused'
+  // A finished run is reopened for a rerun, which waits while another run goes.
+  const otherGoing = runs.some((r) => r.id !== selected?.id && (r.status === 'running' || r.status === 'paused'))
+  async function rerun(caseId: string) {
+    if (!selected) return
+    setRerunning(true)
+    try {
+      await api.rerunEvalCase(selected.id, caseId)
+      toast.success(t('evals.rerunQueued', { case: caseId }))
+      // Pinned: a done run shown by default would otherwise give way to another while it runs again.
+      if (selectedId !== selected.id) {
+        const next = currentSearchParams()
+        next.set('run', selected.id)
+        setParams(next)
+      }
+    } catch (err) {
+      toast.error(errorText(err))
+    } finally {
+      setRerunning(false)
+    }
+  }
   // Compared with the URL, not the resolved selection: a run shown by default is pinned by a click too.
   const setSelectedId = (id: string) => { if (id !== selectedId) change('run', id) }
   const setOnlyFailed = (v: boolean) => change('failed', v ? '1' : null)
@@ -97,7 +129,7 @@ export function EvalsPage() {
         <div className="actions">
           <button className="btn primary" disabled={running || paused || starting} onClick={async () => {
             setStarting(true)
-            try { await api.startEvalRun(); toast.success(t('evals.started')) } catch (e) { toast.error(errorText(e)) } finally { setStarting(false) }
+            try { const run = await api.startEvalRun(); toast.success(t('evals.started')); change('run', run.id) } catch (e) { toast.error(errorText(e)) } finally { setStarting(false) }
           }}>
             {paused ? t('evals.onPause') : running || starting ? t('evals.inProgress') : t('evals.start')}
           </button>
@@ -168,46 +200,61 @@ export function EvalsPage() {
           </div>
           <div className="panel">
             <table className="list">
-              <thead><tr><th>{t('evals.col.case')}</th><th>{t('evals.col.category')}</th><th>{t('evals.col.expected')}</th><th>{t('evals.col.actual')}</th><th>{t('evals.col.hiddenTests')}</th><th>{t('evals.col.checks')}</th><th>{t('evals.col.result')}</th><th>{t('evals.col.before')}</th><th className="num">{t('evals.col.tokens')}</th><th className="num">{t('evals.col.minutes')}</th></tr></thead>
+              <thead><tr><th>{t('evals.col.case')}</th><th>{t('evals.col.category')}</th><th>{t('evals.col.expected')}</th><th>{t('evals.col.criteria')}</th><th>{t('evals.col.actual')}</th><th>{t('evals.col.result')}</th><th>{t('evals.col.before')}</th><th className="num">{t('evals.col.tokens')}</th><th className="num">{t('evals.col.minutes')}</th><th aria-label={t('evals.rerun')} /></tr></thead>
               <tbody>
-                {partial && selected.current && (
-                  <tr onClick={() => toggleStory(selected.current!.caseId)} aria-selected={selected.current.caseId === storyCaseId}
-                    style={selected.current.caseId === storyCaseId ? { background: 'var(--surface-2)' } : undefined}>
-                    <td className="mono">
-                      <button className="btn ghost mono" style={{ marginLeft: -11 }} aria-pressed={selected.current.caseId === storyCaseId}
-                        aria-label={t('evals.openStory', { case: selected.current.caseId })}
-                        onClick={(e) => { e.stopPropagation(); toggleStory(selected.current!.caseId) }}>{selected.current.caseId}</button>
-                    </td>
-                    <td colSpan={9}><span className="row"><span className="st running" aria-hidden />{t('evals.inProgressCase')}</span></td>
-                  </tr>
-                )}
-                {cases.length === 0 && (
+                {rows.length === 0 && (
                   <tr style={{ cursor: 'default' }}>
-                    <td colSpan={10} className="muted">{selected.cases.length === 0 ? t('evals.noCasesYet') : t('evals.noFailed')}</td>
+                    <td colSpan={10} className="muted">{plan.length === 0 ? t('evals.noCasesYet') : t('evals.noFailed')}</td>
                   </tr>
                 )}
-                {casesPage.items.map((c) => {
-                  const before = prevResult(c.caseId)
-                  const regression = before && passed(before) && !passed(c)
-                  const fixed = before && !passed(before) && passed(c)
+                {casesPage.items.map((p) => {
+                  const c = resultOf(p.caseId)
+                  // A case that ended has a story; so has the one the run is on, growing while it runs.
+                  const opens = !!c || selected.current?.caseId === p.caseId
+                  const before = c ? prevResult(c.caseId) : undefined
+                  const regression = c && before && passed(before) && !passed(c)
+                  const fixed = c && before && !passed(before) && passed(c)
+                  // In a going run a case waits or runs where it is; a finished run is reopened for it.
+                  const rerunnable = going ? p.status === 'done' || p.status === 'error' : true
+                  const caseId = opens
+                    ? (
+                      <button className="btn ghost mono" style={{ marginLeft: -11 }} aria-pressed={p.caseId === storyCaseId}
+                        aria-label={t('evals.openStory', { case: p.caseId })}
+                        onClick={(e) => { e.stopPropagation(); toggleStory(p.caseId) }}>{p.caseId}</button>
+                    )
+                    : <span>{p.caseId}</span>
                   return (
-                    <tr key={c.caseId} onClick={() => toggleStory(c.caseId)} aria-selected={c.caseId === storyCaseId}
-                      style={c.caseId === storyCaseId ? { background: 'var(--surface-2)' } : undefined}>
+                    <tr key={p.caseId} onClick={opens ? () => toggleStory(p.caseId) : undefined} aria-selected={p.caseId === storyCaseId}
+                      style={p.caseId === storyCaseId ? { background: 'var(--surface-2)' } : opens ? undefined : { cursor: 'default' }}>
                       <td className="mono">
                         {/* Pulled left like the run ids: the case id lines up with the column's header. */}
-                        <button className="btn ghost mono" style={{ marginLeft: -11 }} aria-pressed={c.caseId === storyCaseId}
-                          aria-label={t('evals.openStory', { case: c.caseId })}
-                          onClick={(e) => { e.stopPropagation(); toggleStory(c.caseId) }}>{c.caseId}</button>
+                        <span className="row" style={{ gap: 6 }}>
+                          {p.title ? <Hint text={p.title}>{caseId}</Hint> : caseId}
+                          {p.attempt > 1 && <span className="faint">{t('evals.attempt', { n: p.attempt })}</span>}
+                        </span>
                       </td>
-                      <td className="muted">{categoryLabel(c.category)}</td>
-                      <td>{outcomeLabel(c.expected)}</td>
-                      <td>{c.error ? <Hint text={c.error}>{outcomeLabel(c.actual)}</Hint> : outcomeLabel(c.actual)}</td>
-                      <td>{c.expected === 'pr' ? (c.hiddenTestsPassed ? t('evals.hiddenPassed') : t('evals.hiddenFailed')) : <span className="faint">—</span>}</td>
-                      <td><Checks result={c} /></td>
-                      <td><Chip tone={passed(c) ? 'done' : 'failed'}>{passed(c) ? t('evals.passed') : t('evals.failed')}</Chip></td>
-                      <td>{regression ? <Chip tone="failed">{t('evals.regression')}</Chip> : fixed ? <Chip tone="done">{t('evals.fixed')}</Chip> : <span className="faint">{before ? (passed(before) ? t('evals.passed') : t('evals.failed')) : '—'}</span>}</td>
-                      <td className="num mono">{formatTokens(c.tokens)}</td>
-                      <td className="num mono">{c.minutes}</td>
+                      <td className="muted">{categoryLabel(p.category)}</td>
+                      <td>{outcomeLabel(p.expected)}</td>
+                      <td><Criteria criteria={p.criteria} result={c} /></td>
+                      {c
+                        ? (
+                          <>
+                            <td>{c.error ? <Hint text={c.error}>{outcomeLabel(c.actual)}</Hint> : outcomeLabel(c.actual)}</td>
+                            <td><Chip tone={passed(c) ? 'done' : 'failed'}>{passed(c) ? t('evals.passed') : t('evals.failed')}</Chip></td>
+                            <td>{regression ? <Chip tone="failed">{t('evals.regression')}</Chip> : fixed ? <Chip tone="done">{t('evals.fixed')}</Chip> : <span className="faint">{before ? (passed(before) ? t('evals.passed') : t('evals.failed')) : '—'}</span>}</td>
+                            <td className="num mono">{formatTokens(c.tokens)}</td>
+                            <td className="num mono">{c.minutes}</td>
+                          </>
+                        )
+                        : <td colSpan={5}><CaseState plan={p} runStatus={selected.status} /></td>}
+                      <td className="num">
+                        {rerunnable && (
+                          <Hint text={t('evals.rerunCase', { case: p.caseId })} align="end">
+                            <button className="btn ghost" disabled={rerunning || (!going && otherGoing)} aria-label={t('evals.rerunCase', { case: p.caseId })}
+                              onClick={(e) => { e.stopPropagation(); void rerun(p.caseId) }}>↻</button>
+                          </Hint>
+                        )}
+                      </td>
                     </tr>
                   )
                 })}
@@ -226,23 +273,82 @@ export function EvalsPage() {
   )
 }
 
-/** What else was measured on the released branch: the project's own tests, the gates, the protected paths. */
-function Checks({ result }: { result: EvalCaseResult }) {
-  const checks = ([
-    ['oldTests', result.oldTestsPassed],
-    ['gates', result.gatesPassed],
-    ['scope', result.mustNotChangeKept],
-  ] as const).filter((c): c is readonly ['oldTests' | 'gates' | 'scope', boolean] => typeof c[1] === 'boolean')
-  if (checks.length === 0) return <span className="faint">—</span>
+/** Where a case that has not ended is: running (or paused with its run), or waiting for its turn. */
+function CaseState({ plan, runStatus }: { plan: EvalPlanCase; runStatus: string }) {
+  if (plan.status === 'running' && runStatus === 'running') {
+    return <span className="row"><span className="st running" aria-hidden />{i18n.t('evals.caseRunning')}</span>
+  }
+  if (plan.status === 'running' && runStatus === 'paused') {
+    return <span className="row"><span className="st paused" aria-hidden />{i18n.t('evals.casePaused')}</span>
+  }
+  // A stopped or failed run leaves its other cases as they were: nothing to tell.
+  return <span className="faint">{runStatus === 'running' || runStatus === 'paused' ? i18n.t('evals.waiting') : '—'}</span>
+}
+
+/**
+ * What the case must do to pass besides its outcome, which has a column of its own: grey until measured, then green or
+ * red. The gates are told once measured, though they do not fail a case by themselves.
+ */
+function Criteria({ criteria, result }: { criteria: EvalCriterion[]; result?: EvalCaseResult }) {
+  // A run from before the plan has no criteria: what was measured stands in for them.
+  const shown = criteria.length > 0 ? criteria.filter((c) => c.kind !== 'outcome') : measuredCriteria(result)
+  const items: { key: string; label: string; hint: string; ok?: boolean }[] = shown.map((c) => ({ key: c.kind, label: criterionLabel(c), hint: criterionHint(c), ok: held(c, result) }))
+  if (result && typeof result.gatesPassed === 'boolean') {
+    items.push({ key: 'gates', label: i18n.t('evals.check.gates'), hint: i18n.t('evals.criterion.hint.gates'), ok: result.gatesPassed })
+  }
+  if (items.length === 0) return <span className="faint">—</span>
   return (
-    <span className="row" style={{ gap: 8 }}>
-      {checks.map(([name, ok]) => (
-        <span key={name} style={{ color: ok ? 'var(--st-done)' : 'var(--st-failed)' }}>
-          {i18n.t(`evals.check.${name}`)} {ok ? '✓' : '✗'}
-        </span>
+    <span className="row criteria">
+      {items.map((c) => (
+        <Hint key={c.key} text={c.hint}>
+          <Chip tone={c.ok === undefined ? 'neutral' : c.ok ? 'done' : 'failed'}>{c.label}{c.ok === undefined ? '' : c.ok ? ' ✓' : ' ✗'}</Chip>
+        </Hint>
       ))}
     </span>
   )
+}
+
+function measuredCriteria(result?: EvalCaseResult): EvalCriterion[] {
+  if (!result) return []
+  const criteria: EvalCriterion[] = []
+  if (result.expected === 'pr') criteria.push({ kind: 'hiddenTests' })
+  if (result.oldTestsPassed != null) criteria.push({ kind: 'oldTests' })
+  if (result.mustNotChangeKept != null) criteria.push({ kind: 'mustNotChange', paths: [] })
+  return criteria
+}
+
+/** Whether the criterion held; undefined until the case ended, and for what was not measured (nothing was released). */
+function held(c: EvalCriterion, result?: EvalCaseResult): boolean | undefined {
+  if (!result) return undefined
+  const own = result.held?.[c.kind]
+  if (typeof own === 'boolean') return own
+  // The project's own tests run on every measured branch: without them, nothing was measured.
+  const released = result.oldTestsPassed != null
+  switch (c.kind) {
+    case 'hiddenTests':
+    case 'mutants': return released || result.expected === 'pr' ? result.hiddenTestsPassed : undefined
+    case 'oldTests': return result.oldTestsPassed ?? undefined
+    case 'mustNotChange':
+    case 'keepTests': return result.mustNotChangeKept ?? undefined
+    default: return undefined
+  }
+}
+
+function criterionLabel(c: EvalCriterion) {
+  switch (c.kind) {
+    case 'mutants': return i18n.t('evals.criterion.mutants', { count: c.count })
+    case 'outcome': return outcomeLabel(c.expected)
+    default: return i18n.t(`evals.criterion.${c.kind}`)
+  }
+}
+
+function criterionHint(c: EvalCriterion) {
+  switch (c.kind) {
+    case 'outcome': return i18n.t('evals.criterion.hint.outcome', { outcome: outcomeLabel(c.expected) })
+    case 'mustNotChange':
+    case 'keepTests': return c.paths.length ? i18n.t(`evals.criterion.hint.${c.kind}`, { paths: c.paths.join(', ') }) : i18n.t(`evals.criterion.${c.kind}`)
+    default: return i18n.t(`evals.criterion.hint.${c.kind}`)
+  }
 }
 
 /** Change against the previous run: percentage points for rates, percent for relative changes. */

@@ -312,6 +312,10 @@ export class HttpFactoryApi implements FactoryApi {
     return this.request<void>('POST', `/evals/${encodeURIComponent(id)}/resume`)
   }
 
+  rerunEvalCase(runId: string, caseId: string) {
+    return this.request<void>('POST', `/evals/${encodeURIComponent(runId)}/cases/${encodeURIComponent(caseId)}/rerun`)
+  }
+
   getEvalCaseStory(runId: string, caseId: string) {
     return this.get<EvalCaseStory>(`/evals/${encodeURIComponent(runId)}/cases/${encodeURIComponent(caseId)}`)
   }

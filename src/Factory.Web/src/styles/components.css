@@ -246,6 +246,10 @@ button { font: inherit; }
 .tab { white-space: nowrap; flex: none; }
 .kcard .chip { white-space: normal; height: auto; min-height: 20px; padding-top: 2px; padding-bottom: 2px; }
 
+/* What an eval case must do to pass: small chips, on one line where the width allows. */
+.criteria { gap: 3px; flex-wrap: wrap; }
+.criteria .chip { padding: 0 5px; }
+
 /* Pagination */
 .pager { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 8px 12px; border-top: 1px solid var(--border); font-size: 12px; }
 .pager-range { color: var(--text-3); margin-right: auto; font-variant-numeric: tabular-nums; }

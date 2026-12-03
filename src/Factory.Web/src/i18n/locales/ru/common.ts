@@ -155,6 +155,7 @@ export const common: Messages<typeof en> = {
     eval_running: 'Прогон evals уже идёт',
     eval_not_running: 'Прогон evals сейчас не идёт',
     eval_not_paused: 'Прогон evals не на паузе',
+    eval_case_running: 'Этот кейс сейчас выполняется',
     eval_unknown: 'Нет прогона evals {{id}}',
     eval_case_unknown: 'В прогоне нет кейса {{id}}',
     readiness_fix_unknown: 'В последней проверке нет исправления для {{key}}: запустите проверку ещё раз',

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { MockFactoryApi, toYaml } from './mockApi'
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
+/** Lets a chain of zero-delay timers run out: an eval run goes case by case. */
+const settle = async () => { for (let i = 0; i < 100; i++) await flush() }
 
 function api() {
   return new MockFactoryApi({ live: false, agentDelayMs: 0 })
@@ -211,8 +213,59 @@ describe('MockFactoryApi: evals', () => {
 
     await a.resumeEvalRun(run.id)
     await expect(a.resumeEvalRun(run.id)).rejects.toMatchObject({ code: 'eval_not_paused' })
-    await flush()
+    await settle()
     expect((await a.listEvalRuns())[0]?.status).toBe('done')
+    a.dispose()
+  })
+
+  it('lists every case from the start and runs them one by one', async () => {
+    const a = new MockFactoryApi({ live: false, agentDelayMs: 1000 })
+    const run = await a.startEvalRun()
+    expect(run.plan?.length).toBe(24)
+    expect(run.plan?.filter((c) => c.status === 'running')).toHaveLength(1)
+    expect(run.plan?.every((c) => c.criteria.some((k) => k.kind === 'outcome'))).toBe(true)
+    expect(run.cases).toHaveLength(0)
+    a.dispose()
+  })
+
+  it('reruns a case of a done run alone, then gives the run its status back', async () => {
+    const a = new MockFactoryApi({ live: false, agentDelayMs: 0 })
+    const done = (await a.listEvalRuns()).find((r) => r.status === 'done')!
+    const caseId = done.plan![0]!.caseId
+    await expect(a.rerunEvalCase(done.id, 'nope')).rejects.toMatchObject({ code: 'eval_case_unknown' })
+    await a.rerunEvalCase(done.id, caseId)
+    let run = (await a.listEvalRuns()).find((r) => r.id === done.id)!
+    expect(run.status).toBe('running')
+    expect(run.plan![0]).toMatchObject({ status: 'running', attempt: 2 })
+    expect(run.cases.some((c) => c.caseId === caseId)).toBe(false)
+    await expect(a.startEvalRun()).rejects.toMatchObject({ code: 'eval_running' })
+    await expect(a.rerunEvalCase(done.id, caseId)).rejects.toMatchObject({ code: 'eval_case_running' })
+    await settle()
+    run = (await a.listEvalRuns()).find((r) => r.id === done.id)!
+    expect(run.status).toBe('done')
+    expect(run.cases).toHaveLength(done.cases.length)
+    expect(run.plan!.filter((c) => c.attempt > 1).map((c) => c.caseId)).toEqual([caseId])
+    a.dispose()
+  })
+
+  it('refuses to reopen a finished run while another one goes', async () => {
+    const a = new MockFactoryApi({ live: false, agentDelayMs: 1000 })
+    const done = (await a.listEvalRuns()).find((r) => r.status === 'done')!
+    await a.startEvalRun()
+    await expect(a.rerunEvalCase(done.id, done.plan![0]!.caseId)).rejects.toMatchObject({ code: 'eval_running' })
+    a.dispose()
+  })
+
+  it('reopens a stopped run for the case asked for, not the one the stop cut short', async () => {
+    const a = new MockFactoryApi({ live: false, agentDelayMs: 1000 })
+    const run = await a.startEvalRun()
+    const cut = run.plan!.find((c) => c.status === 'running')!.caseId
+    const asked = run.plan!.find((c) => c.caseId !== cut)!.caseId
+    await a.cancelEvalRun(run.id)
+    await a.rerunEvalCase(run.id, asked)
+    const reopened = (await a.listEvalRuns()).find((r) => r.id === run.id)!
+    expect(reopened.plan!.filter((c) => c.status === 'running').map((c) => c.caseId)).toEqual([asked])
+    expect(reopened.plan!.find((c) => c.caseId === cut)).toMatchObject({ status: 'pending', attempt: 2 })
     a.dispose()
   })
 
