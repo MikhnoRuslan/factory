@@ -87,6 +87,8 @@ export const settings: Messages<typeof en> = {
       secrets: 'Секреты, случайно попавшие в код.',
       security_review: 'AI-ревью безопасности diff; блокирует только high и critical.',
       policies: 'Правила проекта: пути и файлы, которые фабрике нельзя менять.',
+      integrity: 'Тесты базового коммита не удаляются и не пропускаются, если задача этого не объявила; настройки тестов, гейтов и CI не меняются.',
+      regression: 'Для исправления бага: новый тест падает на базовом коммите и проходит с изменением.',
     },
     kind: {
       build: 'Сборка',
@@ -101,6 +103,8 @@ export const settings: Messages<typeof en> = {
       secrets: 'Secrets',
       security_review: 'Security review',
       policies: 'Политики проекта',
+      integrity: 'Честность тестов',
+      regression: 'Баг воспроизведён тестом',
     },
   },
   release: {
