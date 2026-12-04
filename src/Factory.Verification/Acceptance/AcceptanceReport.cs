@@ -146,6 +146,12 @@ public sealed record AcceptanceReport(
             json["failed_total"] = gate.Failed.Count;
         }
 
+        // The tests that prove a bug fix, for the Testing section of the pull request: they fail before the change.
+        if (gate.Kind == GateKind.Regression && gate.Tests is { } proving)
+        {
+            json["proving_tests"] = List(proving);
+        }
+
         if (gate.Score is { } score)
         {
             json["score"] = Math.Round(score, 2);

@@ -85,6 +85,58 @@ public sealed class Baselines(
         }
     }
 
+    /// <summary>
+    /// The proof of a bug fix (T-043): the test files the change adds or changes are copied into a clean worktree of the
+    /// base commit, which is built and tested like a baseline (never cached); <see cref="BugfixProof"/> decides.
+    /// </summary>
+    /// <param name="head">The change's worktree.</param>
+    /// <param name="headGates">The test gates of the change, which say what passes with it.</param>
+    public async Task<GateResult> ProveFixAsync(
+        Project project, long taskId, FactoryProfile profile, TaskWorkspace head, string baseCommit, Baseline? baseline, IReadOnlyList<GateResult> headGates,
+        CancellationToken cancellationToken = default)
+    {
+        var started = DateTime.UtcNow;
+        var blocking = profile.Acceptance.BugfixProof.Blocking;
+        var testFiles = (await workspaces.ChangedFilesAsync(head, baseCommit, cancellationToken)).Where(BugfixProof.IsTestFile).ToList();
+        if (testFiles.Count == 0)
+        {
+            return BugfixProof.Judge(headGates, null, baseline, 0, null, blocking, DateTime.UtcNow - started);
+        }
+
+        await using var baseLock = await workspaces.LockBaseAsync(project.Id, baseCommit, options.BaselineLockTimeout, cancellationToken);
+        try
+        {
+            var workspace = await workspaces.EnsureBaseAsync(project.Id, project.RepoUrl, baseCommit, cancellationToken) with { TaskId = taskId };
+            foreach (var file in testFiles)
+            {
+                var from = Path.Combine(head.Path, file.Replace('/', Path.DirectorySeparatorChar));
+                // A link could bring a file from outside the worktree: only regular files are copied.
+                if (!File.Exists(from) || File.GetAttributes(from).HasFlag(FileAttributes.ReparsePoint))
+                {
+                    continue;
+                }
+
+                var to = Path.Combine(workspace.Path, file.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                File.Copy(from, to, overwrite: true);
+            }
+
+            await using var prepared = await environment.PrepareAsync(workspace, profile.Environment, services.ProjectName(taskId, "bugfix"), cancellationToken);
+            if (prepared.Status != PreparationStatus.Ready)
+            {
+                return BugfixProof.Judge(headGates, null, baseline, testFiles.Count, prepared.Error ?? prepared.Status.ToString(), blocking, DateTime.UtcNow - started);
+            }
+
+            var results = await gates.RunAsync(workspace, prepared, profile.Acceptance.Tests,
+                new GateRun(GatePurpose.Baseline, baseCommit, Only: [GateKind.Unit, GateKind.Integration, GateKind.Property]), cancellationToken);
+            return BugfixProof.Judge(headGates, results, baseline, testFiles.Count, null, blocking, DateTime.UtcNow - started);
+        }
+        finally
+        {
+            await workspaces.RemoveBaseAsync(project.Id, baseCommit, CancellationToken.None);
+        }
+    }
+
     private async Task<Baseline?> ReadAsync(long projectId, string commit, FactoryProfile profile, CancellationToken cancellationToken)
     {
         var path = CachePath(projectId, commit, profile, await VariablesAsync(projectId, cancellationToken));

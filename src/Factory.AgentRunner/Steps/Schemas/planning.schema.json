@@ -7,6 +7,7 @@
     "files",
     "risks",
     "split",
+    "bugfix",
     "learnings",
     "memory_cited"
   ],
@@ -32,7 +33,12 @@
         "type": "string"
       }
     },
+    "bugfix": {
+      "description": "True when the task fixes a defect in existing behaviour (a bug report), false for a new feature, a change of behaviour or a refactoring. For a bug fix, acceptance checks that a new or changed test fails on the base commit.",
+      "type": "boolean"
+    },
     "split": {
+
       "description": "Set only when the task is too large for one change: the smaller tasks it should become.",
       "anyOf": [
         {

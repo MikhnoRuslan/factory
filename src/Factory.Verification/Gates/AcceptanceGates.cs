@@ -25,6 +25,9 @@ public enum GateKind
 
     /// <summary>The tests and the checks themselves were left alone (T-043): <see cref="TestIntegrity"/>.</summary>
     Integrity,
+
+    /// <summary>A bug fix's tests fail on the base commit (T-043): <see cref="BugfixProof"/>.</summary>
+    Regression,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<GateStatus>))]
@@ -565,8 +568,8 @@ public sealed partial class AcceptanceGates(VerificationOptions options, Accepta
     private static string ResultsDirectory(TaskWorkspace workspace, GateKind kind, string suffix) =>
         Path.Combine(workspace.Path, WorkspaceManager.RunFolder, "results", Name(kind) + suffix);
 
-    /// <summary>Tests are not measured for their own coverage.</summary>
-    private static bool IsTestPath(string path) =>
+    /// <summary>A path in a test folder or test project. Tests are not measured for their own coverage.</summary>
+    public static bool IsTestPath(string path) =>
         path.Split('/').Any(segment =>
             segment.Equals("test", StringComparison.OrdinalIgnoreCase)
             || segment.Equals("tests", StringComparison.OrdinalIgnoreCase)
