@@ -15,6 +15,7 @@
             <DataDirectory>/codex, resolved by the API exactly as the agent worker resolves them.
 
     The container engine is podman unless FACTORY_CONTAINER_ENGINE says docker.
+    Settings and secrets come from .env next to this script (git-ignored; template: .env.example).
 
 .EXAMPLE
     ./factory.ps1 up
@@ -39,6 +40,71 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $root = $PSScriptRoot
+
+# Secrets and per-machine settings (mail, Jira, tokens) live in .env next to this script, never in the repository:
+# copy .env.example to .env and fill it in. KEY=VALUE per line, # starts a comment line, a value may be quoted.
+# A variable already set in the environment wins, so a single run can still override a value. Everything the script
+# sets is put back when it ends, so a second run in the same shell reads .env afresh.
+$script:touched = @{}
+function Set-LauncherVariable([string] $Name, [string] $Value) {
+    if (-not $script:touched.ContainsKey($Name)) {
+        $script:touched[$Name] = [Environment]::GetEnvironmentVariable($Name)
+    }
+    [Environment]::SetEnvironmentVariable($Name, $Value)
+}
+
+function Import-EnvFile([string] $Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return
+    }
+
+    # The whole file is read before anything is set: a bad line leaves the environment as it was. Errors name the line,
+    # never its value.
+    $entries = [System.Collections.Generic.List[object]]::new()
+    $number = 0
+    foreach ($line in Get-Content -LiteralPath $Path -Encoding utf8) {
+        $number++
+        $text = $line.Trim()
+        if ($text.Length -eq 0 -or $text.StartsWith('#')) {
+            continue
+        }
+
+        if ($text -notmatch '^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$') {
+            throw "${Path}:${number}: expected KEY=VALUE"
+        }
+
+        $name = $Matches[1]
+        $value = $Matches[2]
+        if ($value.Length -gt 0 -and ($value[0] -eq '"' -or $value[0] -eq "'")) {
+            if ($value.Length -lt 2 -or $value[-1] -ne $value[0]) {
+                throw "${Path}:${number}: the value of $name opens a quote it does not close"
+            }
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+
+        $entries.Add([pscustomobject]@{ Name = $name; Value = $value })
+    }
+
+    $loaded = [System.Collections.Generic.List[string]]::new()
+    foreach ($entry in $entries) {
+        # An empty value leaves the key to the defaults, like a commented-out line.
+        if ($entry.Value.Length -eq 0 -or [Environment]::GetEnvironmentVariable($entry.Name)) {
+            continue
+        }
+
+        Set-LauncherVariable $entry.Name $entry.Value
+        $loaded.Add($entry.Name)
+    }
+
+    if ($loaded.Count -gt 0) {
+        Write-Host "Loaded from .env: $($loaded -join ', ')"
+    }
+}
+
+$exitCode = 0
+try {
+Import-EnvFile (Join-Path $root '.env')
+
 $composeFile = Join-Path $root 'compose.yml'
 $apiProject = Join-Path $root 'src/Factory.Api'
 $engine = if ($env:FACTORY_CONTAINER_ENGINE) { $env:FACTORY_CONTAINER_ENGINE } else { 'podman' }
@@ -49,25 +115,25 @@ $dbVolume = 'factory_factory-db'
 
 # The API gets the same engine and database compose uses, unless they are set for it explicitly.
 if (-not $env:Factory__ContainerEngine__Command) {
-    $env:Factory__ContainerEngine__Command = $engine
+    Set-LauncherVariable 'Factory__ContainerEngine__Command' $engine
 }
 if (-not $env:ConnectionStrings__FactoryDb) {
-    $env:ConnectionStrings__FactoryDb = "Host=localhost;Port=$dbPort;Database=factory;Username=factory;Password=$dbPassword"
+    Set-LauncherVariable 'ConnectionStrings__FactoryDb' "Host=localhost;Port=$dbPort;Database=factory;Username=factory;Password=$dbPassword"
 }
 
 # Locally the SCM gateway uses the GitHub CLI's login, unless a token is set explicitly (T-010).
 if (-not $env:Factory__Scm__GitHub__Token -and (Get-Command gh -ErrorAction SilentlyContinue)) {
     $ghToken = & gh auth token 2>$null
     if ($LASTEXITCODE -eq 0 -and $ghToken) {
-        $env:Factory__Scm__GitHub__Token = "$ghToken".Trim()
+        Set-LauncherVariable 'Factory__Scm__GitHub__Token' "$ghToken".Trim()
     }
 }
 
 # The API serves the UI built with `npm run build:api` on its own port (T-022); without a build use `npm run dev:api`.
 # Only a default: Factory:WebRoot from the configuration still wins.
-$env:Factory__DefaultWebRoot = Join-Path $root 'src/Factory.Web/dist-api'
+Set-LauncherVariable 'Factory__DefaultWebRoot' (Join-Path $root 'src/Factory.Web/dist-api')
 # The eval dataset of this repository (T-027), unless the environment names another.
-if (-not $env:Factory__Evals__Root) { $env:Factory__Evals__Root = Join-Path $root 'evals' }
+if (-not $env:Factory__Evals__Root) { Set-LauncherVariable 'Factory__Evals__Root' (Join-Path $root 'evals') }
 $webRoot = if ($env:Factory__WebRoot) { $env:Factory__WebRoot } else { $env:Factory__DefaultWebRoot }
 
 function Assert-Engine {
@@ -119,7 +185,7 @@ switch ($Command) {
             Write-Host 'No built UI: run `npm run build:api` in src/Factory.Web, or `npm run dev:api` for the dev server.'
         }
         dotnet run --project $apiProject --launch-profile http
-        exit $LASTEXITCODE
+        $exitCode = $LASTEXITCODE
     }
     'down' {
         Assert-Engine
@@ -141,15 +207,29 @@ switch ($Command) {
     'status' {
         Assert-Engine
         & $engine ps -a --filter 'label=io.dark-factory.component' --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
-        exit $LASTEXITCODE
+        $exitCode = $LASTEXITCODE
     }
     'check' {
         dotnet run --project $apiProject --launch-profile http -- --check
-        exit $LASTEXITCODE
+        $exitCode = $LASTEXITCODE
     }
     'login' {
         # The host resolves the profile folders and CLI commands from the same configuration the agent worker uses.
         dotnet run --project $apiProject --launch-profile http -- --login $Agent
-        exit $LASTEXITCODE
+        $exitCode = $LASTEXITCODE
     }
 }
+}
+finally {
+    # Removed, not set empty: an empty variable would look like an override to the next run.
+    foreach ($name in $script:touched.Keys) {
+        if ([string]::IsNullOrEmpty($script:touched[$name])) {
+            Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+        }
+        else {
+            [Environment]::SetEnvironmentVariable($name, $script:touched[$name])
+        }
+    }
+}
+
+exit $exitCode
