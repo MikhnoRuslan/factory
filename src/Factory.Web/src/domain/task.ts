@@ -3,8 +3,13 @@ import type { Executor, StepKind, StepRun, StepState, Task, TaskStatus, WaitingK
 
 /** The 8 segments of the mini pipeline shown in task lists. */
 type PipelineKind = Exclude<StepKind, 'judge' | 'security_review' | 'release_notes' | 'custom'>
-/** How a task is named on screen: its ticket or issue, else its number (`#42`); the mock's ids are already keys. */
+/**
+ * How a task is named on screen: its ticket or issue, else its number (`#42`); the mock's ids are already keys. A Jira
+ * task's reference is the issue's browse URL (T-013): only its key (`ORD-7`) is shown.
+ */
 export function taskKey(task: Pick<Task, 'id' | 'externalRef'>): string {
+  const jira = task.externalRef?.match(/\/browse\/([A-Z][A-Z0-9_]+-\d+)$/)
+  if (jira) return jira[1]!
   return task.externalRef ?? (/^\d+$/.test(task.id) ? `#${task.id}` : task.id)
 }
 

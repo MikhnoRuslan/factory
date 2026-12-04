@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '../api/types'
-import { inboxItems, pipelineSegments, stopLabel, stopText, waitingLink } from './task'
+import { inboxItems, pipelineSegments, stopLabel, stopText, taskKey, waitingLink } from './task'
 
 const base: Task = {
   id: 'T-1', title: 't', description: '', projectId: 'p', source: 'github', status: 'running',
@@ -68,5 +68,16 @@ describe('stop helpers', () => {
 
   it('shows the text of a stop that has no code', () => {
     expect(stopText({ ...base, stopReason: 'cancelled by a human' })).toEqual({ title: 'cancelled by a human' })
+  })
+})
+
+describe('taskKey', () => {
+  it('shows a Jira issue by its key, not its browse URL', () => {
+    expect(taskKey({ id: '7', externalRef: 'https://acme.atlassian.net/browse/ORD-7' })).toBe('ORD-7')
+  })
+
+  it('keeps other references and numbers tasks without one', () => {
+    expect(taskKey({ id: '7', externalRef: 'acme/orders-api#12' })).toBe('acme/orders-api#12')
+    expect(taskKey({ id: '7' })).toBe('#7')
   })
 })
