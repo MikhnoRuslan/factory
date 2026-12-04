@@ -163,6 +163,7 @@ public sealed class ProjectRepository(NpgsqlDataSource dataSource)
             DELETE FROM agent_logs WHERE task_id IN (SELECT id FROM tasks WHERE project_id = @id);
             DELETE FROM acceptance_reports WHERE task_id IN (SELECT id FROM tasks WHERE project_id = @id);
             DELETE FROM plan_drafts WHERE task_id IN (SELECT id FROM tasks WHERE project_id = @id);
+            DELETE FROM notifications WHERE task_id IN (SELECT id FROM tasks WHERE project_id = @id);
             DELETE FROM task_events WHERE task_id IN (SELECT id FROM tasks WHERE project_id = @id);
             DELETE FROM human_actions WHERE task_id IN (SELECT id FROM tasks WHERE project_id = @id);
             DELETE FROM step_executions WHERE step_run_id IN (SELECT id FROM step_runs WHERE task_id IN (SELECT id FROM tasks WHERE project_id = @id));
@@ -171,6 +172,7 @@ public sealed class ProjectRepository(NpgsqlDataSource dataSource)
             DELETE FROM profile_repo_changes WHERE project_id = @id;
             DELETE FROM project_checks WHERE project_id = @id;
             DELETE FROM project_variables WHERE project_id = @id;
+            DELETE FROM project_notification_recipients WHERE project_id = @id;
             DELETE FROM project_files WHERE version_id IN (SELECT id FROM project_file_versions WHERE project_id = @id);
             DELETE FROM project_file_versions WHERE project_id = @id;
             DELETE FROM project_profiles WHERE project_id = @id;

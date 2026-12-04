@@ -36,6 +36,9 @@ import type {
   ProjectCheck,
   ProjectVariable,
   VariableInput,
+  NotificationRecipient,
+  NotificationRecord,
+  ProjectNotifications,
   StepKind,
   StepRun,
   StopAction,
@@ -54,6 +57,7 @@ import {
 import { readinessItems } from './readinessSeed'
 import { readinessVerdict } from '../../domain/readiness'
 import { validateVariables } from '../../domain/variables'
+import { normalizeRecipients } from '../../domain/notifications'
 import { projectNameError } from '../../domain/project'
 import { FACT_MAX, validateMemoryFact, validateProfile } from '../../domain/validation'
 import { FactoryApiError } from '../errors'
@@ -81,6 +85,8 @@ export class MockFactoryApi implements FactoryApi {
   private readonly checks: Record<string, ProjectCheck> = {}
   /** Project variables (T-045) with their values; secrets leave only without them. */
   private readonly variables: Record<string, ProjectVariable[]> = {}
+  /** Who gets each project's mail about waiting tasks (T-014). */
+  private readonly recipients: Record<string, NotificationRecipient[]> = {}
   private readonly fixedItems: Record<string, Set<string>> = {}
   private readonly evalRuns: EvalRun[]
   private readonly facts: MemoryFact[]
@@ -124,6 +130,8 @@ export class MockFactoryApi implements FactoryApi {
     this.evalRuns = data.evalRuns
     this.storedFiles = filesSeed(this.now())
     // Every seeded project was checked an hour ago, against its current profile.
+    // One project with somebody on its mail list, the others without (T-014).
+    if (this.projects[0]) this.recipients[this.projects[0].id] = [{ address: 'lead@acme.example', updatedAt: this.now() - 86_400_000, updatedBy: 'local' }]
     for (const project of this.projects) this.finishCheck(project.id, this.now() - 3_600_000)
     const memory = memorySeed(this.now())
     this.facts = memory.facts
@@ -276,6 +284,7 @@ export class MockFactoryApi implements FactoryApi {
     delete this.profiles[projectId]
     delete this.checks[projectId]
     delete this.variables[projectId]
+    delete this.recipients[projectId]
     delete this.fixedItems[projectId]
     delete this.storedFiles[projectId]
     delete this.skillBindings[projectId]
@@ -749,6 +758,46 @@ export class MockFactoryApi implements FactoryApi {
     return this.getProjectVariables(projectId)
   }
 
+  async getProjectNotifications(projectId: string): Promise<ProjectNotifications> {
+    this.requireProject(projectId)
+    return clone(this.notificationsView(projectId))
+  }
+
+  /** Like the API: the list is validated as a whole; an address that stays keeps who added it. */
+  async saveNotificationRecipients(projectId: string, recipients: string[]): Promise<ProjectNotifications> {
+    this.requireProject(projectId)
+    if (!Array.isArray(recipients) || recipients.some((r) => typeof r !== 'string')) throw new FactoryApiError('recipients_invalid')
+    const result = normalizeRecipients(recipients)
+    if ('code' in result) throw new FactoryApiError(result.code, result.code === 'recipient_invalid' ? { address: result.address } : {})
+    const stored = new Map((this.recipients[projectId] ?? []).map((r) => [r.address, r]))
+    this.recipients[projectId] = result.addresses
+      .map((address) => stored.get(address) ?? { address, updatedAt: this.now(), updatedBy: 'local' })
+      .sort((a, b) => a.address.toLowerCase().localeCompare(b.address.toLowerCase()))
+    return this.getProjectNotifications(projectId)
+  }
+
+  /** The mock sends mail from an invented mailbox: every task waiting now got its mail, if anybody is on the list. */
+  private notificationsView(projectId: string): ProjectNotifications {
+    const recipients = this.recipients[projectId] ?? []
+    const recent: NotificationRecord[] = this.tasks
+      .filter((t) => t.projectId === projectId && t.waiting)
+      .sort((a, b) => b.waiting!.since - a.waiting!.since)
+      .slice(0, 10)
+      .map((t) => ({
+        id: `n-${t.id}`,
+        taskId: t.id,
+        taskTitle: t.title,
+        kind: t.waiting!.kind,
+        status: recipients.length > 0 ? 'sent' : 'skipped',
+        reason: recipients.length > 0 ? null : 'no_recipients',
+        attempts: recipients.length > 0 ? 1 : 0,
+        recipients: recipients.map((r) => r.address),
+        createdAt: t.waiting!.since,
+        finishedAt: t.waiting!.since + 15_000,
+      }))
+    return { enabled: true, sender: 'factory@acme.example', recipients, fallback: [], notifyTaskAuthor: true, recent }
+  }
+
   async applyReadinessFix(projectId: string, key: string): Promise<ProjectCheck> {
     this.requireProject(projectId)
     const profile = this.profiles[projectId]
@@ -804,7 +853,7 @@ export class MockFactoryApi implements FactoryApi {
         return
       }
       const group = CHECK_ORDER[index]!
-      const found = readinessItems(profile, this.fixedItems[projectId] ?? new Set()).filter((i) => i.group === group)
+      const found = readinessItems(profile, this.fixedItems[projectId] ?? new Set(), (this.recipients[projectId] ?? []).length).filter((i) => i.group === group)
       this.checks[projectId] = {
         ...check, items: [...check.items, ...found], running: CHECK_ORDER[index + 1], checked: [...(check.checked ?? []), group],
       }
@@ -816,7 +865,7 @@ export class MockFactoryApi implements FactoryApi {
   private finishCheck(projectId: string, at: number) {
     const profile = this.profiles[projectId]
     if (!profile) return
-    const items = readinessItems(profile, this.fixedItems[projectId] ?? new Set())
+    const items = readinessItems(profile, this.fixedItems[projectId] ?? new Set(), (this.recipients[projectId] ?? []).length)
     this.checks[projectId] = {
       projectId, status: 'done', verdict: readinessVerdict(items), stale: false, profileVersion: profile.version,
       currentVersion: profile.version, commit: '4f2a9c1e07b3', error: null,
@@ -1480,7 +1529,7 @@ export class MockFactoryApi implements FactoryApi {
 
 const DAY_MS = 24 * 60 * 60_000
 /** The groups in the order the API's check parts run them (access, agents, then the gates' part). */
-const CHECK_ORDER: readonly ReadinessGroup[] = ['access', 'agents', 'profile', 'security', 'build', 'gates']
+const CHECK_ORDER: readonly ReadinessGroup[] = ['access', 'notifications', 'agents', 'profile', 'security', 'build', 'gates']
 
 const FACT_PREFIX: Record<string, string> = { 'orders-api': 'MF', 'billing-service': 'MB', 'docs-portal': 'MD' }
 

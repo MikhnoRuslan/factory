@@ -28,6 +28,7 @@ import type {
   ProjectCheck,
   ProjectVariable,
   VariableInput,
+  ProjectNotifications,
   Project,
   ProjectFiles,
   ProjectId,
@@ -241,6 +242,16 @@ export class HttpFactoryApi implements FactoryApi {
 
   async saveProjectVariables(projectId: ProjectId, variables: VariableInput[]) {
     return this.request<ProjectVariable[]>('PUT', `/projects/${encodeURIComponent(projectId)}/variables`, { variables })
+  }
+
+  // ---------- notifications (T-014) ----------
+
+  async getProjectNotifications(projectId: ProjectId) {
+    return this.request<ProjectNotifications>('GET', `/projects/${encodeURIComponent(projectId)}/notifications`)
+  }
+
+  async saveNotificationRecipients(projectId: ProjectId, recipients: string[]) {
+    return this.request<ProjectNotifications>('PUT', `/projects/${encodeURIComponent(projectId)}/notifications`, { recipients })
   }
 
   async runProjectCheck(projectId: ProjectId) {

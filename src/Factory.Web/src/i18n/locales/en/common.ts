@@ -178,6 +178,9 @@ export const common = {
     variable_duplicate: '{{name}} is there twice (names do not differ by case)',
     variable_value_invalid: 'The value of {{name}} is too long or has a zero character',
     variable_value_missing: 'Enter the value of {{name}}: a secret is not shown, and making it visible needs the value again',
+    recipients_invalid: 'The recipients did not come as a list of addresses',
+    recipients_too_many: 'A project keeps at most 50 recipients',
+    recipient_invalid: '“{{address}}” is not a mail address: write one plain address like name@company.example',
   },
   validation: {
     range: 'must be between {{min}} and {{max}}',

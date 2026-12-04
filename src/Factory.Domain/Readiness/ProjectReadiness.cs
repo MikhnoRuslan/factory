@@ -26,6 +26,9 @@ public enum ReadinessGroup
     Build,
     Gates,
     Security,
+
+    /// <summary>Mail when a task waits for a human (T-014).</summary>
+    Notifications,
 }
 
 /// <summary>

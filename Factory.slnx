@@ -7,6 +7,7 @@
     <Project Path="src/Factory.AgentRunner/Factory.AgentRunner.csproj" />
     <Project Path="src/Factory.Verification/Factory.Verification.csproj" />
     <Project Path="src/Factory.Scm/Factory.Scm.csproj" />
+    <Project Path="src/Factory.Notifications/Factory.Notifications.csproj" />
     <Project Path="src/Factory.Api/Factory.Api.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -19,6 +20,7 @@
     <Project Path="tests/Factory.AgentRunner.Tests/Factory.AgentRunner.Tests.csproj" />
     <Project Path="tests/Factory.Scm.Tests/Factory.Scm.Tests.csproj" />
     <Project Path="tests/Factory.Verification.Tests/Factory.Verification.Tests.csproj" />
+    <Project Path="tests/Factory.Notifications.Tests/Factory.Notifications.Tests.csproj" />
     <Project Path="tests/Factory.Testing/Factory.Testing.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">

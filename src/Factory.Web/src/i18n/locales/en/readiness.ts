@@ -30,6 +30,7 @@ export const readiness = {
     build: 'Build and services',
     gates: 'Test gates',
     security: 'Security',
+    notifications: 'Notifications',
   },
   status: { ok: 'passed', warning: 'warning', failed: 'failed', off: 'off' },
   keys: {
@@ -69,6 +70,8 @@ export const readiness = {
     lint_editorconfig: '.editorconfig',
     tests_projects: 'Test projects',
     check: 'Check',
+    notifications_email: 'E-mail',
+    notifications_recipients: 'Recipients',
   },
   codes: {
     off: 'Turned off in the profile',
@@ -128,6 +131,14 @@ export const readiness = {
     paths_match: 'Every forbidden path matches a file ({{count}})',
     paths_match_nothing: 'Match no file: {{paths}}',
     check_crashed: 'The check crashed: {{error}}',
+    mail_not_configured: 'E-mail is off: the factory has no Microsoft Graph settings (Factory:Notifications:Graph)',
+    mail_can_send: 'The factory may send mail from {{sender}}',
+    mail_send_not_in_token: 'The token has no Mail.Send role: mail from {{sender}} goes out only if Exchange grants it (RBAC for Applications)',
+    mail_access_unknown: 'Entra ID gave a token, but it does not say whether it may send mail from {{sender}}',
+    mail_failed: 'Entra ID gave no token to send mail from {{sender}}',
+    recipients_project: '{{count}} on the project’s list',
+    recipients_fallback: 'The project names nobody: the factory’s list ({{count}}) gets the mail',
+    recipients_none: 'Nobody gets the mail: add recipients under Notifications in the project settings',
   },
   banner: {
     failed: 'The readiness check found what will not work: tasks may fail or spend limits for nothing.',

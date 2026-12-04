@@ -227,8 +227,10 @@ internal static class Transitions
                     PauseRequested = false,
                 };
                 await SaveAsync(connection, transaction, next, cancellationToken);
-                await EventAsync(connection, transaction, task.Id, "waiting_human", actor, null,
+                var waiting = await EventAsync(connection, transaction, task.Id, "waiting_human", actor, null,
                     new JsonObject { ["kind"] = DbValues.WaitingKind.ToDb(wait.Kind), ["resume"] = next.NextStep }, cancellationToken);
+                // The mail to the people who answer goes out with the transition or not at all (T-014).
+                await NotificationRepository.EnqueueAsync(connection, transaction, task.Id, waiting.Id, wait.Kind, cancellationToken);
                 break;
 
             case Decision.Done done:
@@ -263,8 +265,9 @@ internal static class Transitions
                     PauseRequested = false,
                 };
                 await SaveAsync(connection, transaction, next, cancellationToken);
-                await EventAsync(connection, transaction, task.Id, "stopped", actor, null,
+                var stop = await EventAsync(connection, transaction, task.Id, "stopped", actor, null,
                     new JsonObject { ["code"] = DbValues.StopCode.ToDb(stopped.Reason.Code), ["message"] = stopped.Reason.Message }, cancellationToken);
+                await NotificationRepository.EnqueueAsync(connection, transaction, task.Id, stop.Id, WaitingKind.Stop, cancellationToken);
                 break;
         }
 
