@@ -198,6 +198,8 @@ export type GateStatus = 'pass' | 'fail' | 'skipped' | 'baseline'
 export type GateKind =
   | 'build' | 'unit' | 'integration' | 'property' | 'mutation' | 'coverage' | 'lint'
   | 'sast' | 'sca' | 'secrets' | 'security_review' | 'policies'
+  /** Acceptance report only (T-043): tests of the base commit kept, and a bug fix proven by a test failing on the base. */
+  | 'integrity' | 'regression'
 
 /** Acceptance gate in the profile: test gates can be disabled, security gates are mandatory (ADR-0011). */
 export interface GateSetting {

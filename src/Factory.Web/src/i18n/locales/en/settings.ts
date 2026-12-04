@@ -81,6 +81,8 @@ export const settings = {
       secrets: 'Secrets accidentally added to the code.',
       security_review: 'AI security review of the diff; blocks only high and critical findings.',
       policies: 'Project rules: paths and files the factory must not change.',
+      integrity: 'Tests of the base commit are not removed or skipped unless the task declares it; test, gate and CI settings stay as they are.',
+      regression: 'For a bug fix: a new test fails on the base commit and passes with the change.',
     },
     kind: {
       build: 'Build',
@@ -95,6 +97,8 @@ export const settings = {
       secrets: 'Secrets',
       security_review: 'Security review',
       policies: 'Project policies',
+      integrity: 'Test integrity',
+      regression: 'Bug reproduced by a test',
     },
   },
   release: {
