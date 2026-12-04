@@ -68,7 +68,8 @@ public sealed class ScannerException(string message) : Exception(message);
 
 /// <summary>
 /// The security gates of acceptance (ADR-0011, T-017), all by tools in containers, no agent: SAST (Semgrep), secrets
-/// (gitleaks), vulnerable dependencies and their licenses (OSV-Scanner), and the project's forbidden paths. Only what
+/// (gitleaks), vulnerable dependencies and their licenses (OSV-Scanner; NuGet vulnerabilities of a .NET repository are
+/// <see cref="DotnetSca"/>'s, after restore), and the project's forbidden paths. Only what
 /// the task brought blocks: findings on added lines, vulnerabilities and license violations the base commit does not
 /// have, forbidden paths the task touched. The security review agent runs after acceptance as its own step.
 /// </summary>
@@ -119,11 +120,16 @@ public sealed partial class SecurityScanners(VerificationOptions options, Worksp
                 await GateAsync(GateKind.Secrets, settings.Secrets.Enabled, () => SecretsAsync(head, copied, added, cancellationToken)),
             };
 
-            var dependencies = changed.Where(IsDependencyFile).ToList();
+            // In a .NET repository dotnet list package finds the NuGet vulnerabilities (T-042, DotnetSca, after restore):
+            // OSV-Scanner reads NuGet lock files only for licenses then, and its NuGet vulnerabilities are not repeated.
+            var licenses = settings.Policies.Enabled && settings.Policies.AllowedLicenses.Count > 0;
+            var dotnet = settings.Sca.Enabled && DotnetSca.Applies(workspace.Path);
+            bool Scanned(string path) => IsDependencyFile(path) && (!dotnet || licenses || !DotnetSca.IsNuGetLockFile(path));
+            var dependencies = changed.Where(Scanned).ToList();
             // The base side reads every dependency file the task touched, so a moved lock file brings its old advisories along.
-            var before = touched.Where(IsDependencyFile).ToList();
-            var scan = dependencies.Count > 0 && (settings.Sca.Enabled || (settings.Policies.Enabled && settings.Policies.AllowedLicenses.Count > 0))
-                ? await DependenciesAsync(workspace, baseCommit, dependencies, before, scratch, settings.Policies.AllowedLicenses, cancellationToken)
+            var before = touched.Where(Scanned).ToList();
+            var scan = dependencies.Count > 0 && (settings.Sca.Enabled || licenses)
+                ? await DependenciesAsync(workspace, baseCommit, dependencies, before, scratch, settings.Policies.AllowedLicenses, dotnet, cancellationToken)
                 : null;
             results.Add(await GateAsync(GateKind.Sca, settings.Sca.Enabled, () => Task.FromResult(Sca(scan, dependencies.Count))));
             results.Add(await GateAsync(GateKind.Policies, settings.Policies.Enabled,
@@ -199,7 +205,7 @@ public sealed partial class SecurityScanners(VerificationOptions options, Worksp
         return Result(kind, status, summary, findings, took);
     }
 
-    private static GateResult Result(GateKind kind, GateStatus status, string summary, List<SecurityFinding> findings, TimeSpan took)
+    internal static GateResult Result(GateKind kind, GateStatus status, string summary, List<SecurityFinding> findings, TimeSpan took)
     {
         var ordered = findings.OrderByDescending(f => f.Blocking).ThenByDescending(f => f.Severity).ThenBy(f => f.Path, StringComparer.Ordinal)
             .ThenBy(f => f.Line).ToList();
@@ -298,7 +304,7 @@ public sealed partial class SecurityScanners(VerificationOptions options, Worksp
 
     private async Task<DependencyScan> DependenciesAsync(
         TaskWorkspace workspace, string baseCommit, IReadOnlyList<string> files, IReadOnlyList<string> baseFiles, string scratch,
-        IReadOnlyList<string> allowedLicenses, CancellationToken cancellationToken)
+        IReadOnlyList<string> allowedLicenses, bool withoutNuGet, CancellationToken cancellationToken)
     {
         var watch = Stopwatch.StartNew();
         var head = Path.Combine(scratch, "deps-head");
@@ -326,6 +332,9 @@ public sealed partial class SecurityScanners(VerificationOptions options, Worksp
         // A vulnerability the base commit already had in the same package is not the task's, even at another version.
         var known = then.Vulnerabilities.Select(v => (v.Ecosystem, v.Name, v.Id)).ToHashSet();
         var vulnerabilities = now.Vulnerabilities
+            // dotnet list package already reported these, except for projects on packages.config, which it does not read.
+            .Where(v => !withoutNuGet || !v.Ecosystem.Equals("NuGet", StringComparison.OrdinalIgnoreCase)
+                || Path.GetFileName(v.Source).Equals("packages.config", StringComparison.OrdinalIgnoreCase))
             .DistinctBy(v => (v.Ecosystem, v.Name, v.Id))
             .Select(v =>
             {
@@ -387,7 +396,8 @@ public sealed partial class SecurityScanners(VerificationOptions options, Worksp
         return (summary, findings, scan?.Took ?? TimeSpan.Zero);
     }
 
-    private sealed record OsvPackage(string Ecosystem, string Name, string Version, string Id, Severity Severity, string Summary);
+    /// <param name="Source">The dependency file it was read from.</param>
+    private sealed record OsvPackage(string Ecosystem, string Name, string Version, string Id, Severity Severity, string Summary, string Source);
 
     private sealed record OsvLicense(string Ecosystem, string Name, string Version, string Licenses);
 
@@ -414,6 +424,7 @@ public sealed partial class SecurityScanners(VerificationOptions options, Worksp
         using var document = Parse(output, "osv-scanner");
         foreach (var result in Array(document.RootElement, "results"))
         {
+            var source = result.TryGetProperty("source", out var s) ? Text(s, "path") ?? "" : "";
             foreach (var entry in Array(result, "packages"))
             {
                 var package = entry.TryGetProperty("package", out var p) ? p : default;
@@ -424,7 +435,7 @@ public sealed partial class SecurityScanners(VerificationOptions options, Worksp
                     var id = Text(vulnerability, "id") ?? "";
                     var group = groups.FirstOrDefault(g => Array(g, "ids").Any(i => i.GetString() == id));
                     vulnerabilities.Add(new OsvPackage(ecosystem, name, version, id, SeverityOf(vulnerability, group),
-                        OneLine(Text(vulnerability, "summary") ?? id)));
+                        OneLine(Text(vulnerability, "summary") ?? id), source));
                 }
 
                 var violations = Array(entry, "license_violations").Select(v => v.GetString()).OfType<string>().ToList();
@@ -545,7 +556,8 @@ public sealed partial class SecurityScanners(VerificationOptions options, Worksp
         return copied;
     }
 
-    private static bool IsDependencyFile(string path)
+    /// <summary>A file OSV-Scanner reads packages from.</summary>
+    public static bool IsDependencyFile(string path)
     {
         var name = Path.GetFileName(path);
         return DependencyFiles.Contains(name) || RequirementsFile().IsMatch(name);

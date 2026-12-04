@@ -97,14 +97,18 @@ public sealed record GateResult(
 /// <summary>
 /// Failures on a base commit per gate: what a task is not blamed for. <paramref name="Tests"/> and
 /// <paramref name="Skipped"/> are the tests each gate ran and skipped there, for the integrity gate (T-043); a gate
-/// that left no results is not in them.
+/// that left no results is not in them. <paramref name="Vulnerabilities"/> are the NuGet vulnerabilities of the base
+/// commit (T-042, <see cref="DotnetVulnerability.Key"/>): empty for a repository that is not .NET, null when not
+/// taken (SCA off, restore failed); <paramref name="ScaError"/> says why <c>dotnet list package</c> could not tell.
 /// </summary>
 public sealed record Baseline(
     string Commit,
     IReadOnlyDictionary<GateKind, IReadOnlyList<string>> Failures,
     string? Error = null,
     IReadOnlyDictionary<GateKind, IReadOnlyList<string>>? Tests = null,
-    IReadOnlyDictionary<GateKind, IReadOnlyList<string>>? Skipped = null)
+    IReadOnlyDictionary<GateKind, IReadOnlyList<string>>? Skipped = null,
+    IReadOnlyList<string>? Vulnerabilities = null,
+    string? ScaError = null)
 {
     public IReadOnlyList<string> For(GateKind kind) => Failures.TryGetValue(kind, out var failures) ? failures : [];
 }

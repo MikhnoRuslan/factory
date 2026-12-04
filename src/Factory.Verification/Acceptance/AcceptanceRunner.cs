@@ -58,6 +58,7 @@ public sealed partial class AcceptanceRunner(
     Baselines baselines,
     AcceptanceGates gates,
     ISecurityScanners scanners,
+    DotnetSca dotnetSca,
     AcceptanceRunnerOptions options,
     ILogger<AcceptanceRunner> logger)
 {
@@ -151,6 +152,7 @@ public sealed partial class AcceptanceRunner(
         await using (var prepared = await environment.PrepareAsync(workspace, profile.Environment, services.ProjectName(task.Id), cancellationToken))
         {
             preparation = prepared;
+            security = await DotnetScaAsync(workspace, prepared, profile, baseCommit, baseline, security, cancellationToken);
             if (prepared.Status != PreparationStatus.Ready)
             {
                 return new AcceptanceReport(iteration, head, baseCommit, prepared, baseline, security);
@@ -199,6 +201,33 @@ public sealed partial class AcceptanceRunner(
 
         results.AddRange(security);
         return new AcceptanceReport(iteration, head, baseCommit, preparation, baseline, results);
+    }
+
+    /// <summary>
+    /// The SCA gate of a .NET repository (T-042): <c>dotnet list package</c> after the task's restore against the
+    /// baseline's vulnerabilities, with the OSV-Scanner result of other ecosystems folded in. Throws
+    /// <see cref="ScannerException"/> when the command cannot tell, here or on the base commit: the step is retried.
+    /// </summary>
+    private async Task<IReadOnlyList<GateResult>> DotnetScaAsync(
+        TaskWorkspace workspace, PreparedEnvironment prepared, FactoryProfile profile, string baseCommit, Baseline baseline, IReadOnlyList<GateResult> security,
+        CancellationToken cancellationToken)
+    {
+        // A failed restore goes to a fix anyway; the packages it could not read are not known.
+        if (!profile.Acceptance.Security.Sca.Enabled || prepared.Status == PreparationStatus.RestoreFailed || !DotnetSca.Applies(workspace.Path))
+        {
+            return security;
+        }
+
+        if (baseline.ScaError is { } error)
+        {
+            throw new ScannerException("dotnet list package on the base commit: " + error);
+        }
+
+        var report = await dotnetSca.RunAsync(workspace.Path, prepared.Variables, prepared.Secrets, cancellationToken);
+        var nugetChanged = (await workspaces.TouchedPathsAsync(workspace, baseCommit, cancellationToken)).Any(DotnetSca.IsNuGetFile);
+        var osv = security.FirstOrDefault(r => r.Kind == GateKind.Sca);
+        var gate = DotnetSca.Gate(report, baseline.Vulnerabilities, nugetChanged, osv);
+        return osv is null ? [.. security, gate] : [.. security.Select(r => r.Kind == GateKind.Sca ? gate : r)];
     }
 
     /// <summary>Whether the approved plan says the task fixes a bug (<c>bugfix</c>, T-043).</summary>

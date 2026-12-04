@@ -38,6 +38,9 @@ public sealed class BaselinesTests : IAsyncLifetime
         Assert.Equal(first.For(GateKind.Unit), again.For(GateKind.Unit));
         Assert.Single(File.ReadAllLines(count));
 
+        // Not a .NET repository: no NuGet vulnerabilities to compare with (T-042), and the cache keeps the empty list.
+        Assert.Equal((0, 0), (first.Vulnerabilities!.Count, again.Vulnerabilities!.Count));
+
         // The worktree of the base commit is gone; the base commit had no task file, the run saw the base.
         Assert.Empty(Directory.EnumerateDirectories(Path.Combine(_repo.Root, "factory", "worktrees", "1")));
     }

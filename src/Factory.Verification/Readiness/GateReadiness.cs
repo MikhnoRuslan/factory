@@ -17,6 +17,8 @@ public sealed partial class GateReadiness(
 {
     private static readonly string[] ScriptFolders = [".factory", ".claude", ".agents"];
 
+    private readonly DotnetSca _dotnet = new(options);
+
     public int Order => 100;
 
     public ReadinessGroup FirstGroup => ReadinessGroup.Profile;
@@ -114,6 +116,8 @@ public sealed partial class GateReadiness(
     {
         var security = context.Profile.Acceptance.Security;
         var items = new List<ReadinessItem>();
+        var files = new Lazy<List<string>>(() => Files(context.Checkout));
+        var osv = security.Sca.Enabled && OsvScans(files.Value, DotnetSca.Applies(context.Checkout), security.Policies);
         var scanners = new (string Key, bool Enabled, string Image)[]
         {
             ("gate.sast", security.Sast.Enabled, options.Scanners.Semgrep),
@@ -121,10 +125,21 @@ public sealed partial class GateReadiness(
             ("gate.sca", security.Sca.Enabled, options.Scanners.OsvScanner),
         };
 
-        (int? ExitCode, string Output)? engine = scanners.Any(s => s.Enabled) ? await EngineAsync(["version"], context.Checkout, cancellationToken) : null;
+        (int? ExitCode, string Output)? engine = scanners.Any(s => s.Enabled && (s.Key != "gate.sca" || osv))
+            ? await EngineAsync(["version"], context.Checkout, cancellationToken)
+            : null;
         foreach (var (key, enabled, image) in scanners)
         {
-            if (!enabled)
+            if (enabled && key == "gate.sca" && !osv)
+            {
+                // A .NET repository's own packages are checked with dotnet after restore (gate.sca.dotnet); a
+                // repository with nothing either reads passes the gate without checking anything.
+                if (!DotnetSca.Applies(context.Checkout))
+                {
+                    items.Add(new ReadinessItem(ReadinessGroup.Security, key, ReadinessStatus.Warning, "sca_nothing_to_scan"));
+                }
+            }
+            else if (!enabled)
             {
                 items.Add(new ReadinessItem(ReadinessGroup.Security, key, ReadinessStatus.Off, "off"));
             }
@@ -154,14 +169,65 @@ public sealed partial class GateReadiness(
             return items;
         }
 
-        var files = Files(context.Checkout);
-        var unmatched = security.Policies.ForbiddenPaths.Where(p => !files.Any(f => SecurityScanners.Matches(f, p))).ToList();
+        var unmatched = security.Policies.ForbiddenPaths.Where(p => !files.Value.Any(f => SecurityScanners.Matches(f, p))).ToList();
         items.Add(unmatched.Count == 0
             ? new ReadinessItem(ReadinessGroup.Security, "gate.policies", ReadinessStatus.Ok, "paths_match",
                 new Dictionary<string, string> { ["count"] = security.Policies.ForbiddenPaths.Count.ToString(CultureInfo.InvariantCulture) })
             : new ReadinessItem(ReadinessGroup.Security, "gate.policies", ReadinessStatus.Warning, "paths_match_nothing",
                 new Dictionary<string, string> { ["paths"] = string.Join(", ", unmatched) }));
         return items;
+    }
+
+    /// <summary>
+    /// Whether OSV-Scanner has something to read in the repository (T-042): dependency files of any ecosystem, but in a
+    /// .NET repository not NuGet's lock files (dotnet checks those packages) unless the profile lists allowed licenses,
+    /// which only OSV-Scanner checks.
+    /// </summary>
+    public static bool OsvScans(IEnumerable<string> files, bool dotnet, PoliciesSettings policies)
+    {
+        var licenses = policies.Enabled && policies.AllowedLicenses.Count > 0;
+        return files.Any(f => SecurityScanners.IsDependencyFile(f) && (!dotnet || licenses || !DotnetSca.IsNuGetLockFile(f)));
+    }
+
+    /// <summary>
+    /// The SCA of a .NET repository on the base commit after its restore (T-042): how many vulnerable packages it has
+    /// (a warning: they do not block tasks, but they are there), or why <c>dotnet list package</c> cannot tell.
+    /// </summary>
+    public static ReadinessItem DotnetScaItem(DotnetScaReport? report, string? error)
+    {
+        const string Key = "gate.sca.dotnet";
+        if (error is not null)
+        {
+            return new ReadinessItem(ReadinessGroup.Security, Key, ReadinessStatus.Failed, "sca_dotnet_failed", null, error);
+        }
+
+        if (report is null)
+        {
+            return new ReadinessItem(ReadinessGroup.Security, Key, ReadinessStatus.Warning, "sca_dotnet_not_run");
+        }
+
+        var parameters = new Dictionary<string, string>
+        {
+            ["projects"] = report.Projects.ToString(CultureInfo.InvariantCulture),
+            ["seconds"] = Seconds(report.Took),
+        };
+        if (report.Vulnerabilities.Count > 0)
+        {
+            parameters["count"] = report.Vulnerabilities.Count.ToString(CultureInfo.InvariantCulture);
+            parameters["high"] = report.Vulnerabilities.Count(v => v.Severity >= Severity.High).ToString(CultureInfo.InvariantCulture);
+            var list = string.Join('\n', report.Vulnerabilities
+                .OrderByDescending(v => v.Severity).ThenBy(v => v.Package, StringComparer.OrdinalIgnoreCase)
+                .Select(v => $"{v.Severity.ToString().ToLowerInvariant()} {v.Package} {v.Version}{(v.Transitive ? " (transitive)" : "")} {v.Advisory}"));
+            return new ReadinessItem(ReadinessGroup.Security, Key, ReadinessStatus.Warning, "sca_dotnet_vulnerable", parameters, list);
+        }
+
+        if (report.WithoutNugetOrg)
+        {
+            parameters["sources"] = string.Join(", ", report.Sources);
+            return new ReadinessItem(ReadinessGroup.Security, Key, ReadinessStatus.Warning, "sca_dotnet_no_nuget_org", parameters);
+        }
+
+        return new ReadinessItem(ReadinessGroup.Security, Key, ReadinessStatus.Ok, "sca_dotnet_clean", parameters);
     }
 
     /// <summary>Restore, build and services as acceptance prepares them, then every test gate on the base commit.</summary>
@@ -194,6 +260,11 @@ public sealed partial class GateReadiness(
             if (prepared.Services is not null)
             {
                 items.Add(new ReadinessItem(ReadinessGroup.Build, "services", ReadinessStatus.Ok, "services_ready"));
+            }
+
+            if (context.Profile.Acceptance.Security.Sca.Enabled && DotnetSca.Applies(workspace.Path))
+            {
+                items.Add(await DotnetScaAsync(workspace.Path, prepared, cancellationToken));
             }
 
             // The project's own variables (T-045): which ones the commands got, never their values; only when a command ran.
@@ -245,6 +316,23 @@ public sealed partial class GateReadiness(
         }
 
         return items;
+    }
+
+    private async Task<ReadinessItem> DotnetScaAsync(string folder, PreparedEnvironment prepared, CancellationToken cancellationToken)
+    {
+        if (prepared.Status == PreparationStatus.RestoreFailed)
+        {
+            return DotnetScaItem(null, null);
+        }
+
+        try
+        {
+            return DotnetScaItem(await _dotnet.RunAsync(folder, prepared.Variables, prepared.Secrets, cancellationToken), null);
+        }
+        catch (ScannerException e)
+        {
+            return DotnetScaItem(null, e.Message);
+        }
     }
 
     /// <summary>
