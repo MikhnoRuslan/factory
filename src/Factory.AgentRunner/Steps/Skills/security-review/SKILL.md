@@ -58,6 +58,19 @@ Mark a finding `introduced: true` only when the change creates or exposes it: ne
 reachable from new input. A problem that was there before the change and is not made worse is `introduced: false`:
 report it, it does not block the task.
 
+## Needs a decision
+
+Sometimes the task itself asks for the exposure, and its cause is older than the change: the task asks for a new
+endpoint that returns some data, and the project has no authentication or authorization at all, so every endpoint is
+open. The change follows the project as it is; blocking it would only make the factory fix what no fix inside the
+task can change. Report such a finding with `introduced: false` and `needs_decision: true`, and say in `text` what a
+person has to decide (add authorization to the project, accept the exposure). It does not block the task; the person
+who reviews the pull request sees it.
+
+Use it only when both hold: the task explicitly asks for what is exposed, and the missing protection is missing in the
+project, not only in the change. A new endpoint that skips the authorization the project's other endpoints have is
+introduced, and blocks. Every other finding has `needs_decision: false`.
+
 ## Do not
 
 - Report style, performance or correctness issues without a security impact; other steps review those.

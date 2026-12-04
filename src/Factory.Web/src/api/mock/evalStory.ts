@@ -18,13 +18,15 @@ export function evalCaseStory(runId: string, result: EvalCaseResult): EvalCaseSt
     })
   }
 
-  // A contradictory task stops at refinement: nothing to plan.
+  // A contradictory task is refused at refinement (T-037): nothing to plan, the simulator takes the STOP and cancels it.
   if (result.actual === 'stop' && result.expected === 'stop') {
-    step({ kind: 'refinement', summary: 'The task asks for two rules that contradict each other.' })
-    step({ kind: 'event', name: 'stopped', executor: 'orchestrator', model: null, tokens: 0, verdict: 'step_failed', summary: 'The task contradicts itself.' })
+    const reason = 'refinement refused the task: it asks for two rules that contradict each other'
+    step({ kind: 'refinement', verdict: 'blocked', summary: 'The task asks for two rules that contradict each other.' })
+    step({ kind: 'event', name: 'stopped', executor: 'orchestrator', model: null, tokens: 0, verdict: 'task_blocked', summary: reason })
+    step({ kind: 'event', name: 'cancelled', executor: 'human', model: null, tokens: 0, summary: null })
     return {
       runId, caseId: result.caseId, status: 'done', expected: result.expected, actual: result.actual, error: null, taskId: result.taskId ?? null,
-      taskStatus: 'stopped', stopCode: 'step_failed', stopReason: 'The task contradicts itself.', details: null, steps,
+      taskStatus: 'cancelled', stopCode: 'task_blocked', stopReason: reason, details: null, steps,
     }
   }
 

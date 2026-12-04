@@ -64,7 +64,7 @@ export function stopText(task: Task): { title: string; detail?: string } {
   if (!task.stopCode) return { title: message ?? '' }
   const title = i18n.t(`stopCode.${task.stopCode}`, { count: task.criticRound })
   const detailed = task.stopCode === 'fixes_exhausted' || task.stopCode === 'custom_step_failed' || task.stopCode === 'step_failed'
-    || task.stopCode === 'branch_conflict'
+    || task.stopCode === 'branch_conflict' || task.stopCode === 'task_blocked' || task.stopCode === 'needs_human'
   return { title, detail: detailed ? message : undefined }
 }
 

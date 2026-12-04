@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Factory.Domain.Limits;
 using Factory.Domain.Pipeline;
 
 namespace Factory.AgentRunner.Agents;
@@ -15,6 +16,7 @@ public enum AgentAccess
 /// The rules file is the factory's stored copy (T-036), not the worktree's <c>AGENTS.md</c>: Codex, which reads its
 /// rules from the worktree, gets it as <c>AGENTS.override.md</c> for the session.
 /// </param>
+/// <param name="IdleTimeout">A session that writes nothing for this long is killed as stalled (T-037); null: never.</param>
 public sealed record AgentRequest(
     string WorkDir,
     string Prompt,
@@ -28,7 +30,8 @@ public sealed record AgentRequest(
     IReadOnlyList<SkillPackage>? Skills = null,
     bool RulesOutsideRepo = false,
     IReadOnlyDictionary<string, string>? Variables = null,
-    IReadOnlyList<string>? Secrets = null);
+    IReadOnlyList<string>? Secrets = null,
+    TimeSpan? IdleTimeout = null);
 
 public sealed record TokenUsage(long Input, long CacheRead, long CacheWrite, long Output)
 {
@@ -56,6 +59,9 @@ public enum RunOutcome
     /// <summary>The agent ran and reported an error.</summary>
     AgentError,
     TimedOut,
+
+    /// <summary>The session wrote nothing for the idle timeout and was killed as hung (T-037).</summary>
+    Stalled,
     Cancelled,
 
     /// <summary>The CLI exited without a result (crash, missing login, bad arguments).</summary>
@@ -74,6 +80,10 @@ public enum AgentEventKind
 
 public sealed record AgentEvent(DateTimeOffset At, AgentEventKind Kind, string Text);
 
+/// <param name="ErrorKind">
+/// What the CLI's own error event or result says about the provider (T-037), read from its text and type; only for a
+/// run that did not succeed. A limit or a transient failure makes the step wait instead of spending an attempt.
+/// </param>
 public sealed record AgentResult(
     RunOutcome Outcome,
     int? ExitCode,
@@ -84,7 +94,8 @@ public sealed record AgentResult(
     string? SessionId,
     string? Model,
     decimal? EquivalentCostUsd,
-    string? Error);
+    string? Error,
+    ProviderErrorKind ErrorKind = ProviderErrorKind.None);
 
 /// <summary>
 /// A coding agent CLI behind one interface (ADR-0004): switching to an API key or an SDK replaces the adapter only.

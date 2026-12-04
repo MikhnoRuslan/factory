@@ -7,3 +7,5 @@ one reviewable change (otherwise null). Set `bugfix` when the task fixes a defec
 plan's tests include one that reproduces the bug and fails before the fix.
 
 If `.factory-run/context/plan-feedback.md` exists, a human rejected the previous plan: address every point in it.
+The plan changes no path of `.factory-run/context/forbidden-paths.md` when that file exists: acceptance fails such a
+change. Plan what the task asks for and nothing more: no requirements the task does not state.

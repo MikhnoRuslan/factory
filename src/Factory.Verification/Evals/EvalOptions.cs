@@ -19,6 +19,12 @@ public sealed record EvalOptions
     /// <summary>How long a case may take from its task's creation before it is cancelled and counted as an error.</summary>
     public TimeSpan CaseTimeout { get; init; } = TimeSpan.FromHours(3);
 
+    /// <summary>
+    /// A gap this long between the harness's alive marks of a case is time the factory was down, not the case's time
+    /// (T-037). The harness marks every few seconds; waiting for an action takes at most a minute.
+    /// </summary>
+    public TimeSpan DowntimeAfter { get; init; } = TimeSpan.FromMinutes(3);
+
     /// <summary>One <c>dotnet test</c> of a measurement, the build included.</summary>
     public TimeSpan TestTimeout { get; init; } = TimeSpan.FromMinutes(15);
 }

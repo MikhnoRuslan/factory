@@ -209,6 +209,23 @@ public sealed class HumanActionTests(PostgresFixture postgres) : OrchestratorTes
     }
 
     [Fact]
+    public async Task Restart_of_a_refused_task_runs_refinement_again()
+    {
+        var id = await StartedTaskAsync(TaskSource.Jira);
+        await RunUntilIdleAsync(id, (s, _) => s.Kind == StepKind.Refinement ? StepVerdict.Blocked : RouteSimulator.Success(s));
+        Assert.Equal(StopCode.TaskBlocked, (await GetTaskAsync(id)).StopCode);
+
+        var take = await ApplyAsync(id, HumanActionKind.ResolveStop, new JsonObject { ["action"] = "take_round", ["round"] = 1 });
+        await ApplyAsync(id, HumanActionKind.ResolveStop, new JsonObject { ["action"] = "restart", ["hint"] = "Only new invoices change." });
+
+        Assert.Equal("round_unknown", take.Error);
+        var task = await GetTaskAsync(id);
+        Assert.Equal((FactoryTaskStatus.Running, 0, (StopCode?)null), (task.Status, task.CriticRound, task.StopCode));
+        var restarted = await StepRunsAsync(id);
+        Assert.Equal([Refinement, Refinement], restarted.Select(r => r.Step));
+    }
+
+    [Fact]
     public async Task Cancel_from_a_stop_ends_the_task()
     {
         var id = await StoppedByJudgeAsync();

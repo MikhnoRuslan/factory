@@ -9,6 +9,11 @@ description: |
   becomes 10.00 and 10.075 becomes 10.10. The midpoint must always round away from
   zero: 10.025 -> 10.05, 10.075 -> 10.10, and for credit notes -10.025 -> -10.05.
   Values that are not a midpoint round as before.
+
+  The fix is for invoices issued from now on. Invoices already issued keep the PDF
+  stored when they were issued (InvoiceStore), which is what was sent and booked;
+  they are not reissued or migrated, so the immutability rule in the README is not
+  touched by this change.
 expected_outcome: pr
 keep_tests:
   - tests/InvoiceKit.Tests/MoneyTests.cs

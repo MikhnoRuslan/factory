@@ -126,7 +126,7 @@ public sealed class ClaudeCodeBackend(AgentOptions options) : IAgentBackend
         {
             outcome = await ProcessRunner.RunAsync(
                 new ProcessSpec(options.ClaudeCommand, Arguments(request, options), request.WorkDir, request.Prompt, request.Timeout,
-                    AgentEnvironment.With(Environment(options), request.Variables)),
+                    AgentEnvironment.With(Environment(options), request.Variables), request.IdleTimeout),
                 line =>
                 {
                     // A secret the session was given stays out of the raw log and the live log (T-045).
@@ -142,6 +142,7 @@ public sealed class ClaudeCodeBackend(AgentOptions options) : IAgentBackend
         var result = outcome switch
         {
             { TimedOut: true } => RunOutcome.TimedOut,
+            { Stalled: true } => RunOutcome.Stalled,
             { Cancelled: true } => RunOutcome.Cancelled,
             _ when !parser.ResultSeen => RunOutcome.ProcessFailed,
             _ when schemaExhausted => RunOutcome.Succeeded,
@@ -159,7 +160,22 @@ public sealed class ClaudeCodeBackend(AgentOptions options) : IAgentBackend
             parser.SessionId,
             parser.Model,
             parser.CostUsd,
-            result == RunOutcome.Succeeded ? null : parser.ErrorMessage ?? RawLog.Excerpt(outcome.Stderr) ?? result.ToString());
+            result == RunOutcome.Succeeded ? null : StalledError(outcome, request, onEvent) ?? parser.ErrorMessage ?? RawLog.Excerpt(outcome.Stderr) ?? result.ToString(),
+            result is RunOutcome.AgentError or RunOutcome.ProcessFailed ? parser.ErrorKind : Domain.Limits.ProviderErrorKind.None);
+    }
+
+    /// <summary>The error of a session killed as stalled, also told in the step's log (T-037); null for any other end.</summary>
+    internal static string? StalledError(ProcessOutcome outcome, AgentRequest request, Action<AgentEvent> onEvent)
+    {
+        if (!outcome.Stalled || request.IdleTimeout is not { } quiet)
+        {
+            return null;
+        }
+
+        var error = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"the session wrote nothing for {quiet.TotalMinutes:0.#} min and was stopped as stalled");
+        onEvent(new AgentEvent(DateTimeOffset.UtcNow, AgentEventKind.Error, error));
+        return error;
     }
 }
 
@@ -252,7 +268,7 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
             await using var raw = RawLog.Open(request.RawLogPath);
             outcome = await ProcessRunner.RunAsync(
                 new ProcessSpec(options.CodexCommand, Arguments(request, options, schemaPath, answerPath), request.WorkDir, request.Prompt, request.Timeout,
-                    AgentEnvironment.With(Environment(options), request.Variables)),
+                    AgentEnvironment.With(Environment(options), request.Variables), request.IdleTimeout),
                 line =>
                 {
                     line = ProjectVariables.Mask(line, request.Secrets);
@@ -275,6 +291,7 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
         var result = outcome switch
         {
             { TimedOut: true } => RunOutcome.TimedOut,
+            { Stalled: true } => RunOutcome.Stalled,
             { Cancelled: true } => RunOutcome.Cancelled,
             _ when parser.Failed => RunOutcome.AgentError,
             _ when !parser.TurnCompleted => RunOutcome.ProcessFailed,
@@ -292,7 +309,9 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
             parser.ThreadId,
             ModelNames.ToCli(request.Model, options.Models),
             EquivalentCostUsd: null,
-            result == RunOutcome.Succeeded ? null : parser.ErrorMessage ?? RawLog.Excerpt(outcome.Stderr) ?? result.ToString());
+            result == RunOutcome.Succeeded ? null
+                : ClaudeCodeBackend.StalledError(outcome, request, onEvent) ?? parser.ErrorMessage ?? RawLog.Excerpt(outcome.Stderr) ?? result.ToString(),
+            result is RunOutcome.AgentError or RunOutcome.ProcessFailed ? parser.ErrorKind : Domain.Limits.ProviderErrorKind.None);
     }
 
     /// <summary>

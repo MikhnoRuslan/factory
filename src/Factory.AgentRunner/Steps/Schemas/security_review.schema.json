@@ -23,6 +23,7 @@
           "file",
           "line",
           "introduced",
+          "needs_decision",
           "fix"
         ],
         "properties": {
@@ -56,6 +57,10 @@
           },
           "introduced": {
             "description": "True when this change creates or exposes the problem; false for one that was there before.",
+            "type": "boolean"
+          },
+          "needs_decision": {
+            "description": "True when the task explicitly asks for this exposure and its cause is older than the change (the project has no authorization at all, say): not introduced, a person decides; it does not block.",
             "type": "boolean"
           },
           "fix": {

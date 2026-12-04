@@ -6,7 +6,9 @@ namespace Factory.Workspace;
 
 /// <summary>
 /// A CLI to run. <see cref="Environment"/> sets variables; a null value removes one inherited from the factory's own
-/// environment (personal credentials must not reach the agent).
+/// environment (personal credentials must not reach the agent). With <see cref="IdleTimeout"/> the process is killed
+/// as stalled when it writes nothing, to stdout or stderr, for that long (T-037: a hung agent session must not hold
+/// its slot until the step's whole timeout).
 /// </summary>
 public sealed record ProcessSpec(
     string FileName,
@@ -14,9 +16,11 @@ public sealed record ProcessSpec(
     string WorkingDirectory,
     string? StdinText,
     TimeSpan Timeout,
-    IReadOnlyDictionary<string, string?>? Environment = null);
+    IReadOnlyDictionary<string, string?>? Environment = null,
+    TimeSpan? IdleTimeout = null);
 
-public sealed record ProcessOutcome(int? ExitCode, bool TimedOut, bool Cancelled, bool NotStarted, TimeSpan Duration, string Stderr);
+/// <param name="Stalled">Killed because it wrote nothing for <see cref="ProcessSpec.IdleTimeout"/>; neither timed out nor cancelled then.</param>
+public sealed record ProcessOutcome(int? ExitCode, bool TimedOut, bool Cancelled, bool NotStarted, TimeSpan Duration, string Stderr, bool Stalled = false);
 
 /// <summary>
 /// Runs a CLI in a worktree — an agent (PoC-1), a build, tests, the container engine: stdout line by line, the task through stdin which is always closed (Codex waits for it
@@ -80,10 +84,13 @@ public static class ProcessRunner
         }
 
         using var timeout = new CancellationTokenSource(spec.Timeout);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        using var idle = new CancellationTokenSource();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token, idle.Token);
+        var lastOutput = Stopwatch.GetTimestamp();
         var stderr = new StringBuilder();
         var stderrTask = ReadLinesAsync(process.StandardError, line =>
         {
+            Interlocked.Exchange(ref lastOutput, Stopwatch.GetTimestamp());
             lock (stderr)
             {
                 if (stderr.Length < MaxStderrChars)
@@ -94,17 +101,24 @@ public static class ProcessRunner
         });
         var stdoutTask = ReadLinesAsync(process.StandardOutput, line =>
         {
+            Interlocked.Exchange(ref lastOutput, Stopwatch.GetTimestamp());
             if (line.Length > 0)
             {
                 onStdoutLine(line);
             }
         });
 
+        using var finished = new CancellationTokenSource();
+        var watchdog = spec.IdleTimeout is { } quiet
+            ? WatchIdleAsync(() => Interlocked.Read(ref lastOutput), quiet, idle, finished.Token)
+            : Task.CompletedTask;
         await WriteStdinAsync(process, spec.StdinText, linked.Token);
         try
         {
             await process.WaitForExitAsync(linked.Token);
             await DrainAsync(stdoutTask, stderrTask);
+            await finished.CancelAsync();
+            await watchdog;
             return new ProcessOutcome(process.ExitCode, false, false, false, stopwatch.Elapsed, Text(stderr));
         }
         catch (OperationCanceledException)
@@ -120,8 +134,33 @@ public static class ProcessRunner
 
             await process.WaitForExitAsync(CancellationToken.None);
             await DrainAsync(stdoutTask, stderrTask);
+            await finished.CancelAsync();
+            await watchdog;
             var timedOut = timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested;
-            return new ProcessOutcome(null, timedOut, !timedOut, false, stopwatch.Elapsed, Text(stderr));
+            var stalled = idle.IsCancellationRequested && !timedOut && !cancellationToken.IsCancellationRequested;
+            return new ProcessOutcome(null, timedOut, !timedOut && !stalled, false, stopwatch.Elapsed, Text(stderr), stalled);
+        }
+    }
+
+    /// <summary>Cancels <paramref name="idle"/> once nothing was written for <paramref name="quiet"/>; ends with the process.</summary>
+    private static async Task WatchIdleAsync(Func<long> lastOutput, TimeSpan quiet, CancellationTokenSource idle, CancellationToken finished)
+    {
+        var poll = TimeSpan.FromTicks(Math.Clamp(quiet.Ticks / 4, TimeSpan.FromMilliseconds(50).Ticks, TimeSpan.FromSeconds(5).Ticks));
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(poll, finished);
+                if (Stopwatch.GetElapsedTime(lastOutput()) >= quiet)
+                {
+                    await idle.CancelAsync();
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The process ended.
         }
     }
 

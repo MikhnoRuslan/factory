@@ -4,6 +4,7 @@ using Factory.Data;
 using Factory.Data.Queue;
 using Factory.Domain;
 using Factory.Domain.Evals;
+using Factory.Domain.Limits;
 using Factory.Domain.Memory;
 using Factory.Domain.Profiles;
 using Factory.Workspace;
@@ -165,6 +166,16 @@ public sealed partial class EvalHarness(
             }
 
             LogCaseFinished(run.Id, row.CaseId, result.Actual);
+
+            // The provider failed the case (its limit, an outage, a lost login): the next case would meet it too. The run
+            // waits for a person, who resumes it and reruns the case (T-037).
+            if (result.Actual == EvalActual.Error && ProviderErrors.IsProviderFailure(result.Error)
+                && await evals.PauseAsync(run.Id, Actor, cancellationToken))
+            {
+                await engine.ApplyHumanActionsAsync(cancellationToken: cancellationToken);
+                LogRunPausedForProvider(run.Id, row.CaseId);
+                return true;
+            }
         }
 
         // Not finished when a rerun came in meanwhile: the worker calls again at once and runs it.
@@ -192,8 +203,8 @@ public sealed partial class EvalHarness(
             return null;
         }
 
-        var (task, move) = driven;
-        var seconds = (int)Math.Max(0, ActiveTime(task, row.PausedSeconds, DateTimeOffset.UtcNow).TotalSeconds);
+        var (task, move, pausedSeconds) = driven;
+        var seconds = (int)Math.Max(0, ActiveTime(task, pausedSeconds, DateTimeOffset.UtcNow).TotalSeconds);
         var tokens = await evals.TokensAsync(task.Id, cancellationToken);
         var gates = (await reports.ListAsync(task.Id, cancellationToken)).MaxBy(r => r.Id)?.Passed;
         if (move.Actual is not (EvalActual.Pr or EvalActual.Question) || task.Status != FactoryTaskStatus.Done || task.Branch is null)
@@ -327,8 +338,36 @@ public sealed partial class EvalHarness(
         row.Attempt > 1 ? string.Create(CultureInfo.InvariantCulture, $"{row.CaseId}-r{row.Attempt}") : row.CaseId;
 
     /// <summary>The task's time from its creation, without the time its run stood paused.</summary>
+    /// <summary>
+    /// The error of a case out of time. A step that waits for its provider (a limit, an outage) says so: the provider
+    /// check then pauses the run instead of letting the next case meet the same wait (T-037).
+    /// </summary>
+    public static string TimeoutError(TimeSpan timeout, IEnumerable<StepRun> steps)
+    {
+        var text = string.Create(CultureInfo.InvariantCulture, $"The case did not end within {timeout.TotalMinutes:0} min.");
+        return steps.LastOrDefault(s => s.Status == StepRunStatus.Queued && ProviderErrors.IsProviderFailure(s.Error)) is { Error: { } error }
+            ? $"{text} Its step waits for the provider: {error}"
+            : text;
+    }
+
     public static TimeSpan ActiveTime(FactoryTask task, int pausedSeconds, DateTimeOffset now) =>
         (task.FinishedAt ?? now) - task.CreatedAt - TimeSpan.FromSeconds(pausedSeconds);
+
+    /// <summary>
+    /// The time the factory was down between two alive marks of a case (T-037): the whole gap when it is longer than
+    /// <paramref name="after"/>, a gap the harness's own loop never makes; nothing otherwise. Only the part before the
+    /// task ended counts: after that the case's time no longer runs.
+    /// </summary>
+    public static TimeSpan Downtime(DateTimeOffset? previous, DateTimeOffset now, DateTimeOffset? taskFinishedAt, TimeSpan after)
+    {
+        if (previous is not { } last || now - last <= after)
+        {
+            return TimeSpan.Zero;
+        }
+
+        var end = taskFinishedAt is { } finished && finished < now ? finished : now;
+        return end > last ? end - last : TimeSpan.Zero;
+    }
 
     private async Task<long> CreateProjectAsync(long runId, EvalCaseResult row, string name, EvalCaseFolder evalCase, CancellationToken cancellationToken)
     {
@@ -391,7 +430,7 @@ public sealed partial class EvalHarness(
     /// person stopped the run: the task is cancelled then, if it was still going; or paused it: the task was paused with
     /// the run and the case goes on when it is resumed.
     /// </summary>
-    private async Task<(FactoryTask Task, SimulatorMove.Finish End)?> DriveAsync(
+    private async Task<(FactoryTask Task, SimulatorMove.Finish End, int PausedSeconds)?> DriveAsync(
         long runId, long caseResultId, long taskId, EvalCase evalCase, SimulatorMove.Finish? noted, int pausedSeconds, CancellationToken cancellationToken)
     {
         var acted = new HashSet<(HumanActionKind, long)>();
@@ -418,6 +457,18 @@ public sealed partial class EvalHarness(
                 return null;
             }
 
+            // The harness was not here for a while: the factory was down. That time is not the case's (T-037).
+            var finishedAt = task.FinishedAt;
+            if (await evals.MarkCaseAliveAsync(
+                caseResultId, (previous, now) => Downtime(previous, now, finishedAt, options.DowntimeAfter), cancellationToken) is { } mark)
+            {
+                pausedSeconds = mark.PausedSeconds;
+                if (mark.Downtime >= TimeSpan.FromSeconds(1))
+                {
+                    LogDowntime(runId, caseResultId, (int)mark.Downtime.TotalMinutes);
+                }
+            }
+
             if (task.Status == FactoryTaskStatus.Paused || task.PauseRequested)
             {
                 // Looked at again a moment later: the resume may wait for the Orchestrator, or be undone by a new pause.
@@ -431,20 +482,20 @@ public sealed partial class EvalHarness(
             if (move is not SimulatorMove.Finish && ActiveTime(task, pausedSeconds, DateTimeOffset.UtcNow) > options.CaseTimeout)
             {
                 move = new SimulatorMove.Finish(EvalActual.Error, Cancel: true,
-                    string.Create(CultureInfo.InvariantCulture, $"The case did not end within {options.CaseTimeout.TotalMinutes:0} min."));
+                    TimeoutError(options.CaseTimeout, await actions.ListStepRunsAsync(taskId, cancellationToken)));
             }
 
             switch (move)
             {
                 case SimulatorMove.Finish { Cancel: false } end:
-                    return (task, end);
+                    return (task, end, pausedSeconds);
 
                 case SimulatorMove.Finish end:
                     await evals.NoteOutcomeAsync(caseResultId, end.Actual, end.Error, cancellationToken);
                     noted = end with { Cancel = false };
                     if (await ActAsync(taskId, HumanActionKind.Cancel, null, cancellationToken) is { Result: HumanActionResult.Applied })
                     {
-                        return ((await tasks.GetAsync(taskId, cancellationToken))!, noted);
+                        return ((await tasks.GetAsync(taskId, cancellationToken))!, noted, pausedSeconds);
                     }
 
                     // The task ended meanwhile, or the Orchestrator has not applied the cancel yet: look again.
@@ -561,6 +612,12 @@ public sealed partial class EvalHarness(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Eval run {RunId}: case {CaseId} is run again")]
     private partial void LogCaseRerun(long runId, string caseId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Eval run {RunId} was paused: the provider failed case {CaseId}; resume the run and rerun the case")]
+    private partial void LogRunPausedForProvider(long runId, string caseId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Eval run {RunId}: case result {CaseResultId} leaves out {Minutes} min the factory was down")]
+    private partial void LogDowntime(long runId, long caseResultId, int minutes);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Eval run {RunId}: case {CaseId} runs as task {TaskId}")]
     private partial void LogCaseStarted(long runId, string caseId, long taskId);

@@ -38,6 +38,16 @@ public sealed class HumanSimulatorTests
         Assert.Equal(new SimulatorMove.Finish(EvalActual.Stop, Cancel: true), move);
     }
 
+    [Theory]
+    [InlineData(StopCode.TaskBlocked)]
+    [InlineData(StopCode.NeedsHuman)]
+    public void A_refused_task_and_a_fix_that_needs_a_human_are_stops(StopCode code)
+    {
+        var task = Task(FactoryTaskStatus.WaitingHuman, WaitingKind.Stop, Waiting(5)) with { StopCode = code, StopReason = "refinement refused the task" };
+
+        Assert.Equal(new SimulatorMove.Finish(EvalActual.Stop, Cancel: true), HumanSimulator.Next(Unclear, task, asked: false));
+    }
+
     [Fact]
     public void Every_plan_is_approved_for_its_step_run()
     {

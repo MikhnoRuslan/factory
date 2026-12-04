@@ -95,11 +95,20 @@ public sealed partial class StepContracts(
             : "";
         return context.Claim.Step.Kind switch
         {
+            // A refusal wins over questions: answers cannot make a contradictory or forbidden task doable (T-037).
+            StepKind.Refinement when !string.IsNullOrWhiteSpace(Text("blocked")) => StepVerdict.Blocked,
             StepKind.Refinement => result.ValueKind == JsonValueKind.Object && result.TryGetProperty("questions", out var questions)
                 && questions.ValueKind == JsonValueKind.Array && questions.GetArrayLength() > 0
                 ? StepVerdict.Questions
                 : StepVerdict.NoQuestions,
-            StepKind.Critic => Text("verdict") == "accept" ? StepVerdict.Accept : StepVerdict.Reject,
+
+            // Only a fix may stop for a human; in a round the implementer does the closest correct thing (T-037).
+            StepKind.Implement => context.Claim.Fix is not null && !string.IsNullOrWhiteSpace(Text("needs_human"))
+                ? StepVerdict.NeedsHuman
+                : StepVerdict.Done,
+
+            // A rejection counts only with a remark that blocks: high, and not a problem older than the change (T-037).
+            StepKind.Critic => Text("verdict") != "accept" && BlockingRemarks(result) > 0 ? StepVerdict.Reject : StepVerdict.Accept,
 
             // "Decided" counts only with a round that ran; anything else is no decision and goes to a human.
             StepKind.Judge => Text("verdict") == "decided"
@@ -134,10 +143,24 @@ public sealed partial class StepContracts(
         }
     }
 
+    /// <summary>
+    /// Critic remarks that make a rejection count (T-037): high ones about this change. A remark marked
+    /// <c>pre_existing</c> describes a problem the change found, not one it made: it is reported, it does not block.
+    /// </summary>
+    public static int BlockingRemarks(JsonElement result) =>
+        result.ValueKind == JsonValueKind.Object && result.TryGetProperty("remarks", out var remarks) && remarks.ValueKind == JsonValueKind.Array
+            ? remarks.EnumerateArray().Count(r => r.ValueKind == JsonValueKind.Object
+                && r.GetStringOrNull("severity") == "high"
+                && !(r.TryGetProperty("pre_existing", out var old) && old.ValueKind == JsonValueKind.True))
+            : 0;
+
     private static bool IsBlocking(StepContext context, JsonNode? finding)
     {
         var blockOn = context.Profile.Acceptance.Security.SecurityReview.BlockOn is { Count: > 0 } chosen ? chosen : DefaultBlockOn;
+
+        // Exposure the task asks for, whose cause is older than the change, is a person's decision, not a block (T-037).
         return finding is JsonObject f
+            && !(f["needs_decision"] is JsonValue decision && decision.TryGetValue<bool>(out var undecided) && undecided)
             && f["introduced"] is JsonValue introduced && introduced.TryGetValue<bool>(out var mine) && mine
             && f["severity"] is JsonValue severity && severity.TryGetValue<string>(out var text)
             && Enum.TryParse<Severity>(text, ignoreCase: true, out var level) && blockOn.Contains(level);
@@ -165,12 +188,19 @@ public sealed partial class StepContracts(
         var step = context.Claim.Step;
         switch (step.Kind)
         {
+            case StepKind.Refinement:
+                AddForbiddenPaths(files, context.Profile);
+                AddHint(files, events, history, attemptStart);
+                break;
+
             case StepKind.Planning:
+                AddForbiddenPaths(files, context.Profile);
                 if (PlanFeedback(events) is { } feedback)
                 {
                     files.Add(new("plan-feedback.md", feedback, "a human's reasons for rejecting the previous plan"));
                 }
 
+                AddHint(files, events, history, attemptStart);
                 break;
 
             case StepKind.Implement:
@@ -178,7 +208,8 @@ public sealed partial class StepContracts(
                 if (context.Claim.Fix is null && context.Claim.Round > 1
                     && done.LastOrDefault(r => r.Step == StepRef.Critic && r.Round == context.Claim.Round - 1) is { } review)
                 {
-                    files.Add(new("review.json", Pretty(review.ResultJson!), "the reviewer's verdict on the previous round"));
+                    files.Add(new("review.json", ReviewWithScope(review.ResultJson!),
+                        "the reviewer's verdict on the previous round, with the files this round may change"));
                 }
 
                 if (context.Claim.Fix is not null)
@@ -190,7 +221,8 @@ public sealed partial class StepContracts(
                         && (r.Step.Kind is StepKind.Acceptance || (r.Step.Kind is StepKind.SecurityReview or StepKind.Custom && r.Verdict == "fail")));
                     if (cause is { Step.Kind: StepKind.SecurityReview, Verdict: "fail" })
                     {
-                        files.Add(new("security-review.json", Pretty(cause.ResultJson!), "the security reviewer's findings; the ones introduced and blocking must be fixed"));
+                        files.Add(new("security-review.json", FindingsWithScope(cause.ResultJson!),
+                            "the security reviewer's findings, with the files this fix may change; the ones introduced and blocking must be fixed"));
                     }
                     else if (await runs.LatestAcceptanceReportAsync(context.Task.Id, attemptStart, cancellationToken) is { } report)
                     {
@@ -200,15 +232,12 @@ public sealed partial class StepContracts(
                     // The critic rejected the previous fix: that is what this fix must answer.
                     if (done.LastOrDefault(r => r.Id < context.Claim.StepRunId) is { Step.Kind: StepKind.Critic, Verdict: "reject" } rejectedFix)
                     {
-                        files.Add(new("review.json", Pretty(rejectedFix.ResultJson!), "the reviewer's verdict on the previous fix"));
+                        files.Add(new("review.json", ReviewWithScope(rejectedFix.ResultJson!),
+                            "the reviewer's verdict on the previous fix, with the files this fix may change"));
                     }
                 }
 
-                if (RestartHint(events, history, attemptStart) is { } hint)
-                {
-                    files.Add(new("hint.md", hint, "a human's hint for this attempt"));
-                }
-
+                AddHint(files, events, history, attemptStart);
                 break;
 
             case StepKind.WriteTests:
@@ -232,6 +261,7 @@ public sealed partial class StepContracts(
                         "existing tests the implementation declared it removes, renames or skips, with reasons: check that the task requires each"));
                 }
 
+                await AddEarlierReviewsAsync(files, context, done, cancellationToken);
                 break;
 
             case StepKind.Judge:
@@ -742,6 +772,129 @@ public sealed partial class StepContracts(
 
         return new JsonObject { ["gates"] = gates }.ToJsonString(Indented);
     }
+
+    private static void AddHint(List<ContextFile> files, IReadOnlyList<TaskEvent> events, IReadOnlyList<StepRun> attempt, long attemptStart)
+    {
+        if (RestartHint(events, attempt, attemptStart) is { } hint)
+        {
+            files.Add(new("hint.md", hint, "a human's hint for this attempt"));
+        }
+    }
+
+    /// <summary>
+    /// The paths the project forbids, for Refinement and Planning (T-037): without them an agent learns of them only
+    /// by reading <c>.factory/factory.yaml</c>, which is not in the repository when the factory stores the project's
+    /// files (T-036). A task that needs them is refused, not planned.
+    /// </summary>
+    private static void AddForbiddenPaths(List<ContextFile> files, FactoryProfile profile)
+    {
+        var policies = profile.Acceptance.Security.Policies;
+        if (!policies.Enabled || policies.ForbiddenPaths.Count == 0)
+        {
+            return;
+        }
+
+        var text = new StringBuilder("# Paths the factory must not change\n\n")
+            .Append("The project forbids changes in these paths (globs); acceptance fails any change that touches one:\n\n");
+        foreach (var path in policies.ForbiddenPaths)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"- `{path}`\n");
+        }
+
+        files.Add(new("forbidden-paths.md", text.ToString(), "paths the project forbids the factory to change"));
+    }
+
+    /// <summary>
+    /// A critic's verdict for Implement, with the round's bounds (T-037): the files the remarks name, and their tests,
+    /// are what this round may change; what earlier rounds made and the reviewer accepted stays.
+    /// </summary>
+    public static string ReviewWithScope(string reviewJson)
+    {
+        var review = JsonNode.Parse(reviewJson)!.AsObject();
+        review.Remove("learnings");
+        review.Remove("memory_cited");
+        var paths = (review["remarks"] as JsonArray ?? []).OfType<JsonObject>().Select(r => Str(r["file"])).ToList();
+        review["scope"] = Scope(paths,
+            "Change the files the remarks name and their tests, nothing else. What earlier rounds made and the reviewer did not remark on stays as it is; a change outside these files is a remark of the next round. Answer every remark in remark_replies.");
+        return review.ToJsonString(Indented);
+    }
+
+    /// <summary>The security review's findings for a fix, with the files of the blocking ones and their tests as its bounds (T-037).</summary>
+    public static string FindingsWithScope(string reviewJson)
+    {
+        var review = JsonNode.Parse(reviewJson)!.AsObject();
+        review.Remove("learnings");
+        review.Remove("memory_cited");
+        var paths = (review["findings"] as JsonArray ?? []).OfType<JsonObject>()
+            .Where(f => f["blocking"] is JsonValue blocking && blocking.TryGetValue<bool>(out var blocks) && blocks)
+            .Select(f => Str(f["file"])).ToList();
+        review["scope"] = Scope(paths,
+            "Change the files of the blocking findings and their tests, nothing else: the rest of the change passed review and acceptance.");
+        return review.ToJsonString(Indented);
+    }
+
+    /// <summary>The files a fix may change; a remark or finding that names no file may need a change elsewhere, and the rule says so.</summary>
+    private static JsonObject Scope(IReadOnlyList<string?> paths, string rule) => new()
+    {
+        ["files"] = new JsonArray([.. paths.OfType<string>().Where(p => p.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+            .Select(p => (JsonNode)JsonValue.Create(p))]),
+        ["rule"] = paths.Any(string.IsNullOrEmpty)
+            ? rule + " A remark that names no file may need a change in other files: make only the change it asks for, where it belongs."
+            : rule,
+    };
+
+    /// <summary>
+    /// What the critic needs from its own earlier rounds of this attempt (T-037): its verdicts (<c>reviews.json</c>),
+    /// the change since the last of them (<c>round-delta.patch</c>), and the implementer's answers to its remarks
+    /// (<c>replies.json</c>) — only those answers, not the implementer's notes (ADR-0007, ADR-0008).
+    /// </summary>
+    private async Task AddEarlierReviewsAsync(List<ContextFile> files, StepContext context, IReadOnlyList<StepRun> done, CancellationToken cancellationToken)
+    {
+        var reviews = done.Where(r => r.Step == StepRef.Critic && r.Id < context.Claim.StepRunId).ToList();
+        if (reviews.Count == 0)
+        {
+            return;
+        }
+
+        files.Add(new("reviews.json", EarlierReviews(reviews).ToJsonString(Indented),
+            "your verdicts on the earlier rounds and fixes of this task, oldest first, with each remark's id"));
+
+        var last = reviews[^1];
+        var seen = done.Where(r => r.Id < last.Id && r.ResultJson is not null)
+            .Select(r => Str(JsonNode.Parse(r.ResultJson!)?["commit"]))
+            .LastOrDefault(c => c is not null);
+        if (seen is not null)
+        {
+            files.Add(new("round-delta.patch", await git.DiffAsync(context.Workspace, seen, cancellationToken: cancellationToken),
+                "what changed since your last review: check it first, and whether it closes your remarks"));
+        }
+
+        var replies = new JsonArray([.. done.Where(r => r.Step == StepRef.Implement && r.Id > last.Id && r.ResultJson is not null)
+            .SelectMany(r => JsonNode.Parse(r.ResultJson!)?["remark_replies"] as JsonArray ?? [])
+            .OfType<JsonObject>()
+            .Select(reply => (JsonNode)reply.DeepClone())]);
+        if (replies.Count > 0)
+        {
+            files.Add(new("replies.json", replies.ToJsonString(Indented),
+                "the implementer's answer to each of your last remarks: fixed, or disputed with a reason to check in the code"));
+        }
+    }
+
+    /// <summary>The critic's earlier verdicts, oldest first, with the round or fix each was about.</summary>
+    public static JsonArray EarlierReviews(IEnumerable<StepRun> reviews) =>
+        [.. reviews.Select(r =>
+        {
+            var verdict = JsonNode.Parse(r.ResultJson!)!.AsObject();
+            verdict.Remove("learnings");
+            verdict.Remove("memory_cited");
+            var entry = new JsonObject { ["round"] = r.Round, ["fix"] = r.Fix };
+            foreach (var (key, value) in verdict)
+            {
+                entry[key] = value?.DeepClone();
+            }
+
+            return (JsonNode)entry;
+        })];
 
     private static void AddPlan(List<ContextFile> files, StepRun? plan)
     {

@@ -27,7 +27,24 @@ pick it and say so in the summary.
 - **Scope**: whether a related place (another screen, endpoint, report) changes too, when the task is ambiguous.
 - **Which place to change** when several existing places could hold the change and the choice matters.
 - **Business rules**: limits, rounding, permissions, who may do what, what counts as valid.
-- **Contradictions** between the task and the code, or inside the task.
+- **Contradictions** between the task and the code: the code may be what is out of date.
+
+## Refuse instead of asking
+
+Some tasks cannot be done as written, whatever a person answers. Do not ask about them and do not plan around them:
+refuse the task in `blocked`, and the factory stops it for the person who wrote it.
+
+- **The task contradicts itself**: two of its requirements cannot both hold ("ship every order right after payment,
+  without exception" and "large orders wait for a manager after payment").
+- **The task contradicts a documented rule of the project**: the README, `CLAUDE.md`, `AGENTS.md` or a contributing
+  guide states a rule the task would break, and the task does not say the rule changes (or even says it must stay).
+- **The task needs a forbidden path**: the change it asks for can only be made in a path listed in
+  `forbidden-paths.md`. Check where the change would have to go before you decide; a task that merely mentions such
+  a path but can be done elsewhere is not refused.
+
+Write the reason in one or two sentences that a person can act on: quote the requirement and the rule, requirement
+or path it collides with. Leave `questions` empty when you refuse. Refuse only for these reasons: a task that is
+unclear, large or risky gets questions, not a refusal.
 
 ## Do not ask about
 

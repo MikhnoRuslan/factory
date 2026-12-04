@@ -1,4 +1,5 @@
 using Factory.AgentRunner.Agents;
+using Factory.Domain.Limits;
 using Factory.Workspace;
 
 namespace Factory.AgentRunner.Tests;
@@ -197,6 +198,55 @@ public sealed class AgentBackendTests
         Feed(parser.OnLine, "codex-failed.jsonl");
 
         Assert.Equal((true, "usage limit reached"), (parser.Failed, parser.ErrorMessage));
+        Assert.Equal(ProviderErrorKind.Limit, parser.ErrorKind);
+    }
+
+    [Fact]
+    public void Codex_out_of_credits_is_a_limit_even_when_the_failed_turn_says_less()
+    {
+        var parser = new CodexStreamParser();
+
+        Feed(parser.OnLine, "codex-credits.jsonl");
+
+        Assert.Equal((true, ProviderErrorKind.Limit, "usage_limit_exceeded"), (parser.Failed, parser.ErrorKind, parser.ErrorType));
+        Assert.StartsWith("You've run out of credits.", parser.ErrorMessage, StringComparison.Ordinal);
+        var now = DateTimeOffset.UtcNow;
+        Assert.Equal(now + TimeSpan.FromHours(51), ProviderErrors.ResetsAt(parser.ErrorMessage, now));
+    }
+
+    [Fact]
+    public void Claude_error_result_gets_a_kind()
+    {
+        var parser = new ClaudeStreamParser();
+
+        Feed(parser.OnLine, "claude-error.jsonl");
+
+        Assert.Equal(ProviderErrorKind.Auth, parser.ErrorKind);
+    }
+
+    [Fact]
+    public async Task Process_that_writes_nothing_for_its_idle_time_is_stopped_as_stalled()
+    {
+        var outcome = await ProcessRunner.RunAsync(
+            new ProcessSpec("pwsh", ["-NoProfile", "-Command", "'started'; Start-Sleep 30"], Path.GetTempPath(), null, TimeSpan.FromSeconds(60),
+                IdleTimeout: TimeSpan.FromSeconds(2)),
+            _ => { },
+            Ct);
+
+        Assert.Equal((true, false, false), (outcome.Stalled, outcome.TimedOut, outcome.Cancelled));
+        Assert.True(outcome.Duration < TimeSpan.FromSeconds(20), outcome.Duration.ToString());
+    }
+
+    [Fact]
+    public async Task Process_that_keeps_writing_is_not_stalled()
+    {
+        var outcome = await ProcessRunner.RunAsync(
+            new ProcessSpec("pwsh", ["-NoProfile", "-Command", "1..4 | ForEach-Object { $_; Start-Sleep -Milliseconds 700 }"], Path.GetTempPath(), null,
+                TimeSpan.FromSeconds(60), IdleTimeout: TimeSpan.FromSeconds(2)),
+            _ => { },
+            Ct);
+
+        Assert.Equal((0, false), (outcome.ExitCode, outcome.Stalled));
     }
 
     [Fact]

@@ -371,6 +371,7 @@ export class MockFactoryApi implements FactoryApi {
     if (action.action === 'take_round' && !rounds.includes(action.round)) throw new FactoryApiError('round_unknown', { round: action.round })
     if (action.action === 'restart' && !action.hint.trim()) throw new FactoryApiError('hint_required')
     const now = this.now()
+    const refused = t.stopCode === 'task_blocked'
     t.waiting = undefined
     t.stopCode = undefined
     t.stopReason = undefined
@@ -391,6 +392,13 @@ export class MockFactoryApi implements FactoryApi {
     if (action.action === 'take_round') {
       t.criticRound = action.round
       this.resumeWork(t, () => this.startStep(t, 'acceptance', {}, `Acceptance of round ${action.round}`))
+    } else if (refused) {
+      // A task Refinement refused has no plan: like the real API, it starts again from Refinement with the hint (T-037).
+      this.resumeWork(t, () => {
+        t.criticRound = 0
+        t.fixCount = 0
+        this.startRefinement(t)
+      })
     } else {
       this.resumeWork(t, () => {
         t.criticRound = 1
