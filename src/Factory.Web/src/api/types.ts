@@ -296,6 +296,22 @@ export interface CustomStep {
   /** Shown on hover; when empty the UI shows a generic text for custom steps. */
   description?: string
   enabled: boolean
+  /**
+   * Agent steps only (T-046): the profile paths (`skills/review`) of the project skills bound to the step, the same
+   * `skills[].steps` the Skills and files tab edits. Left out on a save, the bindings stay as they are.
+   */
+  skills?: string[]
+}
+
+/** A project skill a custom step can be bound to: stored by the factory or listed in the profile. */
+export interface SkillOption {
+  /** The profile's `skills[].path`, relative to `.factory/`. */
+  path: string
+  name: string
+  /** From the `SKILL.md` front matter, when the factory stores the skill. */
+  description?: string | null
+  /** Its front matter has `allowed-tools`, which Codex does not apply. */
+  allowedTools: boolean
 }
 
 export interface Profile {
@@ -309,6 +325,8 @@ export interface Profile {
   maxParallel: number
   memory: MemorySettings
   repoChange?: { detectedAt: number; diff: string }
+  /** Read-only: the skills a custom agent step can be bound to (T-046). */
+  skillOptions?: SkillOption[]
 }
 
 // ---------- project memory (ADR-0018) ----------

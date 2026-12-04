@@ -54,6 +54,22 @@ test('a custom step can be edited in place and moved to another stage', async ({
   await expect(production.getByText('api-contract-check', { exact: true })).toHaveCount(0)
 })
 
+test('a custom agent step chooses project skills, and a command step takes none', async ({ page }) => {
+  await page.goto('/projects/orders-api/settings')
+  const production = stage(page, 'Production')
+  await production.getByRole('button', { name: 'Edit' }).click()
+  const skills = production.getByRole('group', { name: 'Choose skills for api-contract-check' })
+  await skills.getByRole('checkbox', { name: 'coding-standard' }).check()
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('profile v2')).toBeVisible()
+  // The saved binding comes back from the API: the row lists the skill, the editor keeps it ticked.
+  await expect(production.getByLabel('Skills of api-contract-check', { exact: true })).toContainText('coding-standard')
+  await expect(skills.getByRole('checkbox', { name: 'coding-standard' })).toBeChecked()
+
+  await production.getByLabel('Type').selectOption('command')
+  await expect(skills).toHaveCount(0)
+})
+
 test('acceptance shows the gates of the diagram: tests can be disabled, security is mandatory', async ({ page }) => {
   await page.goto('/projects/orders-api/settings')
   const acceptance = stage(page, 'Acceptance')
