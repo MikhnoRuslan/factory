@@ -1,4 +1,5 @@
 using Factory.Domain.Pipeline;
+using Factory.Domain.Risk;
 
 namespace Factory.Domain;
 
@@ -89,6 +90,12 @@ public sealed record FactoryTask
     /// <summary>The stop message for logs; the UI renders <see cref="StopCode"/>.</summary>
     public string? StopReason { get; init; }
     public string? PrUrl { get; init; }
+
+    /// <summary>The highest risk level the task's change was assessed at (T-041); null before the first step that writes code.</summary>
+    public RiskLevel? RiskLevel { get; init; }
+
+    /// <summary>The assessment behind <see cref="RiskLevel"/>, as JSON (<see cref="RiskAssessment"/>).</summary>
+    public string? RiskJson { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
     public required DateTimeOffset UpdatedAt { get; init; }
     public DateTimeOffset? FinishedAt { get; init; }

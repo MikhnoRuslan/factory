@@ -12,7 +12,7 @@ public sealed record ProfileMigration(int From, string Description, Action<JsonO
 /// </summary>
 public sealed class ProfileFormat
 {
-    public const int LatestVersion = 4;
+    public const int LatestVersion = 5;
 
     private readonly Dictionary<int, ProfileMigration> _migrations;
 
@@ -46,6 +46,8 @@ public sealed class ProfileFormat
         // Nothing to rewrite: a document without release.branch gets the factory's default template.
         new ProfileMigration(2, "release.branch names the branch of a ticket task (T-047), feature/{key} by default", _ => { }),
         new ProfileMigration(3, "tasks.labels names the labels of Jira and GitHub Issues alike; tasks.github is gone", MoveLabels),
+        // Nothing to rewrite: a document without them gets the factory's defaults (T-041).
+        new ProfileMigration(4, "risk of a change: acceptance.change_size, acceptance.security.policies.risk, steps.critic.second_reviewer, steps.judge.skip_on_low_risk", _ => { }),
     ]);
 
     /// <summary>

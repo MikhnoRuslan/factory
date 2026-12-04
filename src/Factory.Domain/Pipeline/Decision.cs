@@ -1,7 +1,10 @@
+using Factory.Domain.Risk;
+
 namespace Factory.Domain.Pipeline;
 
-/// <summary>Routing state of a task; stored in the tasks table (critic_round, fix_count, in_fix).</summary>
-public sealed record RouteState(TaskSource Source, int CriticRound, int FixCount, bool InFix)
+/// <summary>Routing state of a task; stored in the tasks table (critic_round, fix_count, in_fix, risk_level).</summary>
+/// <param name="Risk">The risk of the task's change so far (T-041); null before the first step that writes code.</param>
+public sealed record RouteState(TaskSource Source, int CriticRound, int FixCount, bool InFix, RiskLevel? Risk = null)
 {
     public static RouteState New(TaskSource source) => new(source, 0, 0, false);
 }

@@ -1,9 +1,11 @@
+using System.Text.Json.Nodes;
 using Factory.Data;
 using Factory.Data.Migrations;
 using Factory.Data.Queue;
 using Factory.Domain;
 using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
+using Factory.Domain.Risk;
 using Factory.Scm.Publishing;
 using Factory.Testing;
 using Factory.Workspace;
@@ -22,7 +24,7 @@ public sealed class PublishRunnerTests(PostgresFixture postgres) : IAsyncLifetim
 {
     private const string ReleaseNotesAnswer = """
         {"title":"REF-1: Add order export","changes":{"new":["CSV export of orders"],"update":[],"fix":[],"remove":[],"refactor":[]},
-         "notes":[],"learnings":[],"memory_cited":[]}
+         "notes":[],"revert":[],"learnings":[],"memory_cited":[]}
         """;
 
     private static readonly Executor[] Agents = [Executor.Claude, Executor.Codex];
@@ -73,7 +75,7 @@ public sealed class PublishRunnerTests(PostgresFixture postgres) : IAsyncLifetim
         _steps = new StepWorkspaces(workspaces, _broker, _tasks, _projects);
         var gateway = new ScmGateway([_provider], workspaces, NullLogger<ScmGateway>.Instance);
         var options = new PublishOptions { Lease = queue.Lease, FactoryUrl = "http://localhost:5180" };
-        _runner = new PublishRunner(_steps, _broker, _tasks, _projects, new ProfileRepository(_db), _actions, _reports, gateway, options, NullLogger<PublishRunner>.Instance);
+        _runner = new PublishRunner(_steps, _broker, _tasks, _projects, new ProfileRepository(_db), _actions, _reports, gateway, options, NullLogger<PublishRunner>.Instance, workspaces);
         _watcher = new PullRequestWatcher(_tasks, _projects, gateway, options, new PublishWorkerOptions(), NullLogger<PullRequestWatcher>.Instance);
     }
 
@@ -125,6 +127,50 @@ public sealed class PublishRunnerTests(PostgresFixture postgres) : IAsyncLifetim
         Assert.Equal("REF-1: Add order export", commit!.Title);
         Assert.Contains("CSV export of orders", commit.Message, StringComparison.Ordinal);
         Assert.Equal(TaskOutcome.Merged, (await _tasks.GetAsync(id, Ct))!.Outcome);
+    }
+
+    [Fact]
+    public async Task High_risk_change_waits_for_a_person_under_auto_merge_and_its_pull_request_says_why()
+    {
+        var id = await TaskAtPublishAsync("auto_merge");
+        var risk = new RiskAssessment(RiskLevel.High, ChangeSize.Full, 12, 1,
+            [new RiskReason(RiskReasons.Migration, RiskLevel.High, "db/migrations/V3__orders.sql")]);
+        await using (var command = _db.CreateCommand("UPDATE tasks SET risk_level = 'high', risk = @risk::jsonb WHERE id = @id"))
+        {
+            command.Parameters.AddWithValue("risk", risk.ToJson());
+            command.Parameters.AddWithValue("id", id);
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        await RunPublishAsync();
+
+        Assert.Empty(_provider.Merges);
+        Assert.Equal(TaskOutcome.PrOpen, (await _tasks.GetAsync(id, Ct))!.Outcome);
+        var body = Assert.Single(_provider.Drafts).Body;
+        Assert.Contains("## Risk\n\n**High**", body, StringComparison.Ordinal);
+        Assert.Contains("A person merges this pull request", body, StringComparison.Ordinal);
+        Assert.Contains("`db/migrations/V3__orders.sql`", body, StringComparison.Ordinal);
+        Assert.Contains("## How to revert", body, StringComparison.Ordinal);
+        Assert.Contains("## Decisions", body, StringComparison.Ordinal);
+        var publish = (await _actions.ListStepRunsAsync(id, Ct)).Single(r => r.Step == StepRef.Publish);
+        Assert.Equal("high_risk", (string?)JsonNode.Parse(publish.ResultJson!)!["merge_held"]);
+    }
+
+    [Fact]
+    public async Task Security_finding_left_to_a_person_holds_the_merge_and_is_named_in_the_pull_request()
+    {
+        var id = await TaskAtPublishAsync("auto_merge", securityReview: """
+            {"findings":[{"severity":"medium","category":"authorization","text":"The rates endpoint is open without sign-in, as the task asks.",
+            "file":"src/Rates/RatesEndpoint.cs","line":14,"introduced":false,"needs_decision":true,"fix":"Add sign-in when the project has it."}],
+            "summary":"One finding left to a person."}
+            """);
+
+        await RunPublishAsync();
+
+        Assert.Empty(_provider.Merges);
+        var body = Assert.Single(_provider.Drafts).Body;
+        Assert.Contains("## Risk\n\n**High**", body, StringComparison.Ordinal);
+        Assert.Contains("- medium, authorization in `src/Rates/RatesEndpoint.cs:14`: The rates endpoint is open without sign-in", body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -193,7 +239,7 @@ public sealed class PublishRunnerTests(PostgresFixture postgres) : IAsyncLifetim
     }
 
     /// <summary>A task through its route up to Publish PR, with release notes and a passed acceptance report.</summary>
-    private async Task<long> TaskAtPublishAsync(string merge, bool changeAfterAcceptance = false)
+    private async Task<long> TaskAtPublishAsync(string merge, bool changeAfterAcceptance = false, string? securityReview = null)
     {
         var profile = ProfileLoader.FromYaml($"version: 1\nrelease:\n  merge: {merge}\n");
         var project = await _projects.AddAsync(
@@ -221,7 +267,7 @@ public sealed class PublishRunnerTests(PostgresFixture postgres) : IAsyncLifetim
                 await _workspaces.CommitAsync(workspace, "factory: custom step", Ct);
             }
 
-            var result = claim.Step == StepRef.ReleaseNotes ? ReleaseNotesAnswer : null;
+            var result = claim.Step == StepRef.ReleaseNotes ? ReleaseNotesAnswer : claim.Step == StepRef.SecurityReview ? securityReview : null;
             Assert.True(await _broker.CompleteAsync(claim, "w", RouteSimulator.Success(claim.Step), result, Ct));
         }
 

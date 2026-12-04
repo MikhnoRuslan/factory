@@ -22,7 +22,7 @@ public sealed class ProfileExportTests
     {
         var yaml = ProfileYaml.Write(Load(MiroExample).Document!, header: "Exported from Dark Factory");
 
-        Assert.StartsWith("# Exported from Dark Factory\nversion: 4\n\nproject:\n", yaml, StringComparison.Ordinal);
+        Assert.StartsWith("# Exported from Dark Factory\nversion: 5\n\nproject:\n", yaml, StringComparison.Ordinal);
         Assert.Contains("\n    mutation: {enabled: true, min_score: 50}\n", yaml, StringComparison.Ordinal);
         Assert.Contains("\n  sources: [manual, jira, github]\n", yaml, StringComparison.Ordinal);
         Assert.Contains("\ncustom_steps:\n- name: api-contract-check\n", yaml, StringComparison.Ordinal);

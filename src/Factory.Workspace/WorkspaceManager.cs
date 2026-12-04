@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Factory.Domain;
+using Factory.Domain.Risk;
 
 namespace Factory.Workspace;
 
@@ -549,6 +550,118 @@ public sealed partial class WorkspaceManager
             "diff", "--no-color", "--no-ext-diff", .. unified is { } lines ? new[] { $"-U{lines.ToString(CultureInfo.InvariantCulture)}" } : [],
             RequireCommit(from), to is null ? "HEAD" : RequireCommit(to), "--", ".", $":(exclude){RunFolder}",
         ], cancellationToken);
+
+    /// <summary>
+    /// The change between two commits as a patch without the files in <paramref name="exclude"/> (repository paths,
+    /// taken literally): the diff the critic and the judge read without lock or generated files (T-041).
+    /// </summary>
+    public Task<string> DiffWithoutAsync(TaskWorkspace workspace, string from, string? to, IReadOnlyCollection<string> exclude, CancellationToken cancellationToken = default) =>
+        _git.RunAsync(workspace.Path,
+        [
+            "diff", "--no-color", "--no-ext-diff", RequireCommit(from), to is null ? "HEAD" : RequireCommit(to), "--", ".", $":(exclude){RunFolder}",
+            .. exclude.Select(path => $":(exclude,literal){path}"),
+        ], cancellationToken);
+
+    /// <summary>
+    /// The files changed between <paramref name="from"/> and <paramref name="to"/> (null: HEAD) with their changed
+    /// lines and kind of change, renames detected; each file is marked generated when its first lines say so (read at
+    /// <paramref name="to"/>). What the risk of a change is assessed from (T-041).
+    /// </summary>
+    public async Task<IReadOnlyList<ChangedFile>> ChangedFileStatsAsync(
+        TaskWorkspace workspace, string from, string? to = null, CancellationToken cancellationToken = default)
+    {
+        var target = to is null ? "HEAD" : RequireCommit(to);
+        string[] range = [RequireCommit(from), target, "--", ".", $":(exclude){RunFolder}"];
+        var statuses = Paths(await _git.RunAsync(workspace.Path, ["-c", "core.quotePath=false", "diff", "--name-status", "-z", "-M", .. range], cancellationToken));
+        var numbers = Paths(await _git.RunAsync(workspace.Path, ["-c", "core.quotePath=false", "diff", "--numstat", "-z", "-M", .. range], cancellationToken));
+        var lines = ParseNumstat(numbers);
+
+        var files = new List<ChangedFile>();
+        for (var i = 0; i < statuses.Length;)
+        {
+            // A rename or copy gives its old and new path; other changes one path.
+            var status = statuses[i];
+            var width = status.StartsWith('R') || status.StartsWith('C') ? 3 : 2;
+            if (i + width > statuses.Length)
+            {
+                break;
+            }
+
+            var path = statuses[i + width - 1];
+            var oldPath = width == 3 ? statuses[i + 1] : null;
+            i += width;
+            var kind = status[0] switch
+            {
+                'A' or 'C' => DiffChangeKind.Added,
+                'D' => DiffChangeKind.Deleted,
+                'R' => DiffChangeKind.Renamed,
+                _ => DiffChangeKind.Modified,
+            };
+            var (added, deleted) = lines.GetValueOrDefault(path);
+            var generated = kind != DiffChangeKind.Deleted && await IsGeneratedAsync(workspace, to, path, cancellationToken);
+            files.Add(new ChangedFile(path, kind, added, deleted, generated, kind == DiffChangeKind.Renamed ? oldPath : null));
+        }
+
+        return files;
+    }
+
+    /// <summary>Lines added and deleted per path from <c>git diff --numstat -z</c>; binary files count none.</summary>
+    internal static Dictionary<string, (int Added, int Deleted)> ParseNumstat(string[] fields)
+    {
+        var result = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
+        for (var i = 0; i < fields.Length; i++)
+        {
+            // A path may hold tabs itself (-z does not quote it): only the first two tabs split.
+            var parts = fields[i].Split('\t', 3);
+            if (parts.Length < 3)
+            {
+                continue;
+            }
+
+            var added = int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var a) ? a : 0;
+            var deleted = int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var d) ? d : 0;
+
+            // A rename leaves the path empty and gives the old and the new path as the next two fields.
+            string path;
+            if (parts[2].Length == 0 && i + 2 < fields.Length)
+            {
+                path = fields[i + 2];
+                i += 2;
+            }
+            else
+            {
+                path = parts[2];
+            }
+
+            result[path] = (added, deleted);
+        }
+
+        return result;
+    }
+
+    private async Task<bool> IsGeneratedAsync(TaskWorkspace workspace, string? commit, string path, CancellationToken cancellationToken)
+    {
+        if (commit is null)
+        {
+            var file = Path.Combine(workspace.Path, path.Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(file) || File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint))
+            {
+                return false;
+            }
+
+            using var reader = new StreamReader(file);
+            var first = new List<string>();
+            while (first.Count < DiffNoise.MarkerLines && await reader.ReadLineAsync(cancellationToken) is { } line)
+            {
+                first.Add(line);
+            }
+
+            return DiffNoise.IsGenerated(first);
+        }
+
+        var text = path.StartsWith('-') || path.Contains(':', StringComparison.Ordinal) ? null : await ReadAtAsync(workspace, commit, path, cancellationToken);
+        return text is not null && DiffNoise.IsGenerated(text.Split('\n', DiffNoise.MarkerLines + 1).Take(DiffNoise.MarkerLines));
+    }
 
     /// <summary>The files git tracks in the worktree, as repository paths with forward slashes.</summary>
     public async Task<IReadOnlyList<string>> ListFilesAsync(TaskWorkspace workspace, CancellationToken cancellationToken = default) =>

@@ -137,10 +137,30 @@
             "model": { "$ref": "#/$defs/model" },
             "effort": { "$ref": "#/$defs/effort" },
             "timeout": { "$ref": "#/$defs/duration" },
-            "max_rounds": { "description": "Critic rounds before the judge, 1-5 (ADR-0008).", "type": "integer" }
+            "max_rounds": { "description": "Critic rounds before the judge, 1-5 (ADR-0008).", "type": "integer" },
+            "second_reviewer": {
+              "description": "A second, independent reviewer on another model for high-risk changes; a blocking remark of either rejects the round (T-041).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "model": { "$ref": "#/$defs/model" },
+                "effort": { "$ref": "#/$defs/effort" }
+              }
+            }
           }
         },
-        "judge": { "$ref": "#/$defs/agentStep" },
+        "judge": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "model": { "$ref": "#/$defs/model" },
+            "effort": { "$ref": "#/$defs/effort" },
+            "timeout": { "$ref": "#/$defs/duration" },
+            "skip_on_low_risk": { "description": "A low-risk change whose last round was rejected stops for a human without the judge (T-041).", "type": "boolean" }
+          }
+        },
         "acceptance": { "$ref": "#/$defs/switch" },
         "release_notes": {
           "description": "Commit message and pull request text before Publish PR; runs with Publish PR, no switch of its own (ADR-0014).",
@@ -166,6 +186,16 @@
           "additionalProperties": false,
           "properties": {
             "blocking": { "description": "Fail acceptance when none fails on the base commit; off: only reported.", "type": "boolean" }
+          }
+        },
+        "change_size": {
+          "description": "Size tiers of a change (T-041): trivial, lite (up to lite_lines and lite_files), full above; a full change is at least medium risk.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trivial_lines": { "description": "Changed lines of a trivial change, 0-1000.", "type": "integer" },
+            "lite_lines": { "description": "Changed lines of a lite change, 1-10000.", "type": "integer" },
+            "lite_files": { "description": "Changed files of a lite change, 1-1000.", "type": "integer" }
           }
         },
         "tests": {
@@ -234,7 +264,13 @@
               "properties": {
                 "enabled": { "type": "boolean" },
                 "forbidden_paths": { "type": "array", "items": { "$ref": "#/$defs/text" } },
-                "allowed_licenses": { "type": "array", "items": { "$ref": "#/$defs/text" } }
+                "allowed_licenses": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+                "risk": {
+                  "description": "The project's risk rules (T-041): a glob to the level a change under it gets at least; added to the factory's rules.",
+                  "type": "object",
+                  "propertyNames": { "minLength": 1 },
+                  "additionalProperties": { "enum": ["low", "medium", "high"] }
+                }
               }
             }
           }

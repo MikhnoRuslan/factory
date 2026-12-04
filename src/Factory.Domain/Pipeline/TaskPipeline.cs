@@ -1,3 +1,5 @@
+using Factory.Domain.Risk;
+
 namespace Factory.Domain.Pipeline;
 
 /// <summary>
@@ -235,10 +237,17 @@ public sealed class TaskPipeline
             return new Decision.RunNext(StepRef.Implement, state with { CriticRound = state.CriticRound + 1 });
         }
 
-        return _options.Judge
+        return JudgeFor(state)
             ? new Decision.RunNext(StepRef.Judge, state)
             : new Decision.Stopped(new StopReason(StopCode.CriticRejected, $"critic rejected {_options.MaxRounds} rounds"), state);
     }
+
+    /// <summary>
+    /// Whether the judge picks a round after the last rejection: it is on, and the change is not a low-risk one the
+    /// profile lets go without it (T-041). A change not assessed yet counts as not low.
+    /// </summary>
+    private bool JudgeFor(RouteState state) =>
+        _options.Judge && !(_options.SkipJudgeOnLowRisk && state.Risk == RiskLevel.Low);
 
     private Decision DecideCustom(StepRef completed, StepVerdict verdict, RouteState state)
     {

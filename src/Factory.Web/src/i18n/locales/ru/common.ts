@@ -206,6 +206,7 @@ export const common: Messages<typeof en> = {
     range: 'должно быть от {{min}} до {{max}}',
     fundamental_step: '{{step}} — фундаментальный шаг, выключить нельзя',
     reviewer_login: '«{{login}}»: логин из латинских букв, цифр, «_», «.», «-»',
+    same_model: 'второму ревьюеру нужна другая модель, не как у критика ({{model}})',
     branch_template_key: 'в шаблоне нужен {key}: ключ тикета или номер issue',
     branch_template_invalid: '«{{template}}» не даёт допустимого имени ветки',
     label_invalid: '«{{label}}»: одна метка до 50 символов, без пробелов и запятых',

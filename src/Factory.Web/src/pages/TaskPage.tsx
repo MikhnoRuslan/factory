@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import { useApi, useQuery } from '../api/context'
 import { useTaskLogs } from '../hooks/useTaskLogs'
-import type { AcceptanceReport, GateKind, Task } from '../api/types'
+import type { AcceptanceReport, GateKind, RiskLevel, Task, TaskRisk } from '../api/types'
 import { StopReason, WaitingPanel } from '../components/HumanActions'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { LogView } from '../components/LogView'
@@ -11,7 +11,7 @@ import { useToast } from '../components/toast-context'
 import { Chip, ErrorBox, ExecutorChip, Loading, StatusIcon, StepIcon } from '../components/ui'
 import { formatAgoPhrase, formatDuration, formatTokens } from '../domain/format'
 import { statusLabel, stepDetail, waitingLabel, isFinished, tokensBy, totalTokens, stepName, stepDescription, taskKey } from '../domain/task'
-import { TipRow } from '../components/Tooltip'
+import { Hint, TipRow } from '../components/Tooltip'
 import i18n, { errorText } from '../i18n'
 import { useNow } from '../hooks/useNow'
 import { TaskMemoryCard } from '../components/TaskMemoryCard'
@@ -122,6 +122,7 @@ export function TaskPage() {
               <Row label={t('task.project')}>{project ? <Link to={`/projects/${project.id}`}>{project.name}</Link> : task.projectId}</Row>
               <Row label={t('task.source')}>{t(`source.${task.source}`)}</Row>
               {task.branch && <Row label={t('task.branch')}><span className="mono">{task.branch}</span></Row>}
+              {task.risk && <Row label={t('task.risk.label')}><Chip tone={riskTone[task.risk.level]}>{t(`task.risk.levels.${task.risk.level}`)}</Chip></Row>}
               <Row label={t('task.created')}>{formatAgoPhrase(task.createdAt, now)}</Row>
               <Row label={t('task.criticRound')}>{task.criticRound > 0 ? (limits ? t('task.nOfMax', { n: task.criticRound, max: limits.maxRounds }) : task.criticRound) : '—'}</Row>
               <Row label={t('task.fixes')}>{task.fixCount > 0 ? (limits ? t('task.nOfMax', { n: task.fixCount, max: limits.maxFixes }) : task.fixCount) : '—'}</Row>
@@ -130,6 +131,7 @@ export function TaskPage() {
               <Row label="· Codex"><span className="mono">{formatTokens(tokensBy(task, 'codex'))}</span></Row>
             </div>
           </div>
+          {task.risk && <RiskCard risk={task.risk} />}
           <RoundsCard task={task} />
           <TaskMemoryCard task={task} />
           <div className="card">
@@ -144,6 +146,46 @@ export function TaskPage() {
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return <div className="row"><span className="faint" style={{ width: 110 }}>{label}</span><span>{children}</span></div>
+}
+
+const riskTone: Record<RiskLevel, 'done' | 'human' | 'failed'> = { low: 'done', medium: 'human', high: 'failed' }
+
+/** Paths named per reason at most; the rest are counted. */
+const PATHS_PER_REASON = 3
+
+/** The risk of the change (T-041): level, size and what set it, grouped by reason. */
+function RiskCard({ risk }: { risk: TaskRisk }) {
+  const { t } = useTranslation()
+  const groups = new Map<string, { code: TaskRisk['reasons'][number]['code']; rule?: string | null; paths: string[] }>()
+  for (const r of risk.reasons) {
+    const key = `${r.code}|${r.rule ?? ''}`
+    const group = groups.get(key) ?? { code: r.code, rule: r.rule, paths: [] }
+    if (r.path && !group.paths.includes(r.path)) group.paths.push(r.path)
+    groups.set(key, group)
+  }
+  return (
+    <div className="card">
+      <div className="card-head">
+        <Hint text={t('task.risk.hint')}><span>{t('task.risk.title')}</span></Hint>
+        <span className="spacer"><Chip tone={riskTone[risk.level]}>{t(`task.risk.levels.${risk.level}`)}</Chip></span>
+      </div>
+      <div className="card-body stack" style={{ gap: 6 }}>
+        <div className="muted">{t('task.risk.size', { size: t(`task.risk.sizes.${risk.size}`), lines: risk.lines, files: risk.files })}</div>
+        <div className="muted">{t(`task.risk.${risk.level}`)}</div>
+        {groups.size === 0 && <div className="faint">{t('task.risk.none')}</div>}
+        {[...groups.values()].map((g) => (
+          <div key={`${g.code}|${g.rule ?? ''}`} style={{ fontSize: 12 }}>
+            <div>{t(`task.risk.reasons.${g.code}`, { rule: g.rule ?? '' })}</div>
+            {g.paths.length > 0 && (
+              <div className="mono faint" style={{ overflowWrap: 'anywhere' }}>
+                {g.paths.slice(0, PATHS_PER_REASON).join(', ')}{g.paths.length > PATHS_PER_REASON ? ` +${g.paths.length - PATHS_PER_REASON}` : ''}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 function RoundsCard({ task }: { task: Task }) {
@@ -188,7 +230,7 @@ function FindingList({ report }: { report: AcceptanceReport }) {
   const findings = report.gates.flatMap((g) => (g.findings ?? []).map((f) => ({ gate: g.name, ...f })))
   if (findings.length === 0) return null
   const order = { critical: 0, high: 1, medium: 2, low: 3 } as const
-  findings.sort((a, b) => Number(b.blocking) - Number(a.blocking) || order[a.severity] - order[b.severity])
+  findings.sort((a, b) => Number(b.blocking) - Number(a.blocking) || Number(b.needsDecision ?? false) - Number(a.needsDecision ?? false) || order[a.severity] - order[b.severity])
   const tone = { critical: 'failed', high: 'failed', medium: 'human', low: 'neutral' } as const
   return (
     <div className="card-body">
@@ -197,6 +239,7 @@ function FindingList({ report }: { report: AcceptanceReport }) {
         <div key={i} className="row" style={{ fontSize: 12, gap: 8, alignItems: 'baseline' }}>
           <Chip tone={tone[f.severity]}>{f.severity}</Chip>
           {f.blocking && <Chip tone="failed">{t('task.acceptance.blocking')}</Chip>}
+          {f.needsDecision && <Hint text={t('task.acceptance.needsDecisionHint')}><Chip tone="human">{t('task.acceptance.needsDecision')}</Chip></Hint>}
           {f.known && <span className="faint">{t('task.acceptance.known')}</span>}
           <span className="muted" style={{ whiteSpace: 'nowrap' }}>{f.gate}</span>
           <span className="mono faint">{f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : (f.package ?? '')}</span>

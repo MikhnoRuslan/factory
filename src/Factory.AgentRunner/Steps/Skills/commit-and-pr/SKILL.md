@@ -42,11 +42,26 @@ Only when a reviewer or another team must know something the diff does not show:
 contract other code depends on, a migration to run, a feature flag, a known limitation, behaviour that differs between
 environments. One short item each. No notes is the normal case.
 
+## How to revert (`revert`)
+
+The factory always tells the reviewer to revert the merge commit; `revert` lists only what that does not undo, one
+short step each, so a person can roll the change back without reading the code:
+
+- a schema migration or data script that already ran: how to undo it (a down migration, the SQL to run, or "restore
+  from backup" when it cannot be undone);
+- deleted files whose data or state went with them: what to restore and from where;
+- settings, feature flags or environment variables someone must change back.
+
+Leave it empty when reverting the commit is enough, which is the normal case. Never claim a migration is reversible
+without checking the migration itself. The risk reasons in `risk.json` (when there) name the migrations and deleted
+files the factory found: each of them needs a step or a reason why none is needed.
+
 ## Never
 
 - Secrets, tokens, internal hostnames, personal data.
 - Claims the diff does not support ("improves performance") or praise ("clean", "robust").
-- The acceptance results, the checklist or links: the factory adds those sections itself.
+- The acceptance results, the risk, the testing, the decisions, the checklist or links: the factory adds those
+  sections itself.
 
 When the project's own skill for commit or pull request text is among the skills of this step, follow it where it
 differs from this one.

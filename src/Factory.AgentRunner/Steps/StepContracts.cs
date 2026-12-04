@@ -12,6 +12,7 @@ using Factory.Domain;
 using Factory.Domain.Memory;
 using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
+using Factory.Domain.Risk;
 using Factory.Workspace;
 
 namespace Factory.AgentRunner.Steps;
@@ -154,6 +155,112 @@ public sealed partial class StepContracts(
                 && !(r.TryGetProperty("pre_existing", out var old) && old.ValueKind == JsonValueKind.True))
             : 0;
 
+    /// <summary>
+    /// The risk reasons of a security review's findings left to a person (<c>needs_decision</c>, T-037): such a change
+    /// is high risk, so a human merges it (T-041).
+    /// </summary>
+    public static IReadOnlyList<RiskReason> DecisionReasons(JsonObject result) => DecisionFinding.Reasons(DecisionFinding.Of(result));
+
+    /// <summary>What the second reviewer of a high-risk change is told besides the critic's prompt (T-041).</summary>
+    public const string SecondReviewerNote =
+        """
+
+
+        ## Second reviewer
+
+        This change is high risk: you are one of two independent reviewers, each on another model, and a blocking remark
+        of either rejects the round. Review it on your own. Start the ids of your new remarks with `b` (`b1-1`); a remark
+        repeated from an earlier review keeps its id.
+        """;
+
+    /// <summary>
+    /// The review of a high-risk change from its two reviewers (T-041): their remarks side by side, each marked with
+    /// its reviewer, and one report per earlier remark. The round is rejected when either reviewer has a blocking remark
+    /// (high, about this change), whatever its own verdict said, and accepted otherwise. A remark both repeat from an
+    /// earlier review stays one remark under its id (the higher severity); a new id the second shares with the first
+    /// gets a suffix, so replies stay unambiguous.
+    /// </summary>
+    public static JsonObject MergeReviews(JsonElement first, string firstModel, JsonElement second, string secondModel)
+    {
+        var a = JsonNode.Parse(first.GetRawText())!.AsObject();
+        var b = JsonNode.Parse(second.GetRawText())!.AsObject();
+        static IEnumerable<JsonObject> Items(JsonObject review, string key) => (review[key] as JsonArray ?? []).OfType<JsonObject>();
+
+        var earlier = Items(a, "previous_remarks").Concat(Items(b, "previous_remarks"))
+            .Select(r => Str(r["id"])).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var remarks = new JsonArray();
+        var byId = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var (review, model) in new[] { (a, firstModel), (b, secondModel) })
+        {
+            foreach (var item in Items(review, "remarks"))
+            {
+                var copy = (JsonObject)item.DeepClone();
+                copy["reviewer"] = model;
+                if (Str(copy["id"]) is { } id && byId.TryGetValue(id, out var taken))
+                {
+                    if (earlier.Contains(id))
+                    {
+                        // Both repeat the same earlier remark: one remark, at the severity of the stricter reviewer.
+                        if (Rank(Str(copy["severity"])) > Rank(Str(taken["severity"])))
+                        {
+                            taken["severity"] = Str(copy["severity"]);
+                        }
+
+                        taken["reviewer"] = $"{Str(taken["reviewer"])}, {model}";
+                        continue;
+                    }
+
+                    var unique = id;
+                    for (var n = 2; byId.ContainsKey(unique); n++)
+                    {
+                        unique = string.Create(CultureInfo.InvariantCulture, $"{id}-{n}");
+                    }
+
+                    copy["id"] = unique;
+                }
+
+                if (Str(copy["id"]) is { } key)
+                {
+                    byId[key] = copy;
+                }
+
+                remarks.Add(copy);
+            }
+        }
+
+        // One report per earlier remark: open when either reviewer still sees it, else fixed, else withdrawn.
+        var previous = new JsonArray();
+        foreach (var group in Items(a, "previous_remarks").Select(r => (r, firstModel)).Concat(Items(b, "previous_remarks").Select(r => (r, secondModel)))
+            .GroupBy(x => Str(x.r["id"]) ?? "", StringComparer.Ordinal))
+        {
+            var chosen = group.OrderBy(x => Str(x.r["status"]) switch { "open" => 0, "fixed" => 1, _ => 2 }).First();
+            var copy = (JsonObject)chosen.r.DeepClone();
+            copy["reviewer"] = string.Join(", ", group.Select(x => x.Item2).Distinct(StringComparer.Ordinal));
+            copy["note"] = string.Join(" ", group.Select(x => Str(x.r["note"])).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.Ordinal));
+            previous.Add(copy);
+        }
+
+        var verdicts = new[] { Str(a["verdict"]), Str(b["verdict"]) };
+        var blocking = BlockingRemarks(first) > 0 || BlockingRemarks(second) > 0;
+        var learnings = new JsonArray([.. (a["learnings"] as JsonArray ?? []).Concat(b["learnings"] as JsonArray ?? []).Select(l => l?.DeepClone())]);
+        var cited = new JsonArray([.. (a["memory_cited"] as JsonArray ?? []).Concat(b["memory_cited"] as JsonArray ?? [])
+            .Select(Str).OfType<string>().Distinct(StringComparer.Ordinal).Select(c => (JsonNode)c)]);
+        return new JsonObject
+        {
+            ["verdict"] = blocking ? "reject" : "accept",
+            ["summary"] = $"{Str(a["summary"])}\n\nSecond reviewer ({secondModel}): {Str(b["summary"])}",
+            ["remarks"] = remarks,
+            ["previous_remarks"] = previous,
+            ["learnings"] = learnings,
+            ["memory_cited"] = cited,
+            ["reviewers"] = new JsonArray(
+                new JsonObject { ["model"] = firstModel, ["verdict"] = verdicts[0], ["summary"] = Str(a["summary"]) },
+                new JsonObject { ["model"] = secondModel, ["verdict"] = verdicts[1], ["summary"] = Str(b["summary"]) }),
+        };
+    }
+
+    private static int Rank(string? severity) => severity switch { "high" => 2, "medium" => 1, _ => 0 };
+
     private static bool IsBlocking(StepContext context, JsonNode? finding)
     {
         var blockOn = context.Profile.Acceptance.Security.SecurityReview.BlockOn is { Count: > 0 } chosen ? chosen : DefaultBlockOn;
@@ -248,7 +355,8 @@ public sealed partial class StepContracts(
 
             case StepKind.Critic:
                 AddPlan(files, plan);
-                await AddDiffAsync(files, context, cancellationToken);
+                files.Add(new("diff.patch", await ReviewDiffAsync(context, context.Workspace.BaseCommit, null, cancellationToken),
+                    "the change against the task's base commit (lock, minified and generated files left out)"));
                 if (done.LastOrDefault(r => r.Step == StepRef.WriteTests && r.Round == context.Claim.Round) is { } tests
                     && JsonNode.Parse(tests.ResultJson!)?["tests"] is { } list)
                 {
@@ -280,6 +388,10 @@ public sealed partial class StepContracts(
                 AddPlan(files, plan);
                 await AddDiffAsync(files, context, cancellationToken);
                 files.Add(new("release.json", ReleaseKey(context.Task).ToJsonString(Indented), "the task's source and the key its title carries"));
+                if (context.Task.RiskJson is { } risk)
+                {
+                    files.Add(new("risk.json", Pretty(risk), "the factory's assessment of the change's risk: level, size and the paths that set it"));
+                }
                 break;
 
             case StepKind.Custom:
@@ -865,7 +977,7 @@ public sealed partial class StepContracts(
             .LastOrDefault(c => c is not null);
         if (seen is not null)
         {
-            files.Add(new("round-delta.patch", await git.DiffAsync(context.Workspace, seen, cancellationToken: cancellationToken),
+            files.Add(new("round-delta.patch", await ReviewDiffAsync(context, seen, null, cancellationToken),
                 "what changed since your last review: check it first, and whether it closes your remarks"));
         }
 
@@ -907,6 +1019,20 @@ public sealed partial class StepContracts(
         }
     }
 
+    /// <summary>
+    /// The diff the critic and the judge read (T-041): without lock files, minified files, source maps and generated
+    /// files, which are long and say nothing a reviewer can judge; a note at the top names what was left out.
+    /// Migrations always stay, generated or not.
+    /// </summary>
+    private async Task<string> ReviewDiffAsync(StepContext context, string from, string? to, CancellationToken cancellationToken)
+    {
+        var changed = await git.ChangedFileStatsAsync(context.Workspace, from, to, cancellationToken);
+        var excluded = changed.Select(f => (f.Path, Reason: DiffNoise.Of(f))).Where(e => e.Reason is not null).Select(e => (e.Path, e.Reason!)).ToList();
+        return excluded.Count == 0
+            ? await git.DiffAsync(context.Workspace, from, to, cancellationToken: cancellationToken)
+            : DiffNoise.Note(excluded) + await git.DiffWithoutAsync(context.Workspace, from, to, [.. excluded.Select(e => e.Path)], cancellationToken);
+    }
+
     private async Task AddDiffAsync(List<ContextFile> files, StepContext context, CancellationToken cancellationToken) =>
         files.Add(new("diff.patch", await git.DiffAsync(context.Workspace, context.Workspace.BaseCommit, cancellationToken: cancellationToken),
             "the change against the task's base commit"));
@@ -941,7 +1067,7 @@ public sealed partial class StepContracts(
             }
 
             var label = round.ToString(CultureInfo.InvariantCulture);
-            files.Add(new($"rounds/round-{label}.patch", await git.DiffAsync(context.Workspace, context.Workspace.BaseCommit, commit, cancellationToken),
+            files.Add(new($"rounds/round-{label}.patch", await ReviewDiffAsync(context, context.Workspace.BaseCommit, commit, cancellationToken),
                 $"the change after round {label}"));
             if (done.LastOrDefault(r => r.Step == StepRef.Critic && r.Round == round) is { } review)
             {

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Factory.Domain;
+using Factory.Domain.Risk;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -20,7 +21,7 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         id, project_id, source, external_ref, title, description, status, next_step, waiting_kind, waiting::text,
         waiting_since, pause_requested, critic_round, fix_count, in_fix, profile_version, branch, base_commit,
         outcome, stop_reason, pr_url, created_at, updated_at, finished_at, stop_code, chosen_round, reset_to,
-        branch_request, pushed_commit
+        branch_request, pushed_commit, risk_level, risk::text
         """;
 
     /// <summary>
@@ -153,6 +154,43 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         command.Parameters.AddWithValue("project", projectId);
         command.Parameters.AddWithValue("branch", branch);
         return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    /// <summary>
+    /// Records a risk assessment of the task's change (T-041) in the transaction of the step that made it, before the
+    /// route decides: <paramref name="update"/> turns the stored assessment (null at first) into the new one. A level
+    /// that changes is written to the journal.
+    /// </summary>
+    public static async Task SaveRiskAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, long taskId, long? stepRunId,
+        Func<RiskAssessment?, RiskAssessment> update, CancellationToken cancellationToken)
+    {
+        string? stored;
+        await using (var read = new NpgsqlCommand("SELECT risk::text FROM tasks WHERE id = @id FOR UPDATE", connection, transaction))
+        {
+            read.Parameters.AddWithValue("id", taskId);
+            stored = await read.ExecuteScalarAsync(cancellationToken) as string;
+        }
+
+        var earlier = RiskAssessment.FromJson(stored);
+        var next = update(earlier);
+        await using (var write = new NpgsqlCommand("UPDATE tasks SET risk_level = @level, risk = @risk WHERE id = @id", connection, transaction))
+        {
+            write.Parameters.AddWithValue("id", taskId);
+            write.Parameters.AddWithValue("level", DbValues.RiskLevel.ToDb(next.Level));
+            write.Parameters.Add(new NpgsqlParameter("risk", NpgsqlDbType.Jsonb) { Value = next.ToJson() });
+            await write.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (earlier?.Level != next.Level)
+        {
+            await InsertEventAsync(connection, transaction, taskId, "risk_assessed", EventActor.Worker, stepRunId, new JsonObject
+            {
+                ["level"] = DbValues.RiskLevel.ToDb(next.Level),
+                ["size"] = RiskAssessment.ToKey(next.Size),
+                ["reasons"] = new JsonArray([.. next.Reasons.Select(r => r.Code).Distinct(StringComparer.Ordinal).Select(c => (JsonNode)c)]),
+            }.ToJsonString(), cancellationToken);
+        }
     }
 
     /// <summary>Records the commit the factory pushed to the task branch; the next push expects the remote to have it.</summary>
@@ -454,5 +492,7 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         ResetTo = reader.IsDBNull(26) ? null : reader.GetString(26),
         BranchRequest = reader.IsDBNull(27) ? null : reader.GetString(27),
         PushedCommit = reader.IsDBNull(28) ? null : reader.GetString(28),
+        RiskLevel = reader.IsDBNull(29) ? null : DbValues.RiskLevel.FromDb(reader.GetString(29)),
+        RiskJson = reader.IsDBNull(30) ? null : reader.GetString(30),
     };
 }

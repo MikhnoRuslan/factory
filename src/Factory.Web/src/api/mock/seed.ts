@@ -148,17 +148,26 @@ export function seed(now: number) {
     {
       id: 'GH-311', title: 'Pagination in the invoice list', description: 'Add paging to GET /invoices: page and pageSize parameters, total count in a header.',
       projectId: 'billing-service', source: 'github', status: 'running', createdAt: ago(55), updatedAt: ago(1), criticRound: 2, fixCount: 0,
+      risk: { level: 'high', size: 'full', lines: 96, files: 4, reasons: [
+        { code: 'money', level: 'high', path: 'src/Invoices/InvoiceQuery.cs' },
+        { code: 'public_api', level: 'medium', path: 'src/Invoices/InvoicesController.cs' },
+      ] },
       steps: [refine(55), plan(52), implement(1, 'done', 46, 140_000), writeTests(1, 39), critic(1, 'done', 35, 'reject · 3 comments'),
         implement(2, 'running', 4.4, 123_000)],
     },
     {
       id: 'M-55', title: 'Email validation at sign-up', description: 'Check the email format and block disposable domains. Return 400 with a clear message.',
       projectId: 'orders-api', source: 'manual', status: 'running', createdAt: ago(40), updatedAt: ago(1), criticRound: 1, fixCount: 0,
+      risk: { level: 'low', size: 'lite', lines: 58, files: 3, reasons: [] },
       steps: [refine(40), plan(37), approve(32), implement(1, 'done', 28, 88_000), writeTests(1, 21), critic(1, 'running', 1, undefined, 9_000)],
     },
     {
       id: 'GH-298', title: 'Cache the currency reference data', description: 'Cache the currency reference data for 10 minutes, invalidated by the update event.',
       projectId: 'orders-api', source: 'github', status: 'running', createdAt: ago(90), updatedAt: ago(2), criticRound: 1, fixCount: 1,
+      risk: { level: 'high', size: 'full', lines: 84, files: 4, reasons: [
+        { code: 'security_decision', level: 'high', path: 'src/Currencies/RatesEndpoint.cs', rule: 'access_control' },
+        { code: 'config', level: 'medium', path: 'src/Api/appsettings.json' },
+      ] },
       steps: [refine(90), plan(86), implement(1, 'done', 80, 160_000), writeTests(1, 72), critic(1, 'done', 68, 'accept'),
         acceptance('failed', 63, 'mutation 41% < 50%'), implement(1, 'done', 45, 74_000, 1), critic(1, 'done', 37, 'accept', 31_000, 1),
         acceptance('running', 19, undefined, 1)],
@@ -258,6 +267,7 @@ export function seed(now: number) {
     {
       id: 'GH-301', title: 'Log the correlation id', description: 'Pass X-Correlation-Id into every log entry of a request.',
       projectId: 'orders-api', source: 'github', status: 'done', outcome: 'merged', createdAt: ago(200), updatedAt: ago(14), criticRound: 1, fixCount: 0, prUrl: 'https://example.com/pull/1',
+      risk: { level: 'low', size: 'trivial', lines: 9, files: 2, reasons: [] },
       steps: [refine(200), plan(196), implement(1, 'done', 190, 70_000), writeTests(1, 182), critic(1, 'done', 178, 'accept'), acceptance('done', 176, 'all gates green'), publish(15, 'PR #412, merged')],
     },
     {
@@ -362,8 +372,9 @@ export function seed(now: number) {
         { kind: 'secrets', name: 'Secrets', group: 'security', status: 'pass', durationSec: 3, detail: '0 findings' },
         { kind: 'sca', name: 'Dependency scan (SCA)', group: 'security', status: 'pass', durationSec: 22, detail: '0 vulnerable packages' },
         {
-          kind: 'security_review', name: 'Security review', group: 'security', status: 'pass', durationSec: 75, detail: '1 low, nothing blocking',
+          kind: 'security_review', name: 'Security review', group: 'security', status: 'pass', durationSec: 75, detail: '1 low, 1 left to a person, nothing blocking',
           findings: [
+            { rule: 'access_control', severity: 'medium', message: 'The rates endpoint is open without sign-in, as the task asks; the project has no authorization at all.', file: 'src/Currencies/RatesEndpoint.cs', line: 14, blocking: false, known: true, needsDecision: true },
             { rule: 'sensitive_data', severity: 'low', message: 'The cache key with the account id is written to the debug log.', file: 'src/Currencies/CurrencyCache.cs', line: 52, blocking: false, known: false },
           ],
         },
