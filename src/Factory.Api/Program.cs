@@ -3,6 +3,7 @@ using Factory.AgentRunner.Memory;
 using Factory.Api.Api;
 using Factory.Api.Startup;
 using Factory.Data;
+using Factory.Notifications;
 using Factory.Orchestrator;
 using Factory.Scm;
 using Factory.Scm.Intake;
@@ -112,6 +113,18 @@ builder.Services.AddFactoryGitHubIntake(new GitHubIntakeOptions
 {
     Enabled = builder.Configuration.GetValue("Factory:Intake:GitHub:Enabled", true),
     Interval = builder.Configuration.GetValue("Factory:Intake:GitHub:Interval", TimeSpan.FromMinutes(1)),
+});
+
+// Mail when a task waits for a human (T-014): off until Factory:Notifications:Graph is set; the sign-in's tenant serves
+// when it names none, and the mails link to Factory:Url (or the address the factory listens on).
+builder.Services.AddFactoryNotifications(options =>
+{
+    if (string.IsNullOrWhiteSpace(options.Graph.TenantId))
+    {
+        options.Graph.TenantId = builder.Configuration.GetValue<string?>("Factory:Auth:TenantId");
+    }
+
+    options.FactoryUrl ??= builder.Configuration.GetValue<string?>("Factory:Url") ?? NotificationOptions.ListeningUrl(builder.Configuration["urls"]);
 });
 
 builder.Services.AddHealthChecks().AddCheck<FactoryDbHealthCheck>("factory-db", tags: ["ready"]);

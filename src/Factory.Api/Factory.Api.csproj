@@ -13,6 +13,7 @@
     <ProjectReference Include="..\Factory.AgentRunner\Factory.AgentRunner.csproj" />
     <ProjectReference Include="..\Factory.Verification\Factory.Verification.csproj" />
     <ProjectReference Include="..\Factory.Scm\Factory.Scm.csproj" />
+    <ProjectReference Include="..\Factory.Notifications\Factory.Notifications.csproj" />
   </ItemGroup>
 
 </Project>

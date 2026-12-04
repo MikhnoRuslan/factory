@@ -21,7 +21,8 @@ public sealed class ProjectDependencyTests
         ["Factory.AgentRunner"] = ["Factory.Domain", "Factory.Data", "Factory.Workspace"],
         ["Factory.Verification"] = ["Factory.Domain", "Factory.Data", "Factory.Workspace"],
         ["Factory.Scm"] = ["Factory.Domain", "Factory.Data", "Factory.Workspace"],
-        ["Factory.Api"] = ["Factory.Domain", "Factory.Data", "Factory.Workspace", "Factory.Orchestrator", "Factory.AgentRunner", "Factory.Verification", "Factory.Scm"],
+        ["Factory.Notifications"] = ["Factory.Domain", "Factory.Data"],
+        ["Factory.Api"] = ["Factory.Domain", "Factory.Data", "Factory.Workspace", "Factory.Orchestrator", "Factory.AgentRunner", "Factory.Verification", "Factory.Scm", "Factory.Notifications"],
     };
 
     public static TheoryData<string> SourceProjects => [.. FindSourceProjects().Keys];
