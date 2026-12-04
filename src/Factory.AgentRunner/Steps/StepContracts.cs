@@ -821,6 +821,8 @@ public sealed partial class StepContracts(
         var issue = reference is null ? null : IssueNumber().Match(reference);
         var (style, key) = string.IsNullOrEmpty(reference) || task.Source == TaskSource.Manual ? ("none", (string?)null)
             : task.Source == TaskSource.GitHub && issue is { Success: true } ? ("suffix", "#" + issue.Groups[1].Value)
+            // A Jira task's reference is the issue's browse URL (T-013): the title carries only its key.
+            : task.Source == TaskSource.Jira ? ("prefix", JiraReference.KeyOf(reference) ?? reference)
             : ("prefix", reference);
         return new JsonObject
         {

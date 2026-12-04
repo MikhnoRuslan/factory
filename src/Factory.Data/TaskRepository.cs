@@ -24,7 +24,8 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
 
     /// <summary>
     /// Creates a queued task and its <c>created</c> event. A task from a tracker that already exists (same project,
-    /// source and external reference, e.g. a repeated webhook) is returned as is with <c>Created = false</c>.
+    /// source and external reference, e.g. a repeated webhook) is returned as is with <c>Created = false</c>. A Jira
+    /// issue whose task stopped or was cancelled gets a new task: a new attempt (T-013).
     /// </summary>
     public async Task<(FactoryTask Task, bool Created)> AddAsync(NewTask task, CancellationToken cancellationToken = default)
     {
@@ -41,7 +42,8 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
             $"""
             INSERT INTO tasks (project_id, source, external_ref, title, description, status)
             VALUES (@project_id, @source, @external_ref, @title, @description, 'queued')
-            ON CONFLICT (project_id, source, external_ref) WHERE external_ref IS NOT NULL DO NOTHING
+            ON CONFLICT (project_id, source, external_ref)
+                WHERE external_ref IS NOT NULL AND (source <> 'jira' OR status NOT IN ('stopped', 'cancelled')) DO NOTHING
             RETURNING {Columns}
             """,
             connection,
@@ -136,6 +138,7 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         return await reader.ReadAsync(cancellationToken) ? Read(reader) : null;
     }
 
+    /// <summary>The newest task of an issue: a Jira issue may have earlier attempts that failed (T-013).</summary>
     public async Task<FactoryTask?> FindByExternalRefAsync(
         long projectId,
         TaskSource source,
@@ -157,6 +160,7 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
             $"""
             SELECT {Columns} FROM tasks
             WHERE project_id = @project_id AND source = @source AND external_ref = @external_ref
+            ORDER BY id DESC LIMIT 1
             """,
             connection);
         command.Parameters.AddWithValue("project_id", projectId);

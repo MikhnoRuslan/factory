@@ -333,6 +333,7 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
 
     [Theory]
     [InlineData(TaskSource.Jira, "ABC-123", "prefix", "ABC-123")]
+    [InlineData(TaskSource.Jira, "https://acme.atlassian.net/browse/ORD-7", "prefix", "ORD-7")]
     [InlineData(TaskSource.GitHub, "acme/orders-api#12", "suffix", "#12")]
     [InlineData(TaskSource.GitHub, "https://github.com/acme/orders-api/issues/12", "suffix", "#12")]
     [InlineData(TaskSource.Manual, null, "none", null)]
