@@ -20,10 +20,20 @@ public static class ProfileEndpoints
         api.MapGet("/projects/{id}/profile/yaml", ExportAsync);
     }
 
-    private static async Task<ProfileDto> GetAsync(string id, ProfileRepository profiles, CancellationToken cancellationToken)
+    private static async Task<ProfileDto> GetAsync(string id, ProfileRepository profiles, ProjectFilesRepository files, CancellationToken cancellationToken)
     {
         var (projectId, current, profile) = await CurrentAsync(id, profiles, cancellationToken);
-        return ProfileViews.ToDto(projectId, current.Version, profile, await profiles.GetRepoChangeAsync(projectId, cancellationToken));
+
+        // Custom steps choose from the skills the steps will find (T-046): the stored ones when files come from the factory.
+        ProjectFileTree? stored = null;
+        if (await files.GetSourceAsync(projectId, cancellationToken) == FilesSource.Factory
+            && await files.GetVersionAsync(projectId, null, cancellationToken) is { } version)
+        {
+            stored = await files.GetFilesAsync(projectId, version.Version, cancellationToken);
+        }
+
+        return ProfileViews.ToDto(
+            projectId, current.Version, profile, await profiles.GetRepoChangeAsync(projectId, cancellationToken), ProfileViews.SkillOptions(profile, stored));
     }
 
     /// <summary>200 with no errors when saved; 422 with the field errors when the profile is not valid, nothing saved.</summary>

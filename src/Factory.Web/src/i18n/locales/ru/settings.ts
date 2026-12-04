@@ -145,6 +145,11 @@ export const settings: Messages<typeof en> = {
     delete: 'Удалить шаг {{name}}',
     added: 'Шаг {{name}} добавлен в этап «{{stage}}». Сохраните профиль, чтобы применить',
     removed: 'Шаг {{name}} удалён. Сохраните профиль, чтобы применить',
+    skills: 'Скиллы',
+    skillsOf: 'Выбор скиллов для шага {{name}}',
+    skillsEmpty: 'У проекта пока нет скиллов.',
+    skillsLink: 'Добавьте их во вкладке «Скиллы и файлы»',
+    skillsCodex: 'allowed-tools у Codex не действует',
   },
   tabs: {
     label: 'Разделы настроек',

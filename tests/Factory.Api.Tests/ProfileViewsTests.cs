@@ -37,6 +37,52 @@ public sealed class ProfileViewsTests
     }
 
     [Fact]
+    public void Custom_agent_step_chooses_its_skills_and_drops_them_when_it_becomes_a_command()
+    {
+        var loaded = ProfileLoader.FromYaml("""
+            version: 2
+            custom_steps:
+              - { name: review, after: implement, kind: agent, model: sonnet-5.5, prompt: prompts/review.md }
+            skills:
+              - { path: skills/style, steps: [implement, review] }
+              - { path: skills/api, steps: [review] }
+            """);
+        Assert.True(loaded.IsValid, string.Join("; ", loaded.Errors));
+        var dto = ProfileViews.ToDto(1, 1, loaded.Profile!, null, ProfileViews.SkillOptions(loaded.Profile!, null));
+        Assert.Equal(["skills/style", "skills/api"], dto.CustomSteps[0].Skills);
+        Assert.Equal(["api", "style"], dto.SkillOptions!.Select(o => o.Name));
+
+        // style stays only on implement, api goes away with its last step, docs gets an entry.
+        var chosen = ProfileLoader.FromJson(ProfileViews.Apply(loaded.Document!, dto with
+        {
+            CustomSteps = [dto.CustomSteps[0] with { Skills = ["skills/docs/"] }],
+        }).ToJsonString());
+        Assert.True(chosen.IsValid, string.Join("; ", chosen.Errors));
+        Assert.Equal([("skills/style", "implement"), ("skills/docs", "review")], chosen.Profile!.Skills.Select(s => (s.Path, string.Join(',', s.Steps))));
+
+        var command = ProfileLoader.FromJson(ProfileViews.Apply(loaded.Document!, dto with
+        {
+            CustomSteps = [dto.CustomSteps[0] with { Kind = "command", Run = "./review.sh", Skills = null }],
+        }).ToJsonString());
+        Assert.True(command.IsValid, string.Join("; ", command.Errors));
+        Assert.Equal([("skills/style", "implement")], command.Profile!.Skills.Select(s => (s.Path, string.Join(',', s.Steps))));
+
+        // A removed step takes along the binding it was the only step of: the schema wants at least one.
+        var removed = ProfileLoader.FromJson(ProfileViews.Apply(loaded.Document!, dto with { CustomSteps = [] }).ToJsonString());
+        Assert.True(removed.IsValid, string.Join("; ", removed.Errors));
+        Assert.Equal([("skills/style", "implement")], removed.Profile!.Skills.Select(s => (s.Path, string.Join(',', s.Steps))));
+
+        // A path is kept as the profile keeps it, whatever form the screen sent.
+        var normalized = ProfileLoader.FromJson(ProfileViews.Apply(loaded.Document!, dto with
+        {
+            CustomSteps = [dto.CustomSteps[0] with { Skills = [".factory/skills/style/", "skills/api"] }],
+        }).ToJsonString());
+        Assert.Equal(
+            [("skills/style", "implement,review"), ("skills/api", "review")],
+            normalized.Profile!.Skills.Select(s => (s.Path, string.Join(',', s.Steps))));
+    }
+
+    [Fact]
     public void Loader_errors_get_the_settings_screen_paths()
     {
         Assert.Equal("thresholds.maxRounds", ProfileViews.ToDto(new ProfileError("steps.critic.max_rounds", "range")).Path);

@@ -449,6 +449,9 @@ fieldset.release-grid:disabled { opacity: .55; }
 .variables-table td:nth-child(1) .input { width: 260px; }
 .variables-table td:nth-child(2) { width: 100%; }
 .variables-table td:nth-child(2) .input { width: 100%; }
+/* Skills of a custom agent step (T-046): spans the editor's grid, one checkbox per skill. */
+.custom-skills { grid-column: 1 / -1; border: none; margin: 0; padding: 0; min-width: 0; }
+.custom-skill { gap: 4px; font-size: 12px; }
 .variables-fields { border: none; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .variables-add { flex-shrink: 0; white-space: nowrap; }
 .variables-warning { margin-left: 8px; font-size: 12px; color: var(--ex-orch); }

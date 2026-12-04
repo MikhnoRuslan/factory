@@ -125,7 +125,7 @@ public static class ProjectFilesEndpoints
     }
 
     /// <summary>Adds or replaces one file; 422 with the issues when the new version would not pass the checks.</summary>
-    private static async Task<IResult> SaveAsync(string id, SaveFileInput input, ProjectFilesRepository files, CancellationToken cancellationToken)
+    private static async Task<IResult> SaveAsync(string id, SaveFileInput input, ProjectFilesRepository files, LiveEvents live, CancellationToken cancellationToken)
     {
         var (projectId, _) = await ProjectAsync(id, files, cancellationToken);
         var path = ProjectFiles.NormalizePath(input.Path ?? "") is { } normalized && ProjectFiles.IsStoredPath(normalized)
@@ -143,11 +143,11 @@ public static class ProjectFilesEndpoints
 
         var tree = await CurrentTreeAsync(projectId, input.BaseVersion, files, cancellationToken);
         var file = ProjectFiles.Normalize(new ProjectFile(path, content, input.Executable ?? tree.Get(path)?.Executable ?? false));
-        return await SaveVersionAsync(projectId, input.BaseVersion, FilesOrigin.Ui, tree.With(file), files, cancellationToken);
+        return await SaveVersionAsync(projectId, input.BaseVersion, FilesOrigin.Ui, tree.With(file), files, live, cancellationToken);
     }
 
     /// <summary>Removes a file, or a folder with all its files (a whole skill).</summary>
-    private static async Task<IResult> DeleteAsync(string id, string path, int baseVersion, ProjectFilesRepository files, CancellationToken cancellationToken)
+    private static async Task<IResult> DeleteAsync(string id, string path, int baseVersion, ProjectFilesRepository files, LiveEvents live, CancellationToken cancellationToken)
     {
         var (projectId, _) = await ProjectAsync(id, files, cancellationToken);
         var tree = await CurrentTreeAsync(projectId, baseVersion, files, cancellationToken);
@@ -157,7 +157,7 @@ public static class ProjectFilesEndpoints
             throw ApiException.NotFound("file_unknown", path);
         }
 
-        return await SaveVersionAsync(projectId, baseVersion, FilesOrigin.Ui, next, files, cancellationToken);
+        return await SaveVersionAsync(projectId, baseVersion, FilesOrigin.Ui, next, files, live, cancellationToken);
     }
 
     /// <summary>
@@ -315,7 +315,8 @@ public static class ProjectFilesEndpoints
     }
 
     private static async Task<IResult> SaveVersionAsync(
-        long projectId, int baseVersion, FilesOrigin origin, ProjectFileTree tree, ProjectFilesRepository files, CancellationToken cancellationToken)
+        long projectId, int baseVersion, FilesOrigin origin, ProjectFileTree tree, ProjectFilesRepository files, LiveEvents live,
+        CancellationToken cancellationToken)
     {
         var issues = ProjectFiles.Check(tree);
         if (issues.Any(i => i.Blocking))
@@ -325,6 +326,9 @@ public static class ProjectFilesEndpoints
 
         var saved = await files.AddVersionIfCurrentAsync(projectId, baseVersion, origin, tree, cancellationToken)
             ?? throw Outdated(await files.GetVersionAsync(projectId, null, cancellationToken));
+
+        // The stored skills are what custom steps choose from (T-046): the profile screen reloads its choices.
+        await live.ProfileUpdatedAsync(projectId, cancellationToken);
         return Results.Ok(ToDto(saved));
     }
 

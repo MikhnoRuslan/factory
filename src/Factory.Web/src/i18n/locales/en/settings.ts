@@ -139,6 +139,11 @@ export const settings = {
     delete: 'Delete step {{name}}',
     added: 'Step {{name}} added to {{stage}}. Save the profile to apply it',
     removed: 'Step {{name}} removed. Save the profile to apply it',
+    skills: 'Skills',
+    skillsOf: 'Choose skills for {{name}}',
+    skillsEmpty: 'The project has no skills yet.',
+    skillsLink: 'Add them on Skills and files',
+    skillsCodex: 'allowed-tools does not apply in Codex',
   },
   tabs: {
     label: 'Settings sections',

@@ -31,6 +31,8 @@ import type {
   ProjectFiles,
   SaveFileInput,
   SkillStepsInput,
+  SkillOption,
+  CustomStep,
   ProjectCheck,
   ProjectVariable,
   VariableInput,
@@ -406,7 +408,34 @@ export class MockFactoryApi implements FactoryApi {
   async getProfile(projectId: string) {
     const p = this.profiles[projectId]
     if (!p) throw new FactoryApiError('project_unknown', { id: projectId })
-    return clone(p)
+    const profile = clone(p)
+    // Like the API (T-046): a custom step lists the skills bound to it, and the profile the skills it can choose.
+    const bindings = this.skillBindings[projectId] ?? {}
+    for (const step of profile.customSteps) {
+      step.skills = Object.entries(bindings).filter(([, steps]) => steps.includes(step.name)).map(([path]) => path)
+    }
+    profile.skillOptions = this.skillOptions(projectId)
+    return profile
+  }
+
+  /** The stored skills when files come from the factory, and every skill the profile already lists, by name. */
+  private skillOptions(projectId: string): SkillOption[] {
+    const options: SkillOption[] = []
+    const store = this.storedFiles[projectId]
+    const files = store?.source === 'factory' ? (store.versions.at(-1)?.files ?? []) : []
+    for (const folder of skillFolders(files)) {
+      const main = files.find((f) => f.path === `${folder}/${SKILL_FILE}`)
+      const front = main ? frontMatter(textOf(main)) : undefined
+      options.push({ path: profilePath(folder), name: skillName(folder), description: front?.description ?? null, allowedTools: !!front && 'allowed-tools' in front })
+    }
+    const listed = [
+      ...Object.keys(this.skillBindings[projectId] ?? {}),
+      ...(this.profiles[projectId]?.steps ?? []).flatMap((s) => (s.skills ?? []).filter((k) => k.source === 'project').map((k) => `skills/${k.name}`)),
+    ]
+    for (const path of listed) {
+      if (!options.some((o) => o.path === path)) options.push({ path, name: skillName(path), description: null, allowedTools: false })
+    }
+    return options.sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path))
   }
 
   validateProfile(profile: Profile): ProfileValidationError[] {
@@ -421,6 +450,10 @@ export class MockFactoryApi implements FactoryApi {
     // Skills are not editable: the factory's ship with it, the project's come from the repository (ADR-0014).
     const saved = clone(profile)
     for (const step of saved.steps) step.skills = current.steps.find((s) => s.kind === step.kind)?.skills
+    this.bindCustomSteps(profile.projectId, current.customSteps, saved.customSteps)
+    // The bindings live in `skillBindings`, as the real profile keeps them in `skills[]`; the screen's copy is derived.
+    for (const step of saved.customSteps) delete step.skills
+    delete saved.skillOptions
     this.profiles[profile.projectId] = { ...saved, version: current.version + 1, repoChange: current.repoChange }
     this.emit({ type: 'profile_updated', projectId: profile.projectId })
     this.admit(profile.projectId)
@@ -583,6 +616,39 @@ export class MockFactoryApi implements FactoryApi {
     profile.version += 1
     this.emit({ type: 'profile_updated', projectId })
     return []
+  }
+
+  /**
+   * Like the API's save (T-046): a renamed custom step keeps its skills, a removed one takes them along, one that became
+   * a command drops them, and an agent step sent with `skills` is bound to exactly those.
+   */
+  private bindCustomSteps(projectId: string, before: CustomStep[], after: CustomStep[]) {
+    const bindings = (this.skillBindings[projectId] ??= {})
+    const map = (name: string): string | null => {
+      const old = before.find((c) => c.name === name)
+      if (!old) return name
+      return after.find((c) => c.id === old.id)?.name ?? null
+    }
+    for (const path of Object.keys(bindings)) {
+      const steps = [...new Set(bindings[path]!.map(map).filter((s): s is string => s !== null))]
+      // A binding whose only steps were removed goes away with them, as in the API.
+      if (steps.length === 0 && bindings[path]!.length > 0) delete bindings[path]
+      else bindings[path] = steps
+    }
+    for (const step of after) {
+      const wasAgent = before.find((c) => c.id === step.id)?.kind === 'agent'
+      const wanted = (step.kind === 'agent' ? step.skills : wasAgent ? [] : undefined)?.map(skillPath).filter(Boolean)
+      if (!wanted) continue
+      for (const path of new Set([...Object.keys(bindings), ...wanted])) {
+        // A skill never bound here starts from the steps the seed gives it, so binding it keeps those.
+        const current = bindings[path] ?? this.skillSteps(projectId, path)
+        const steps = current.filter((s) => s !== step.name)
+        const had = current.includes(step.name)
+        if (wanted.includes(path)) steps.push(step.name)
+        if (had && steps.length === 0) delete bindings[path]
+        else bindings[path] = steps
+      }
+    }
   }
 
   private filesOf(projectId: string): FilesStore {
@@ -1463,6 +1529,9 @@ function q(v: string) {
   return JSON.stringify(v)
 }
 
+/** A skill's profile path as the profile keeps it: relative to `.factory/`, no slashes at the ends. */
+const skillPath = (path: string) => profilePath(path.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')).replace(/^\/+|\/+$/g, '')
+
 export function toYaml(p: Profile): string {
   const steps = p.steps
     .map((s) => `  ${s.kind}: { enabled: ${s.enabled}${s.model ? `, model: ${q(s.model)}` : ''}${s.effort ? `, effort: ${s.effort}` : ''}${s.kind === 'critic' ? `, max_rounds: ${p.thresholds.maxRounds}` : ''}` +
@@ -1477,11 +1546,12 @@ export function toYaml(p: Profile): string {
         (c.kind === 'agent' ? `\n    model: ${q(c.model ?? 'sonnet-5.5')}\n    prompt: ${q(c.prompt ?? '')}` : `\n    run: ${q(c.run ?? '')}`))
       .join('\n')
   // Project skills are bound to steps in the repository (`.factory/skills/<name>`); the factory's own are not listed.
-  const bound = new Map<string, StepKind[]>()
-  for (const s of p.steps) for (const k of s.skills ?? []) if (k.source === 'project') bound.set(k.name, [...(bound.get(k.name) ?? []), s.kind])
+  const bound = new Map<string, string[]>()
+  for (const s of p.steps) for (const k of s.skills ?? []) if (k.source === 'project') bound.set(`skills/${k.name}`, [...(bound.get(`skills/${k.name}`) ?? []), s.kind])
+  for (const c of p.customSteps) for (const path of c.skills ?? []) bound.set(path, [...(bound.get(path) ?? []), c.name])
   const skills = bound.size === 0
     ? ''
-    : 'skills:\n' + [...bound].map(([name, kinds]) => `  - { path: ${q(`skills/${name}`)}, steps: [${kinds.join(', ')}] }`).join('\n') + '\n'
+    : 'skills:\n' + [...bound].map(([path, steps]) => `  - { path: ${q(path)}, steps: [${steps.join(', ')}] }`).join('\n') + '\n'
   // Same layout as the backend's factory.yaml (T-006): critic rounds under steps, parallelism under tasks.
   return `version: 2
 tasks:

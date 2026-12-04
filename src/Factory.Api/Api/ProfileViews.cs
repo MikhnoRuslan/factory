@@ -22,9 +22,16 @@ public sealed record StepSettingDto(
     string Kind, string Name, bool Fundamental, bool Enabled, string Executor, string? Model = null, string? Effort = null,
     IReadOnlyList<StepSkillDto>? Skills = null, SecondPlanDto? SecondPlan = null, SynthesisDto? Synthesis = null);
 
+/// <summary>
+/// A custom step of the settings screen. <c>Skills</c> are the profile paths of the project skills bound to it
+/// (<c>skills[].path</c>, T-046); null on a save leaves its bindings as they are.
+/// </summary>
 public sealed record CustomStepDto(
     string Id, string Name, string Kind, string Stage, string After, bool Enabled, string? Model = null, string? Prompt = null,
-    string? Run = null, string? Description = null);
+    string? Run = null, string? Description = null, IReadOnlyList<string>? Skills = null);
+
+/// <summary>A project skill a step can be bound to: its profile path (<c>skills/review</c>), name and front matter.</summary>
+public sealed record SkillOptionDto(string Path, string Name, string? Description, bool AllowedTools);
 
 public sealed record ThresholdsDto(int Mutation, int Coverage, int MaxRounds, int MaxFixes);
 
@@ -36,9 +43,11 @@ public sealed record MemorySettingsDto(int BudgetTokens, string Lint);
 
 public sealed record RepoChangeDto(long DetectedAt, string Diff);
 
+/// <summary>The settings screen's profile. <c>SkillOptions</c> is read-only: the skills a custom step can be bound to.</summary>
 public sealed record ProfileDto(
     string ProjectId, int Version, IReadOnlyList<StepSettingDto> Steps, IReadOnlyList<CustomStepDto> CustomSteps, ThresholdsDto Thresholds,
-    IReadOnlyList<GateSettingDto> Gates, ReleaseDto Release, int MaxParallel, MemorySettingsDto Memory, RepoChangeDto? RepoChange = null);
+    IReadOnlyList<GateSettingDto> Gates, ReleaseDto Release, int MaxParallel, MemorySettingsDto Memory, RepoChangeDto? RepoChange = null,
+    IReadOnlyList<SkillOptionDto>? SkillOptions = null);
 
 public static class ProfileViews
 {
@@ -61,7 +70,8 @@ public static class ProfileViews
         (StepKind.Publish, "Publish PR", false),
     ];
 
-    public static ProfileDto ToDto(long projectId, int version, FactoryProfile profile, ProfileRepoChange? change)
+    public static ProfileDto ToDto(
+        long projectId, int version, FactoryProfile profile, ProfileRepoChange? change, IReadOnlyList<SkillOptionDto>? skillOptions = null)
     {
         var steps = profile.Steps;
         var tests = profile.Acceptance.Tests;
@@ -72,7 +82,8 @@ public static class ProfileViews
             [.. Steps.Select(s => Step(profile, s.Kind, s.Name, s.Fundamental))],
             [.. profile.CustomSteps.Select(c => new CustomStepDto(
                 c.Name, c.Name, Snake(c.Kind), Snake(c.Stage ?? Stages.Of(BuiltinStep.Parse(c.After))), c.After, c.Enabled,
-                c.Model, c.Prompt, c.Run, c.Description))],
+                c.Model, c.Prompt, c.Run, c.Description,
+                [.. profile.Skills.Where(s => s.Steps.Contains(c.Name)).Select(s => s.Path.Trim('/')).Distinct()]))],
             new ThresholdsDto(tests.Mutation.MinScore, tests.Coverage.MinNewLines, steps.Critic.MaxRounds, profile.Acceptance.MaxFixes),
             [
                 new("build", "tests", tests.Build.Enabled, true),
@@ -91,7 +102,35 @@ public static class ProfileViews
             new ReleaseDto(Snake(profile.Release.Merge), profile.Release.Reviewers),
             profile.Tasks.MaxParallel,
             new MemorySettingsDto(profile.Memory.BudgetTokens, Snake(profile.Memory.Lint)),
-            change is { CanImport: true } ? new RepoChangeDto(change.DetectedAt.ToUnixTimeMilliseconds(), change.Diff ?? "") : null);
+            change is { CanImport: true } ? new RepoChangeDto(change.DetectedAt.ToUnixTimeMilliseconds(), change.Diff ?? "") : null,
+            skillOptions);
+    }
+
+    /// <summary>
+    /// The skills a custom step can be bound to (T-046): with files from the factory, the skill folders of the stored
+    /// version; and every skill the profile already lists (<c>skills[].path</c>), which is all the factory knows of a
+    /// repository's skills without reading it.
+    /// </summary>
+    public static IReadOnlyList<SkillOptionDto> SkillOptions(FactoryProfile profile, ProjectFileTree? stored)
+    {
+        var options = new List<SkillOptionDto>();
+        foreach (var folder in stored?.SkillFolders ?? [])
+        {
+            var front = ProjectFiles.FrontMatter(stored!.Text($"{folder}/{ProjectFiles.SkillFile}") ?? "");
+            options.Add(new SkillOptionDto(
+                ProjectFiles.ProfilePath(folder).Trim('/'), ProjectFiles.SkillName(folder), front?.GetValueOrDefault("description"),
+                front?.ContainsKey("allowed-tools") == true));
+        }
+
+        foreach (var path in profile.Skills.Select(s => s.Path.Trim('/')).Distinct())
+        {
+            if (options.All(o => o.Path != path))
+            {
+                options.Add(new SkillOptionDto(path, ProjectFiles.SkillName(path), null, false));
+            }
+        }
+
+        return [.. options.OrderBy(o => o.Name, StringComparer.Ordinal).ThenBy(o => o.Path, StringComparer.Ordinal)];
     }
 
     private static StepSettingDto Step(FactoryProfile profile, StepKind kind, string name, bool fundamental)
@@ -242,8 +281,68 @@ public static class ProfileViews
             return (JsonNode)node;
         })]);
         Rename(document, previous.Keys, edited.CustomSteps);
+        foreach (var step in edited.CustomSteps)
+        {
+            // A step that became a command runs no agent, so it drops its skills; an agent step sent without skills
+            // keeps its bindings.
+            var wasAgent = previous.TryGetValue(step.Id, out var before) && (string?)before["kind"] is "agent" or null;
+            if (step.Kind != "agent")
+            {
+                if (wasAgent)
+                {
+                    BindStep(document, step.Name, []);
+                }
+            }
+            else if (step.Skills is { } skills)
+            {
+                BindStep(document, step.Name, skills);
+            }
+        }
+
         return document;
     }
+
+    /// <summary>
+    /// Binds a step to exactly <paramref name="paths"/> in <c>skills[].steps</c> (T-046): the bindings of other steps
+    /// stay, a skill not listed yet gets an entry, and one this left without steps goes away.
+    /// </summary>
+    private static void BindStep(JsonObject document, string step, IReadOnlyList<string> paths)
+    {
+        var wanted = paths.Select(SkillPath).Where(p => p.Length > 0).ToHashSet(StringComparer.Ordinal);
+        var bindings = new JsonArray();
+        foreach (var binding in (document["skills"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            var copy = (JsonObject)binding.DeepClone();
+            var path = SkillPath((string?)copy["path"] ?? "");
+            var steps = (copy["steps"] as JsonArray ?? []).OfType<JsonValue>().Select(s => s.GetValue<string>()).ToList();
+            var had = steps.RemoveAll(s => s == step) > 0;
+            if (wanted.Remove(path))
+            {
+                steps.Add(step);
+            }
+
+            if (had && steps.Count == 0)
+            {
+                continue;
+            }
+
+            copy["steps"] = new JsonArray([.. steps.Distinct(StringComparer.Ordinal).Select(s => (JsonNode)s)]);
+            bindings.Add(copy);
+        }
+
+        foreach (var path in wanted.Order(StringComparer.Ordinal))
+        {
+            bindings.Add(new JsonObject { ["path"] = path, ["steps"] = new JsonArray(step) });
+        }
+
+        if (bindings.Count > 0 || document["skills"] is not null)
+        {
+            document["skills"] = bindings;
+        }
+    }
+
+    /// <summary>A skill's profile path as the profile keeps it: relative to <c>.factory/</c>, no slashes at the ends.</summary>
+    private static string SkillPath(string path) => ProjectFiles.ProfilePath(path.Replace('\\', '/').Trim('/')).Trim('/');
 
     /// <summary>
     /// Hooks and skill bindings name custom steps: a renamed step keeps them, a removed one takes them along. The
@@ -271,15 +370,28 @@ public static class ProfileViews
                 })]);
         }
 
-        foreach (var binding in (document["skills"] as JsonArray ?? []).OfType<JsonObject>())
+        if (document["skills"] is JsonArray skills)
         {
-            if (binding["steps"] is JsonArray steps)
-            {
-                binding["steps"] = new JsonArray([.. steps.OfType<JsonValue>()
-                    .Select(s => Map(s.GetValue<string>()))
-                    .OfType<string>()
-                    .Select(s => (JsonNode)s)]);
-            }
+            // A binding whose only steps were removed goes away with them: the schema wants at least one step.
+            document["skills"] = new JsonArray([.. skills.OfType<JsonObject>()
+                .Select(binding =>
+                {
+                    var copy = (JsonObject)binding.DeepClone();
+                    if (copy["steps"] is not JsonArray steps)
+                    {
+                        return copy;
+                    }
+
+                    var mapped = steps.OfType<JsonValue>().Select(s => Map(s.GetValue<string>())).OfType<string>().ToList();
+                    if (mapped.Count == 0 && steps.Count > 0)
+                    {
+                        return null;
+                    }
+
+                    copy["steps"] = new JsonArray([.. mapped.Select(s => (JsonNode)s)]);
+                    return copy;
+                })
+                .OfType<JsonObject>()]);
         }
     }
 

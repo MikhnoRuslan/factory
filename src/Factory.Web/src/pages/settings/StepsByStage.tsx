@@ -1,7 +1,8 @@
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import { useApi } from '../../api/context'
-import type { CustomStep, GateSetting, Profile, Stage, StepKind } from '../../api/types'
+import type { CustomStep, GateSetting, Profile, SkillOption, Stage, StepKind } from '../../api/types'
 import { useToast } from '../../components/toast-context'
 import { ExecutorChip, Switch } from '../../components/ui'
 import { anchorsOf, STAGES, stageRows } from '../../domain/profile'
@@ -127,7 +128,7 @@ function StageGroup({ stage, profile, errorFor, reviewerErrors, update, collapse
               {row.step.kind === 'publish' && <ReleaseSettings profile={profile} reviewerErrors={reviewerErrors} update={update} />}
             </div>
           )
-          : <CustomRow key={row.step.id} step={row.step} index={row.index} errorFor={errorFor}
+          : <CustomRow key={row.step.id} step={row.step} index={row.index} errorFor={errorFor} skillOptions={profile.skillOptions ?? []}
               editing={editing.includes(row.step.id)} onToggleEditing={() => onToggleEditing(row.step.id)} onMoved={(to) => onMoved(row.step.id, to)}
               onChange={(fn) => update((p) => fn(p.customSteps[row.index]!))} onRemove={() => onRemove(row.index)} />)}
       </div>
@@ -209,10 +210,11 @@ function BuiltinRow({ step, index, update }: { step: Profile['steps'][number]; i
   )
 }
 
-function CustomRow({ step, index, errorFor, editing, onToggleEditing, onMoved, onChange, onRemove }: {
+function CustomRow({ step, index, errorFor, skillOptions, editing, onToggleEditing, onMoved, onChange, onRemove }: {
   step: CustomStep
   index: number
   errorFor: ErrorFor
+  skillOptions: SkillOption[]
   editing: boolean
   onToggleEditing: () => void
   onMoved: (to: Stage) => void
@@ -228,10 +230,22 @@ function CustomRow({ step, index, errorFor, editing, onToggleEditing, onMoved, o
   return (
     <div className={`custom-row${invalid ? ' invalid' : ''}`}>
       <TipRow className="step-row" text={stepDescription({ kind: 'custom', description: step.description, customKind: step.kind })}>
-        <div className="row wrap">
-          <span className="chip custom">{t('settings.custom.badge')}</span>
-          <span className="mono">{name}</span>
-          <span className="faint">{step.kind === 'agent' ? t('settings.custom.agent') : t('settings.custom.command')} · {t('settings.custom.afterLabel', { step: anchorLabel(step.after) })}</span>
+        <div className="step-cell">
+          <div className="row wrap">
+            <span className="chip custom">{t('settings.custom.badge')}</span>
+            <span className="mono">{name}</span>
+            <span className="faint">{step.kind === 'agent' ? t('settings.custom.agent') : t('settings.custom.command')} · {t('settings.custom.afterLabel', { step: anchorLabel(step.after) })}</span>
+          </div>
+          {step.kind === 'agent' && (step.skills ?? []).length > 0 && (
+            <div className={`step-skills${step.enabled ? '' : ' off'}`} aria-label={t('settings.steps.skills', { step: name })}>
+              <span className="faint">{t('settings.steps.skillsLabel')}</span>
+              {(step.skills ?? []).map((path) => (
+                <span key={path} className="skill project">
+                  {skillNameOf(path)}<span className="skill-source">{t('settings.steps.projectSkill')}</span>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         <span className="faint mono ellipsis">{step.kind === 'agent' ? step.model : step.run || '—'}</span>
         <div className="row row-actions">
@@ -244,18 +258,22 @@ function CustomRow({ step, index, errorFor, editing, onToggleEditing, onMoved, o
       </TipRow>
       {open && (
         <div className="custom-editor">
-          <CustomStepFields step={step} at={at} errorFor={errorFor} onChange={onChange} onMoved={onMoved} focusStage />
+          <CustomStepFields step={step} at={at} errorFor={errorFor} skillOptions={skillOptions} onChange={onChange} onMoved={onMoved} focusStage />
         </div>
       )}
     </div>
   )
 }
 
+/** A skill's name: the last folder of its profile path (`skills/review` → `review`). */
+const skillNameOf = (path: string) => path.replace(/\/+$/, '').split('/').at(-1) ?? path
+
 /** Fields shared by the add form and the inline editor. */
-function CustomStepFields({ step, at, errorFor, onChange, onMoved, focusStage }: {
+function CustomStepFields({ step, at, errorFor, skillOptions, onChange, onMoved, focusStage }: {
   step: CustomStep
   at: string
   errorFor: ErrorFor
+  skillOptions: SkillOption[]
   onChange: (fn: (s: CustomStep) => void) => void
   /** The step moved to another stage (inline editor only): that stage opens and the editor stays open. */
   onMoved?: (to: Stage) => void
@@ -274,7 +292,9 @@ function CustomStepFields({ step, at, errorFor, onChange, onMoved, focusStage }:
         </div>
         <div className="field">
           <label htmlFor={ids.kind}>{t('settings.custom.type')}</label>
-          <select id={ids.kind} className="select sm" value={step.kind} onChange={(e) => onChange((s) => { s.kind = e.target.value as CustomStep['kind'] })}>
+          {/* A command runs no agent, so it takes no skills. */}
+          <select id={ids.kind} className="select sm" value={step.kind}
+            onChange={(e) => onChange((s) => { s.kind = e.target.value as CustomStep['kind']; if (s.kind === 'command') s.skills = [] })}>
             <option value="agent">{t('settings.custom.agent')}</option>
             <option value="command">{t('settings.custom.command')}</option>
           </select>
@@ -315,6 +335,7 @@ function CustomStepFields({ step, at, errorFor, onChange, onMoved, focusStage }:
             <input id={ids.prompt} className="input sm mono" value={step.prompt ?? ''} placeholder="prompts/api-contract.md" aria-invalid={!!err('prompt')} onChange={(e) => onChange((s) => { s.prompt = e.target.value })} />
             {err('prompt') && <span className="field-error">{err('prompt')}</span>}
           </div>
+          <SkillChoice step={step} options={skillOptions} onChange={onChange} />
         </div>
       ) : (
         <div className="field">
@@ -324,6 +345,48 @@ function CustomStepFields({ step, at, errorFor, onChange, onMoved, focusStage }:
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * The project skills an agent step loads (T-046): the same `skills[].steps` the Skills and files tab ticks. A skill bound
+ * to the step that is no longer offered stays listed, so it can be unbound.
+ */
+function SkillChoice({ step, options, onChange }: { step: CustomStep; options: SkillOption[]; onChange: (fn: (s: CustomStep) => void) => void }) {
+  const { t } = useTranslation()
+  const bound = step.skills ?? []
+  const choices = [
+    ...options,
+    ...bound.filter((path) => !options.some((o) => o.path === path)).map((path): SkillOption => ({ path, name: skillNameOf(path), allowedTools: false })),
+  ]
+  const codex = (step.model ?? '').startsWith('gpt-')
+  const name = step.name || t('settings.custom.unnamed')
+  const toggle = (path: string) => onChange((s) => {
+    const list = s.skills ?? []
+    s.skills = list.includes(path) ? list.filter((p) => p !== path) : [...list, path]
+  })
+  return (
+    <fieldset className="field custom-skills" aria-label={t('settings.custom.skillsOf', { name })}>
+      <legend className="label">{t('settings.custom.skills')}</legend>
+      {choices.length === 0 ? (
+        <span className="faint">{t('settings.custom.skillsEmpty')} <Link to="?tab=files">{t('settings.custom.skillsLink')}</Link></span>
+      ) : (
+        <div className="row wrap">
+          {choices.map((o) => {
+            // Two skills of one name are told apart by their path.
+            const label = choices.some((x) => x !== o && x.name === o.name) ? o.path : o.name
+            const box = (
+              <label className="row custom-skill">
+                <input type="checkbox" checked={bound.includes(o.path)} onChange={() => toggle(o.path)} />
+                <span className="mono">{label}</span>
+                {codex && o.allowedTools && <span className="chip human">{t('settings.custom.skillsCodex')}</span>}
+              </label>
+            )
+            return o.description ? <Hint key={o.path} text={o.description}>{box}</Hint> : <span key={o.path}>{box}</span>
+          })}
+        </div>
+      )}
+    </fieldset>
   )
 }
 
@@ -362,7 +425,7 @@ function AddStepForm({ profile, onAdd, onCancel }: { profile: Profile; onAdd: (s
     <form className="card add-step" aria-label={t('settings.addForm.title')} onSubmit={(e) => { e.preventDefault(); submit() }}>
       <div className="card-head">{t('settings.addForm.title')} <span className="spacer faint">{t('settings.addForm.hint')}</span></div>
       <div className="card-body stack">
-        <CustomStepFields step={step} at={at} errorFor={errorFor} onChange={change} />
+        <CustomStepFields step={step} at={at} errorFor={errorFor} skillOptions={profile.skillOptions ?? []} onChange={change} />
         <div className="row">
           <button className="btn primary" type="submit">{t('settings.addForm.add')}</button>
           <button className="btn ghost" type="button" onClick={onCancel}>{t('settings.addForm.cancel')}</button>
