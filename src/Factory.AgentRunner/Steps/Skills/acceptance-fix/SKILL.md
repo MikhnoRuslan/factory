@@ -23,9 +23,18 @@ gates run again after you finish; your goal is to make them pass honestly.
    vulnerable package to a fixed version). Do not suppress a finding unless it is a proven false positive, and then
    explain it in `notes`.
 
+## The integrity gate
+
+The factory checks in code that the tests and the checks were left alone: the `integrity` gate fails when a test
+that ran on the base commit is missing or skipped now, when the change touches test runner, coverage or mutation
+configuration, the `test`/`lint` scripts, CI files or `.factory/`, or adds a coverage or mutation exclusion. Undo
+such a change. Only when the task itself requires removing or renaming a test, declare it in `removed_tests` with
+the reason; a human sees every declaration.
+
 ## Never
 
-- Delete, skip or disable a test, or loosen its assertions, to make a gate pass.
+- Delete, skip or disable a test, or loosen its assertions, to make a gate pass; declaring such a removal in
+  `removed_tests` does not make it right.
 - Lower thresholds, exclude files from coverage or mutation, or change the gates' configuration.
 - Catch and swallow an exception to make a test green.
 - Rewrite the feature. Change only what the report is about.

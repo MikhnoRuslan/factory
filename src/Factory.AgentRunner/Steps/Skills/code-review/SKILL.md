@@ -24,6 +24,8 @@ whether the change goes on, so be precise and fair.
   an applied migration edited instead of a new one.
 - **Scope**: changes outside the task and the plan; missing parts of the plan.
 - **Tests**: is the new behaviour tested, including failure paths? Would the tests fail if the code were wrong?
+- **Removed tests**: when `removed-tests.json` is there, the implementation declared it deletes, renames or skips
+  existing tests. Each must be required by the task; a removal that only makes a failing test go away is high.
 - **Security**: unvalidated input, injection, missing authorization, secrets in code, sensitive data in logs.
 - **Project rules**: the project's documented conventions and the loaded project skills.
 

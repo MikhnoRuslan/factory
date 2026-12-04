@@ -22,6 +22,9 @@ public enum GateKind
     Sca,
     Secrets,
     Policies,
+
+    /// <summary>The tests and the checks themselves were left alone (T-043): <see cref="TestIntegrity"/>.</summary>
+    Integrity,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<GateStatus>))]
@@ -67,6 +70,8 @@ public sealed record GateRun(
 /// <param name="Flaky">Failed on the first run, passed on the retry.</param>
 /// <param name="Findings">What a security gate found; <paramref name="NewFailures"/> are the blocking ones.</param>
 /// <param name="Score">New-line coverage or diff mutation score, percent; null when nothing changed is measurable.</param>
+/// <param name="Tests">The tests that ran (passed or failed) in a run of the whole suite; null without results or for a filtered run.</param>
+/// <param name="Skipped">The tests the same run skipped; null when <paramref name="Tests"/> is.</param>
 public sealed record GateResult(
     GateKind Kind,
     GateStatus Status,
@@ -82,10 +87,21 @@ public sealed record GateResult(
     IReadOnlyList<SurvivedMutant>? Escaped = null,
     string Output = "",
     IReadOnlyList<SecurityFinding>? Findings = null,
-    int? ExitCode = null);
+    int? ExitCode = null,
+    IReadOnlyList<string>? Tests = null,
+    IReadOnlyList<string>? Skipped = null);
 
-/// <summary>Failures on a base commit per gate: what a task is not blamed for.</summary>
-public sealed record Baseline(string Commit, IReadOnlyDictionary<GateKind, IReadOnlyList<string>> Failures, string? Error = null)
+/// <summary>
+/// Failures on a base commit per gate: what a task is not blamed for. <paramref name="Tests"/> and
+/// <paramref name="Skipped"/> are the tests each gate ran and skipped there, for the integrity gate (T-043); a gate
+/// that left no results is not in them.
+/// </summary>
+public sealed record Baseline(
+    string Commit,
+    IReadOnlyDictionary<GateKind, IReadOnlyList<string>> Failures,
+    string? Error = null,
+    IReadOnlyDictionary<GateKind, IReadOnlyList<string>>? Tests = null,
+    IReadOnlyDictionary<GateKind, IReadOnlyList<string>>? Skipped = null)
 {
     public IReadOnlyList<string> For(GateKind kind) => Failures.TryGetValue(kind, out var failures) ? failures : [];
 }
@@ -153,6 +169,14 @@ public sealed partial class AcceptanceGates(VerificationOptions options, Accepta
     /// <summary>The failures of a baseline run, for <see cref="Baseline"/>.</summary>
     public static IReadOnlyDictionary<GateKind, IReadOnlyList<string>> Failures(IEnumerable<GateResult> baselineRun) =>
         baselineRun.Where(r => r.Status == GateStatus.Failed).ToDictionary(r => r.Kind, r => r.Failed);
+
+    /// <summary>The tests each gate of a run ran, for <see cref="Baseline.Tests"/>.</summary>
+    public static IReadOnlyDictionary<GateKind, IReadOnlyList<string>> TestsRan(IEnumerable<GateResult> run) =>
+        run.Where(r => r.Tests is not null).ToDictionary(r => r.Kind, r => r.Tests!);
+
+    /// <summary>The tests each gate of a run skipped, for <see cref="Baseline.Skipped"/>.</summary>
+    public static IReadOnlyDictionary<GateKind, IReadOnlyList<string>> TestsSkipped(IEnumerable<GateResult> run) =>
+        run.Where(r => r.Skipped is not null).ToDictionary(r => r.Kind, r => r.Skipped!);
 
     /// <summary>
     /// Commands the repository's stack implies. .NET: <c>dotnet test</c> with TRX and cobertura (VSTest; a repository
@@ -322,7 +346,11 @@ public sealed partial class AcceptanceGates(VerificationOptions options, Accepta
             summary = status == GateStatus.Passed ? (first.Failed.Count > 0 ? "Failed on the base commit too" : "Passed") : $"Exit code {first.ExitCode}";
         }
 
-        return new GateResult(kind, status, command, first.Duration, summary, first.Failed, newFailures, knownHere, flaky, Output: first.Output, ExitCode: first.ExitCode);
+        // Which tests ran and which were skipped, for the integrity gate (T-043): only from a run of the whole suite.
+        var complete = first.HasResults && filter is null;
+        return new GateResult(kind, status, command, first.Duration, summary, first.Failed, newFailures, knownHere, flaky, Output: first.Output, ExitCode: first.ExitCode,
+            Tests: complete ? [.. first.Passed.Concat(first.Failed.Except(Markers, StringComparer.Ordinal)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)] : null,
+            Skipped: complete ? [.. first.Skipped.Order(StringComparer.Ordinal)] : null);
     }
 
     private async Task<GateResult> CoverageAsync(TaskWorkspace workspace, PreparedEnvironment prepared, CoverageGateSettings settings, GateRun run, CancellationToken cancellationToken)
@@ -457,7 +485,8 @@ public sealed partial class AcceptanceGates(VerificationOptions options, Accepta
                 [ExitCodeFailure], [ExitCodeFailure], [], [], Output: ran.Output);
     }
 
-    private sealed record CommandResult(int? ExitCode, TimeSpan Duration, bool HasResults, int Total, IReadOnlyList<string> Failed, IReadOnlySet<string> Passed, string Output);
+    private sealed record CommandResult(
+        int? ExitCode, TimeSpan Duration, bool HasResults, int Total, IReadOnlyList<string> Failed, IReadOnlySet<string> Passed, IReadOnlyList<string> Skipped, string Output);
 
     private async Task<CommandResult> RunCommandAsync(
         TaskWorkspace workspace, PreparedEnvironment prepared, GateKind kind, string command, GateRun run, string? filter, string? changed, string suffix,
@@ -495,8 +524,9 @@ public sealed partial class AcceptanceGates(VerificationOptions options, Accepta
 
         var outcomes = kind == GateKind.Lint ? null : TestResults.Read(results);
         // Test names reach reports and fixes: a parameterized test may carry a secret in its name.
-        var failed = outcomes?.Where(o => !o.Passed).Select(o => ProjectVariables.Mask(o.Name, prepared.Secrets)).ToList() ?? [];
+        var failed = outcomes?.Where(o => o.Failed).Select(o => ProjectVariables.Mask(o.Name, prepared.Secrets)).ToList() ?? [];
         var passed = outcomes?.Where(o => o.Passed).Select(o => ProjectVariables.Mask(o.Name, prepared.Secrets)).ToHashSet(StringComparer.Ordinal) ?? [];
+        var skipped = outcomes?.Where(o => o.Skipped).Select(o => ProjectVariables.Mask(o.Name, prepared.Secrets)).ToList() ?? [];
 
         if (ran.TimedOut)
         {
@@ -512,7 +542,7 @@ public sealed partial class AcceptanceGates(VerificationOptions options, Accepta
             failed.Add(ExitCodeFailure);
         }
 
-        return new CommandResult(ran.ExitCode, ran.Duration, outcomes is not null, outcomes?.Count ?? 0, failed, passed, ran.Output);
+        return new CommandResult(ran.ExitCode, ran.Duration, outcomes is not null, outcomes?.Count(o => !o.Skipped) ?? 0, failed, passed, skipped, ran.Output);
     }
 
     /// <summary>The expression of a <c>{filter:expression}</c> placeholder, which every run of the command keeps to.</summary>

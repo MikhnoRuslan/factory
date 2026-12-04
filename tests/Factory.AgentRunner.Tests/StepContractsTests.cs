@@ -74,7 +74,7 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     [InlineData("refinement", """{"summary":"s","questions":[{"id":"q1","text":"Which API?"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Questions)]
     [InlineData("refinement", """{"summary":"s","questions":[],"learnings":[],"memory_cited":[]}""", StepVerdict.NoQuestions)]
     [InlineData("planning", """{"summary":"s","steps":["a"],"files":["b"],"risks":[],"split":null,"learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
-    [InlineData("implement", """{"summary":"s","files_changed":["a.cs"],"notes":"","learnings":[{"kind":"fact","type":"command","area":"Build","text":"Builds run with `make`.","scope":[],"evidence":[{"kind":"code","ref":"Makefile:1","quote":"build:"}],"fact_id":null,"note":null}],"memory_cited":[]}""", StepVerdict.Done)]
+    [InlineData("implement", """{"summary":"s","files_changed":["a.cs"],"notes":"","removed_tests":[{"name":"Orders.Tests.Export.Rounds","reason":"Rounding moved to the price service."}],"learnings":[{"kind":"fact","type":"command","area":"Build","text":"Builds run with `make`.","scope":[],"evidence":[{"kind":"code","ref":"Makefile:1","quote":"build:"}],"fact_id":null,"note":null}],"memory_cited":[]}""", StepVerdict.Done)]
     [InlineData("write_tests", """{"summary":"s","tests":[{"name":"t","file":"t.cs","kind":"unit"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
     [InlineData("critic", """{"verdict":"reject","summary":"s","remarks":[{"severity":"high","text":"bug","file":"a.cs","line":3}],"learnings":[],"memory_cited":[]}""", StepVerdict.Reject)]
     [InlineData("critic", """{"verdict":"accept","summary":"s","remarks":[],"learnings":[],"memory_cited":[]}""", StepVerdict.Accept)]
@@ -271,6 +271,26 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         }
 
         Assert.DoesNotContain("SECRET", invocation.Prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Critic_sees_the_tests_the_implementation_declared_it_removes()
+    {
+        var task = await TaskAsync();
+        await CompleteNextAsync(task, StepVerdict.NoQuestions, Refined);
+        await CompleteNextAsync(task, StepVerdict.Done, Plan);
+        await CompleteNextAsync(task, StepVerdict.Done,
+            """{"summary":"s","files_changed":["retry.cs"],"notes":"","removed_tests":[{"name":"Orders.Tests.RetryTests.Retries_once","reason":"The task replaces one retry with three."}],"learnings":[],"memory_cited":[]}""",
+            ("retry.cs", "class Retry {}"));
+        await CompleteNextAsync(task, StepVerdict.Done, """{"summary":"tests","tests":[],"learnings":[],"memory_cited":[]}""");
+
+        var (claim, invocation, files) = await BuildNextAsync(task);
+
+        Assert.Equal(Critic, claim.Step);
+        Assert.Equal(["task.md", "plan.json", "diff.patch", "tests.json", "removed-tests.json"], files);
+        var removed = JsonNode.Parse(await ContextAsync(task, "removed-tests.json"))!.AsArray();
+        Assert.Equal("The task replaces one retry with three.", (string?)Assert.Single(removed)!["reason"]);
+        Assert.Contains("`.factory-run/context/removed-tests.json`", invocation.Prompt, StringComparison.Ordinal);
     }
 
     [Fact]

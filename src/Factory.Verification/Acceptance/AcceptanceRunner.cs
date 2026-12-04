@@ -8,6 +8,7 @@ using Factory.Domain.Profiles;
 using Factory.Verification.Gates;
 using Factory.Workspace;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -47,6 +48,7 @@ public sealed partial class AcceptanceRunner(
     StepWorkspaces stepWorkspaces,
     StepBroker broker,
     TaskRepository tasks,
+    HumanActionRepository steps,
     ProjectRepository projects,
     ProfileRepository profiles,
     AcceptanceReportRepository reports,
@@ -167,6 +169,12 @@ public sealed partial class AcceptanceRunner(
                 results[integration] = full[0];
             }
         }
+
+        // The tests and the checks themselves must be left alone (T-043): after the test gates, which list the tests.
+        var declared = RemovedTest.FromResults((await steps.ListStepRunsAsync(task.Id, cancellationToken))
+            .Where(r => r.Step == StepRef.Implement && r.Status == StepRunStatus.Succeeded && r.ResultJson is not null)
+            .Select(r => r.ResultJson!));
+        results.Add(await TestIntegrity.RunAsync(workspaces, workspace, baseCommit, baseline, results, declared, cancellationToken));
 
         results.AddRange(security);
         return new AcceptanceReport(iteration, head, baseCommit, prepared, baseline, results);
@@ -307,6 +315,8 @@ public static class AcceptanceServiceCollectionExtensions
         services.AddSingleton(worker ?? new AcceptanceWorkerOptions());
         services.AddSingleton<ProfileRepository>();
         services.AddSingleton<AcceptanceReportRepository>();
+        services.TryAddSingleton<HumanActionRepository>();
+
         services.AddSingleton<AcceptanceRunner>();
         services.AddHostedService<AcceptanceWorker>();
         return services;

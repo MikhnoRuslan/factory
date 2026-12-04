@@ -44,6 +44,23 @@ public sealed class AcceptanceReportTests
     }
 
     [Fact]
+    public void Declared_test_removals_are_listed_with_their_reasons()
+    {
+        var baseline = new Baseline(Base, new Dictionary<GateKind, IReadOnlyList<string>>(), null,
+            new Dictionary<GateKind, IReadOnlyList<string>> { [GateKind.Unit] = ["T.Ok", "T.Old"] }, new Dictionary<GateKind, IReadOnlyList<string>>());
+        var unit = Gate(GateKind.Unit, GateStatus.Passed) with { Tests = ["T.Ok"], Skipped = [] };
+        var integrity = TestIntegrity.Check(baseline, [unit], [], "", [new RemovedTest("T.Old", "Replaced by T.New.")]);
+
+        var report = Report(Ready, unit, integrity);
+
+        Assert.True(report.Passed);
+        Assert.Contains("**Tests removed as declared**\n\n- `T.Old` removed as declared: Replaced by T.New.", report.Markdown(), StringComparison.Ordinal);
+        using var json = JsonDocument.Parse(report.ToJson());
+        var finding = json.RootElement.GetProperty("gates")[1].GetProperty("findings")[0];
+        Assert.Equal(("removed_test", false), (finding.GetProperty("rule").GetString(), finding.GetProperty("blocking").GetBoolean()));
+    }
+
+    [Fact]
     public void Environment_that_is_not_ready_fails_with_the_failing_command()
     {
         var build = new CommandRun("dotnet build Orders.slnx --no-restore", 1, false, TimeSpan.FromSeconds(9), "error CS1002");

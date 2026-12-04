@@ -226,6 +226,12 @@ public sealed partial class StepContracts(
                     files.Add(new("tests.json", list.ToJsonString(Indented), "the tests written for the change"));
                 }
 
+                if (RemovedTests(done) is { Count: > 0 } removed)
+                {
+                    files.Add(new("removed-tests.json", removed.ToJsonString(Indented),
+                        "existing tests the implementation declared it removes, renames or skips, with reasons: check that the task requires each"));
+                }
+
                 break;
 
             case StepKind.Judge:
@@ -663,6 +669,24 @@ public sealed partial class StepContracts(
         }
 
         return text.ToString();
+    }
+
+    /// <summary>The tests the implementation runs of the attempt declared they remove (<c>removed_tests</c>, T-043), the last declaration of a name winning.</summary>
+    public static JsonArray RemovedTests(IEnumerable<StepRun> done)
+    {
+        var removed = new Dictionary<string, JsonNode>(StringComparer.Ordinal);
+        foreach (var run in done.Where(r => r.Step == StepRef.Implement && r.ResultJson is not null))
+        {
+            foreach (var test in (JsonNode.Parse(run.ResultJson!)?["removed_tests"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                if (Str(test["name"]) is { Length: > 0 } name)
+                {
+                    removed[name] = new JsonObject { ["name"] = name, ["reason"] = Str(test["reason"]) ?? "" };
+                }
+            }
+        }
+
+        return [.. removed.Values];
     }
 
     private static string? PlanFeedback(IReadOnlyList<TaskEvent> events)

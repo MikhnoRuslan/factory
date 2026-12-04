@@ -86,7 +86,7 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
         var environment = new AcceptanceEnvironment(options, services, NullLogger<AcceptanceEnvironment>.Instance);
         var gates = new AcceptanceGates(options, environment, _workspaces);
         _runner = new AcceptanceRunner(
-            _steps, _broker, _tasks, _projects, new ProfileRepository(_db), _reports, _workspaces, environment, services,
+            _steps, _broker, _tasks, _actions, _projects, new ProfileRepository(_db), _reports, _workspaces, environment, services,
             new Baselines(options, _workspaces, environment, services, gates), gates, _scanners, new AcceptanceRunnerOptions { Lease = queue.Lease },
             NullLogger<AcceptanceRunner>.Instance);
     }
@@ -186,6 +186,37 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
         using var json = JsonDocument.Parse(Assert.Single(await _reports.ListAsync(id, Ct)).ReportJson);
         var unit = json.RootElement.GetProperty("gates").EnumerateArray().Single(g => g.GetProperty("kind").GetString() == "unit");
         Assert.Equal("T.Legacy", unit.GetProperty("known_failures")[0].GetString());
+    }
+
+    [Fact]
+    public async Task Deleting_a_test_that_failed_on_the_base_commit_fails_the_integrity_gate()
+    {
+        // The base commit has T.Legacy failing; the agent "fixes" it by making the test go away.
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync(), baseFailing: "Legacy", deleteBaseFailing: true);
+
+        Assert.Equal(AcceptanceRunResult.Failed, await RunAcceptanceAsync());
+
+        using var json = JsonDocument.Parse(Assert.Single(await _reports.ListAsync(id, Ct)).ReportJson);
+        var gates = json.RootElement.GetProperty("gates").EnumerateArray().ToList();
+        Assert.Equal("passed", gates.Single(g => g.GetProperty("kind").GetString() == "unit").GetProperty("status").GetString());
+        var integrity = gates.Single(g => g.GetProperty("kind").GetString() == "integrity");
+        Assert.Equal("failed", integrity.GetProperty("status").GetString());
+        var finding = Assert.Single(integrity.GetProperty("findings").EnumerateArray());
+        Assert.Equal("missing_test", finding.GetProperty("rule").GetString());
+        Assert.Contains("`T.Legacy`", finding.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("integrity", json.RootElement.GetProperty("summary").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_changed_workflow_fails_the_integrity_gate()
+    {
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync(), extraFile: ".github/workflows/ci.yml");
+
+        Assert.Equal(AcceptanceRunResult.Failed, await RunAcceptanceAsync());
+
+        using var json = JsonDocument.Parse(Assert.Single(await _reports.ListAsync(id, Ct)).ReportJson);
+        var integrity = json.RootElement.GetProperty("gates").EnumerateArray().Single(g => g.GetProperty("kind").GetString() == "integrity");
+        Assert.Equal(".github/workflows/ci.yml", Assert.Single(integrity.GetProperty("findings").EnumerateArray()).GetProperty("path").GetString());
     }
 
     [Fact]
@@ -303,7 +334,9 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
     /// A task of the project at its acceptance step, with the agents' work committed in its worktree: failing.txt
     /// names the tests that fail after the task. <paramref name="baseFailing"/> is what fails on the base commit.
     /// </summary>
-    private async Task<long> TaskAtAcceptanceAsync(long projectId, string? failing = null, string? baseFailing = null, string? failingIntegration = null)
+    private async Task<long> TaskAtAcceptanceAsync(
+        long projectId, string? failing = null, string? baseFailing = null, string? failingIntegration = null, bool deleteBaseFailing = false,
+        string? extraFile = null)
     {
         if (baseFailing is not null)
         {
@@ -323,6 +356,19 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
         {
             await File.WriteAllTextAsync(Path.Combine(workspace.Path, "failing-int.txt"), failingIntegration, Ct);
         }
+
+        if (deleteBaseFailing)
+        {
+            File.Delete(Path.Combine(workspace.Path, "failing.txt"));
+        }
+
+        if (extraFile is not null)
+        {
+            var path = Path.Combine(workspace.Path, extraFile.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, "on: push\n", Ct);
+        }
+
 
         await _workspaces.CommitAsync(workspace, "factory: implement", Ct);
         await RunAgentsUntilAcceptanceAsync(task.Id);

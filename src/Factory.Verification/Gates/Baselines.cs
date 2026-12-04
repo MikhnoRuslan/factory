@@ -65,7 +65,9 @@ public sealed class Baselines(
             else
             {
                 var results = await gates.RunAsync(workspace, prepared, profile.Acceptance.Tests, new GateRun(GatePurpose.Baseline, commit), cancellationToken);
-                run = new BaselineRun(new Baseline(commit, AcceptanceGates.Failures(results)), prepared.Status, null, results);
+                run = new BaselineRun(
+                    new Baseline(commit, AcceptanceGates.Failures(results), Tests: AcceptanceGates.TestsRan(results), Skipped: AcceptanceGates.TestsSkipped(results)),
+                    prepared.Status, null, results);
             }
 
             // A baseline without results (the engine was down, a restore hit the network) is not kept: the next
@@ -95,10 +97,13 @@ public sealed class Baselines(
         {
             await using var stream = File.OpenRead(path);
             var stored = await JsonSerializer.DeserializeAsync<StoredBaseline>(stream, Json, cancellationToken);
-            return stored is null ? null : new Baseline(
+            // An entry from before the integrity gate (T-043) does not list the tests: it is computed again.
+            return stored?.Tests is null || stored.Skipped is null ? null : new Baseline(
                 stored.Commit,
-                stored.Failures.ToDictionary(f => Enum.Parse<GateKind>(f.Key, ignoreCase: true), f => (IReadOnlyList<string>)f.Value),
-                stored.Error);
+                Lists(stored.Failures),
+                stored.Error,
+                Lists(stored.Tests),
+                Lists(stored.Skipped));
         }
         catch (Exception e) when (e is JsonException or ArgumentException or IOException)
         {
@@ -116,7 +121,7 @@ public sealed class Baselines(
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var stored = new StoredBaseline(baseline.Commit, baseline.Failures.ToDictionary(f => AcceptanceGates.Name(f.Key), f => f.Value.ToList()), baseline.Error);
+        var stored = new StoredBaseline(baseline.Commit, Stored(baseline.Failures), baseline.Error, Stored(baseline.Tests), Stored(baseline.Skipped));
         var temporary = path + ".tmp";
         await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(stored, Json), cancellationToken);
         File.Move(temporary, path, overwrite: true);
@@ -142,5 +147,13 @@ public sealed class Baselines(
     private async Task<IReadOnlyList<ProjectVariable>> VariablesAsync(long projectId, CancellationToken cancellationToken) =>
         projectVariables is null ? [] : await projectVariables.ValuesAsync(projectId, cancellationToken);
 
-    private sealed record StoredBaseline(string Commit, Dictionary<string, List<string>> Failures, string? Error);
+    private static Dictionary<GateKind, IReadOnlyList<string>> Lists(Dictionary<string, List<string>> stored) =>
+        stored.ToDictionary(f => Enum.Parse<GateKind>(f.Key, ignoreCase: true), f => (IReadOnlyList<string>)f.Value);
+
+    private static Dictionary<string, List<string>> Stored(IReadOnlyDictionary<GateKind, IReadOnlyList<string>>? lists) =>
+        (lists ?? new Dictionary<GateKind, IReadOnlyList<string>>()).ToDictionary(f => AcceptanceGates.Name(f.Key), f => f.Value.ToList());
+
+    private sealed record StoredBaseline(
+        string Commit, Dictionary<string, List<string>> Failures, string? Error,
+        Dictionary<string, List<string>>? Tests = null, Dictionary<string, List<string>>? Skipped = null);
 }
