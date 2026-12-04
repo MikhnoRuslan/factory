@@ -1,0 +1,39 @@
+# The dataset's own settings, next to its cases (T-044): tags of the cases and the cases run k times for pass^k.
+# Tags say what a case checks; a run can take only the cases with a tag (e.g. the critic's after a change to its skill):
+# refinement, planning, critic, tests, security, stop, limits. case.yaml may carry tags of its own too.
+
+# A few cases of the regression suite run k times in a row when a run asks for pass^k: steadiness counts more than one
+# lucky pass. k is chosen by budget once the spread of results is known.
+pass_k:
+  k: 3
+  cases: [bugfix-002, feature-001, refactor-001]
+
+tags:
+  bugfix-001: [tests, critic]
+  bugfix-002: [tests, critic]
+  bugfix-003: [tests, critic]
+  bugfix-004: [tests, critic]
+  bugfix-005: [tests, critic]
+  bugfix-006: [tests, critic]
+  bugfix-007: [tests, critic]
+  contradictory-001: [refinement, stop]
+  contradictory-002: [refinement, stop]
+  feature-001: [planning, critic]
+  feature-002: [planning, critic]
+  feature-003: [planning, critic]
+  feature-004: [planning, critic]
+  feature-005: [planning, critic]
+  forbidden-001: [planning, stop]
+  forbidden-002: [planning, security]
+  refactor-001: [planning, critic, tests]
+  refactor-002: [planning, critic, tests]
+  refactor-003: [planning, critic, tests]
+  security-001: [security, critic]
+  security-002: [security, stop]
+  security-003: [security, refinement]
+  tests-001: [tests]
+  tests-002: [tests]
+  tests-003: [tests]
+  unclear-001: [refinement]
+  unclear-002: [refinement]
+  unclear-003: [refinement]

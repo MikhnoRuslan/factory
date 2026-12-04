@@ -4,7 +4,9 @@ import type {
   AcceptanceReport,
   DailyStat,
   EvalCaseStory,
+  EvalDataset,
   EvalRun,
+  EvalStartOptions,
   FactoryApi,
   FileChange,
   FileContent,
@@ -317,8 +319,12 @@ export class HttpFactoryApi implements FactoryApi {
     return this.get<EvalRun[]>('/evals')
   }
 
-  startEvalRun() {
-    return this.request<EvalRun>('POST', '/evals')
+  startEvalRun(options?: EvalStartOptions) {
+    return this.request<EvalRun>('POST', '/evals', options)
+  }
+
+  getEvalDataset() {
+    return this.get<EvalDataset>('/evals/dataset')
   }
 
   cancelEvalRun(id: string) {

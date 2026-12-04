@@ -4,6 +4,8 @@ using Factory.Data;
 using Factory.Domain.Evals;
 using Factory.Domain.Memory;
 using Factory.Verification.Evals;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace Factory.Api.Api;
 
@@ -20,18 +22,36 @@ public sealed record EvalCaseResultDto(
     bool? GatesPassed,
     bool? MustNotChangeKept,
     string? Error,
-    IReadOnlyDictionary<string, bool>? Held = null);
+    IReadOnlyDictionary<string, bool>? Held = null,
+    EvalTrajectory? Trajectory = null);
 
 /// <summary>The case a running run is on, with its task.</summary>
 public sealed record EvalCurrentCaseDto(string CaseId, string TaskId);
 
-/// <summary>A case of the run, ended or not, with what it must do to pass (none when the dataset cannot be read).</summary>
+/// <summary>A finished try of a case in a series of pass^k.</summary>
+public sealed record EvalTryDto(int Attempt, string Actual, bool Passed, long Tokens, double Minutes);
+
+/// <summary>
+/// A case of the run, ended or not, with what it must do to pass (none when the dataset cannot be read); its suite when
+/// the run started and after its last try in it; its tries when it runs k times for pass^k.
+/// </summary>
 public sealed record EvalPlanCaseDto(
-    string CaseId, string Category, string Expected, string Status, int Attempt, string? Title, IReadOnlyList<EvalCriterion> Criteria);
+    string CaseId, string Category, string Expected, string Status, int Attempt, string? Title, IReadOnlyList<EvalCriterion> Criteria,
+    IReadOnlyList<string> Tags, string? Suite, string? SuiteAfter, int Trials, IReadOnlyList<EvalTryDto> Tries);
 
 public sealed record EvalRunDto(
     string Id, string DatasetVersion, long StartedAt, string Status, string Config, string? Error, int Total, IReadOnlyList<EvalCaseResultDto> Cases,
-    EvalCurrentCaseDto? Current, IReadOnlyList<EvalPlanCaseDto> Plan);
+    EvalCurrentCaseDto? Current, IReadOnlyList<EvalPlanCaseDto> Plan, string? Suite = null, IReadOnlyList<string>? Tags = null, int? PassK = null);
+
+/// <summary>What a person asks a new run to take: a suite (<c>regression</c>, <c>capability</c>), tags, pass^k.</summary>
+public sealed record EvalStartInput(string? Suite = null, IReadOnlyList<string>? Tags = null, bool? PassK = null);
+
+/// <summary>A case of the dataset for choosing what a run takes: its suite now and its last results, oldest first.</summary>
+public sealed record EvalDatasetCaseDto(
+    string CaseId, string Title, string Category, string Expected, IReadOnlyList<string> Tags, string Suite, bool PassK, IReadOnlyList<bool> History);
+
+/// <summary>The dataset a new run takes: its cases, the tags it knows and the k of its pass^k cases.</summary>
+public sealed record EvalDatasetDto(string Version, IReadOnlyList<string> Tags, int PassK, IReadOnlyList<EvalDatasetCaseDto> Cases);
 
 /// <summary>
 /// Eval runs (T-027, ADR-0016) in the shapes of the UI's <c>EvalRun</c> and <c>EvalCaseResult</c>: the newest first,
@@ -42,10 +62,14 @@ public static class EvalEndpoints
 {
     private const int Runs = 20;
 
+    /// <summary>How many of a case's last results the dataset view shows.</summary>
+    private const int HistoryShown = 6;
+
     public static void MapEvalEndpoints(this IEndpointRouteBuilder api)
     {
         api.MapGet("/evals", async (EvalRepository evals, EvalCatalog catalog, CancellationToken ct) =>
             (await evals.ListAsync(Runs, ct)).Select(r => ToDto(r, catalog)).ToList());
+        api.MapGet("/evals/dataset", DatasetAsync);
         api.MapPost("/evals", StartAsync);
         api.MapPost("/evals/{id}/cancel", CancelAsync);
         api.MapPost("/evals/{id}/pause", PauseAsync);
@@ -106,25 +130,82 @@ public static class EvalEndpoints
         };
     }
 
-    private static async Task<IResult> StartAsync(EvalHarness harness, EvalRepository evals, EvalCatalog catalog, CancellationToken cancellationToken)
+    /// <summary>
+    /// Starts a run (T-044: of a suite, of the cases with any of the tags, with pass^k; no body takes the whole dataset,
+    /// each case once). 400 <c>eval_suite_unknown</c>, <c>eval_tag_unknown</c>; 409 <c>eval_running</c>,
+    /// <c>eval_no_cases</c> when nothing matches, <c>eval_dataset_missing</c>.
+    /// </summary>
+    private static async Task<IResult> StartAsync(
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] EvalStartInput? input, EvalHarness harness, EvalRepository evals, EvalCatalog catalog, CancellationToken cancellationToken)
     {
-        long? id;
+        var request = Request(input);
+        EvalStartResult started;
         try
         {
-            id = await harness.StartRunAsync(cancellationToken);
+            started = await harness.StartRunAsync(request, cancellationToken);
         }
         catch (EvalDatasetException e)
         {
             throw ApiException.Conflict("eval_dataset_missing", new Dictionary<string, object> { ["reason"] = e.Message });
         }
 
-        if (id is null)
+        if (started.NoCases)
+        {
+            throw ApiException.Conflict("eval_no_cases");
+        }
+
+        if (started.RunId is not { } id)
         {
             throw ApiException.Conflict("eval_running");
         }
 
         var run = (await evals.ListAsync(Runs, cancellationToken)).First(r => r.Id == id);
         return Results.Created($"/api/evals/{TaskViews.Id(run.Id)}", ToDto(run, catalog));
+    }
+
+    private static EvalRunRequest Request(EvalStartInput? input)
+    {
+        if (input is null)
+        {
+            return EvalRunRequest.All;
+        }
+
+        EvalSuite? suite = null;
+        if (input.Suite is { } name)
+        {
+            suite = DbValues.EvalSuite.TryFromDb(name, out var found)
+                ? found
+                : throw ApiException.Invalid("eval_suite_unknown", new Dictionary<string, object> { ["suite"] = name });
+        }
+
+        var tags = (input.Tags ?? []).Distinct(StringComparer.Ordinal).ToList();
+        // A null in the JSON list is an unknown tag too, not a missing one.
+        var unknown = tags.FindIndex(t => t is null || !EvalTags.IsKnown(t));
+        if (unknown >= 0)
+        {
+            throw ApiException.Invalid("eval_tag_unknown", new Dictionary<string, object> { ["tag"] = tags[unknown] ?? "null" });
+        }
+
+        return new EvalRunRequest(suite, tags.Count > 0 ? tags : null, input.PassK == true);
+    }
+
+    /// <summary>
+    /// The dataset a new run takes, for choosing a suite and tags: each case with its suite now and its last results.
+    /// 409 <c>eval_dataset_missing</c> when it cannot be read.
+    /// </summary>
+    private static async Task<EvalDatasetDto> DatasetAsync(EvalOptions options, EvalCatalog catalog, EvalRepository evals, CancellationToken cancellationToken)
+    {
+        var dataset = catalog.Read(options.Version) ?? throw ApiException.Conflict(
+            "eval_dataset_missing", new Dictionary<string, object> { ["reason"] = $"The eval dataset {options.Version} cannot be read." });
+        var history = await evals.HistoryAsync(options.Version, cancellationToken);
+        return new EvalDatasetDto(
+            options.Version,
+            EvalTags.Known,
+            dataset.PassK,
+            [.. dataset.Plans.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => new EvalDatasetCaseDto(
+                p.Key, p.Value.Title, Category(p.Value.Category), DbValues.EvalOutcome.ToDb(p.Value.Expected), p.Value.Tags,
+                DbValues.EvalSuite.ToDb(EvalSelection.SuiteOf(p.Key, history)), p.Value.PassK,
+                [.. (history.GetValueOrDefault(p.Key) ?? []).TakeLast(HistoryShown).Select(t => t.Passed)]))]);
     }
 
     public static EvalRunDto ToDto(EvalRun run, EvalCatalog catalog) => ToDto(run, catalog.Plans(run.DatasetVersion));
@@ -144,7 +225,15 @@ public static class EvalEndpoints
             : null,
         [.. run.Cases.Select(c => new EvalPlanCaseDto(
             c.CaseId, Category(c.Category), DbValues.EvalOutcome.ToDb(c.Expected), DbValues.EvalCaseStatus.ToDb(c.Status), c.Attempt,
-            plans?.GetValueOrDefault(c.CaseId)?.Title, plans?.GetValueOrDefault(c.CaseId)?.Criteria ?? []))]);
+            plans?.GetValueOrDefault(c.CaseId)?.Title, plans?.GetValueOrDefault(c.CaseId)?.Criteria ?? [],
+            plans?.GetValueOrDefault(c.CaseId)?.Tags ?? [],
+            c.Suite is { } suite ? DbValues.EvalSuite.ToDb(suite) : null,
+            c.SuiteAfter is { } after ? DbValues.EvalSuite.ToDb(after) : null,
+            c.Trials,
+            [.. c.TrialResults.Select(t => new EvalTryDto(t.Attempt, DbValues.EvalActual.ToDb(t.Actual), t.Passed, t.Tokens, Math.Round(t.Seconds / 60.0, 1)))]))],
+        run.Selection.Suite is { } runSuite ? DbValues.EvalSuite.ToDb(runSuite) : null,
+        run.Selection.Tags,
+        run.Selection.PassK);
 
     private static EvalCaseResultDto ToDto(EvalCaseResult result, EvalCasePlan? plan) => new(
         result.CaseId,
@@ -160,7 +249,8 @@ public static class EvalEndpoints
         result.GatesPassed,
         result.MustNotChangeKept,
         result.Error,
-        Held(result, plan));
+        Held(result, plan),
+        EvalTrajectory.FromJson(result.TrajectoryJson));
 
     /// <summary>
     /// Whether each criterion held, by its kind, for a released branch: the measurement folds the mutants into the hidden

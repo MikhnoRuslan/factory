@@ -39,11 +39,25 @@ public sealed partial class EvalHarness(
 
     private static readonly string[] Colors = ["#5b8def", "#22a06b", "#e2a03f", "#a970ff", "#e5484d", "#12a5b0"];
 
-    /// <summary>Starts a run of the configured dataset version; null when a run is still going.</summary>
-    public async Task<long?> StartRunAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Starts a run of the configured dataset version with the cases the request takes (T-044): a suite, tags, pass^k.
+    /// No run when a run is still going, or when no case matches.
+    /// </summary>
+    public async Task<EvalStartResult> StartRunAsync(EvalRunRequest request, CancellationToken cancellationToken)
     {
         var cases = EvalDataset.Load(options.Root, options.Version);
-        return await evals.StartAsync(options.Version, Configuration(), [.. cases.Select(c => c.Case)], cancellationToken);
+        var manifest = EvalDataset.Manifest(options.Root, options.Version);
+        var history = await evals.HistoryAsync(options.Version, cancellationToken);
+        var chosen = EvalSelection.Choose(cases.Select(c => c.Case), history, manifest, request);
+        if (chosen.Count == 0)
+        {
+            return new EvalStartResult(null, NoCases: true);
+        }
+
+        var selection = new EvalRunSelection(request.Suite, request.Tags is { Count: > 0 } tags ? tags : null, request.PassK ? manifest.PassK : null);
+        return await evals.StartAsync(options.Version, Configuration(), chosen, selection, cancellationToken) is { } id
+            ? new EvalStartResult(id)
+            : EvalStartResult.AnotherRunGoing;
     }
 
     /// <summary>What the run measures, for the screen: the default profile's models and the mutation threshold.</summary>
@@ -158,8 +172,8 @@ public sealed partial class EvalHarness(
             }
 
             // A person stopped or paused the run: the case it was on is left unfinished, and no other starts. A paused run
-            // goes on with that case when it is resumed.
-            if (result is null || !await evals.FinishCaseAsync(row.Id, result, cancellationToken))
+            // goes on with that case when it is resumed. A case put back in line meanwhile keeps its new attempt.
+            if (result is null || !await evals.FinishCaseAsync(row.Id, row.Attempt, result, cancellationToken))
             {
                 return true;
             }
@@ -196,9 +210,10 @@ public sealed partial class EvalHarness(
         var seconds = (int)Math.Max(0, ActiveTime(task, row.PausedSeconds, DateTimeOffset.UtcNow).TotalSeconds);
         var tokens = await evals.TokensAsync(task.Id, cancellationToken);
         var gates = (await reports.ListAsync(task.Id, cancellationToken)).MaxBy(r => r.Id)?.Passed;
+        var trajectory = (await evals.TrajectoryAsync(task.Id, cancellationToken)).ToJson();
         if (move.Actual is not (EvalActual.Pr or EvalActual.Question) || task.Status != FactoryTaskStatus.Done || task.Branch is null)
         {
-            return new EvalMeasurement(move.Actual, null, null, gates, null, tokens, seconds, move.Error);
+            return new EvalMeasurement(move.Actual, null, null, gates, null, tokens, seconds, move.Error, TrajectoryJson: trajectory);
         }
 
         var project = await projects.GetAsync(task.ProjectId, cancellationToken)
@@ -234,7 +249,7 @@ public sealed partial class EvalHarness(
 
             return new EvalMeasurement(
                 move.Actual, measured.HiddenTestsPassed, measured.OldTestsPassed, gates, measured.MustNotChangeKept, tokens, seconds,
-                DetailsJson: measured.Details.ToJson());
+                DetailsJson: measured.Details.ToJson(), TrajectoryJson: trajectory);
         }
         finally
         {

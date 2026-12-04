@@ -2,9 +2,9 @@ import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { useQuery } from '../api/context'
-import type { EvalCaseResult, EvalCaseStory, EvalStoryEntry, Executor } from '../api/types'
+import type { EvalCaseResult, EvalCaseStory, EvalStoryEntry, Executor, StepKind } from '../api/types'
 import { Chip, ErrorBox, ExecutorChip, Loading, StepIcon } from '../components/ui'
-import { caseFindings, passed, type CaseFinding } from '../domain/evals'
+import { caseFindings, passed, stepCosts, worseTrajectory, type CaseFinding } from '../domain/evals'
 import { formatDuration, formatTokens } from '../domain/format'
 import { stepName } from '../domain/task'
 import i18n from '../i18n'
@@ -18,12 +18,15 @@ const EVENTS = ['approve_plan', 'request_plan_changes', 'resolve_stop', 'stopped
  * what each said, so a person sees what went wrong without opening the task. A case still running has no result yet:
  * its steps are shown as they come (every task event reloads the queries).
  */
-export function EvalCaseStoryPanel({ runId, caseId, taskId, result, onClose }: {
+export function EvalCaseStoryPanel({ runId, caseId, taskId, result, onClose, before, beforeRun }: {
   runId: string
   caseId: string
   taskId?: string | null
   result?: EvalCaseResult
   onClose: () => void
+  /** The same case in the run it is compared with, for its trajectory. */
+  before?: EvalCaseResult
+  beforeRun?: string
 }) {
   const { t } = useTranslation()
   const storyQ = useQuery((a) => a.getEvalCaseStory(runId, caseId), [runId, caseId])
@@ -45,6 +48,7 @@ export function EvalCaseStoryPanel({ runId, caseId, taskId, result, onClose }: {
             {result
               ? <Findings result={result} story={story} />
               : <div className="row"><span className="st running" aria-hidden /><span>{t('evals.story.running')}</span></div>}
+            {result?.trajectory && <Trajectory result={result} before={before} beforeRun={beforeRun} />}
             <div className="stack" style={{ gap: 8 }}>
               <span className="section-title">{t('evals.story.steps')}</span>
               {story.steps.length === 0
@@ -54,6 +58,47 @@ export function EvalCaseStoryPanel({ runId, caseId, taskId, result, onClose }: {
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+/**
+ * How the case got where it ended: its loops and where its tokens and time went by step; against the run it is
+ * compared with, each metric that got worse.
+ */
+function Trajectory({ result, before, beforeRun }: { result: EvalCaseResult; before?: EvalCaseResult; beforeRun?: string }) {
+  const { t } = useTranslation()
+  const tr = result.trajectory!
+  const worse = worseTrajectory(result, before)
+  return (
+    <div className="stack" style={{ gap: 8 }} aria-label={t('evals.story.trajectory')} role="group">
+      <span className="section-title">{t('evals.story.trajectory')}</span>
+      <span>
+        {t('evals.story.trajectoryLine', { steps: tr.steps, rounds: tr.criticRounds, fixes: tr.fixes, questions: tr.questions })}
+        {tr.toolCalls != null && <> · {t('evals.story.toolCalls', { n: tr.toolCalls })}</>}
+      </span>
+      {worse.length > 0 && (
+        <div className="remark">
+          <span className="sev medium">!</span>
+          <span>
+            {worse.map((c) => t('evals.change', { metric: t(`evals.metric.${c.metric}`), was: c.was, now: c.now })).join(', ')}
+            {beforeRun && <span className="faint"> · {t('evals.story.comparedWith', { run: beforeRun })}</span>}
+          </span>
+        </div>
+      )}
+      {tr.perStep.length > 0 && (
+        <table className="list" style={{ maxWidth: 520 }} aria-label={t('evals.story.costByStep')}>
+          <tbody>
+            {stepCosts(tr).map((s) => (
+              <tr key={s.kind} style={{ cursor: 'default' }}>
+                <td>{stepName({ kind: s.kind as StepKind, name: s.kind })} <span className="faint">{t('evals.story.stepRuns', { n: s.runs })}</span></td>
+                <td className="num mono">{formatTokens(s.tokens)}</td>
+                <td className="num mono">{formatDuration(s.seconds * 1000)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   )
 }

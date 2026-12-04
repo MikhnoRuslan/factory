@@ -115,6 +115,16 @@ describe('HttpFactoryApi', () => {
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(['GET /api/evals', 'POST /api/evals', 'POST /api/evals', 'POST /api/evals/3/cancel'])
   })
 
+  it('starts an eval run of a suite and tags and reads the dataset', async () => {
+    const calls = fakeFetch({ status: 201, body: { id: '4' } }, { status: 200, body: { version: 'v1', tags: [], passK: 3, cases: [] } })
+    const api = new HttpFactoryApi()
+
+    await api.startEvalRun({ suite: 'regression', tags: ['critic'], passK: true })
+    expect((await api.getEvalDataset()).passK).toBe(3)
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(['POST /api/evals', 'GET /api/evals/dataset'])
+    expect(calls[0]!.body).toEqual({ suite: 'regression', tags: ['critic'], passK: true })
+  })
+
   it('reaches project memory by fact id and sends the review action', async () => {
     const calls = fakeFetch({ status: 200, body: [] }, { status: 204 }, { status: 200, text: '# Memory' })
     const api = new HttpFactoryApi()

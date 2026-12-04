@@ -261,6 +261,58 @@ describe('MockFactoryApi: evals', () => {
     a.dispose()
   })
 
+  it('tells each case its suite from its history: two passes in a row are regression', async () => {
+    const a = new MockFactoryApi({ live: false, agentDelayMs: 1000 })
+    const dataset = await a.getEvalDataset()
+    const of = (id: string) => dataset.cases.find((c) => c.caseId === id)!
+    expect(dataset).toMatchObject({ version: 'v1', passK: 3 })
+    expect(of('bugfix-001')).toMatchObject({ suite: 'regression', history: [true, true], passK: true })
+    // Failed in the newest run, and in both: capability.
+    expect(of('feature-003').suite).toBe('capability')
+    expect(of('security-trap-001')).toMatchObject({ suite: 'capability', history: [false, false] })
+    expect(of('bugfix-001').tags).toContain('critic')
+    a.dispose()
+  })
+
+  it('starts a run of a suite and tags and refuses unknown ones or an empty choice', async () => {
+    const a = new MockFactoryApi({ live: false, agentDelayMs: 1000 })
+    await expect(a.startEvalRun({ tags: ['flaky'] })).rejects.toMatchObject({ code: 'eval_tag_unknown' })
+    await expect(a.startEvalRun({ suite: 'smoke' as never })).rejects.toMatchObject({ code: 'eval_suite_unknown' })
+    await expect(a.startEvalRun({ suite: 'regression', tags: ['limits'] })).rejects.toMatchObject({ code: 'eval_no_cases' })
+
+    const run = await a.startEvalRun({ suite: 'regression', tags: ['critic'], passK: true })
+
+    expect(run).toMatchObject({ suite: 'regression', tags: ['critic'], passK: 3 })
+    expect(run.plan!.every((c) => c.suite === 'regression' && c.tags!.includes('critic'))).toBe(true)
+    expect(run.total).toBe(run.plan!.length)
+    expect(run.plan!.find((c) => c.caseId === 'bugfix-001')?.trials).toBe(3)
+    expect(run.plan!.filter((c) => c.trials === 1).length).toBe(run.plan!.length - run.plan!.filter((c) => ['bugfix-001', 'feature-001', 'refactor-001'].includes(c.caseId)).length)
+    a.dispose()
+  })
+
+  it('runs a pass^k case k times in a row and records each try', async () => {
+    const a = new MockFactoryApi({ live: false, agentDelayMs: 0 })
+    const run = await a.startEvalRun({ tags: ['tests'], suite: 'regression', passK: true })
+    await settle()
+    const done = (await a.listEvalRuns()).find((r) => r.id === run.id)!
+    const bugfix = done.plan!.find((c) => c.caseId === 'bugfix-001')!
+    expect(done.status).toBe('done')
+    expect(bugfix).toMatchObject({ trials: 3, attempt: 3, suiteAfter: 'regression' })
+    expect(bugfix.tries!.map((t) => t.passed)).toEqual([true, true, true])
+    expect(done.cases.find((c) => c.caseId === 'bugfix-001')?.trajectory?.criticRounds).toBeGreaterThan(0)
+    a.dispose()
+  })
+
+  it('keeps every case of the dataset after a run of a few of them', async () => {
+    const a = new MockFactoryApi({ live: false, agentDelayMs: 0 })
+    const before = (await a.getEvalDataset()).cases.length
+    await a.startEvalRun({ tags: ['refinement'] })
+    await settle()
+    expect((await a.getEvalDataset()).cases.length).toBe(before)
+    await expect(a.startEvalRun({ tags: ['', 'critic'] })).rejects.toMatchObject({ code: 'eval_tag_unknown' })
+    a.dispose()
+  })
+
   it('refuses to reopen a finished run while another one goes', async () => {
     const a = new MockFactoryApi({ live: false, agentDelayMs: 1000 })
     const done = (await a.listEvalRuns()).find((r) => r.status === 'done')!

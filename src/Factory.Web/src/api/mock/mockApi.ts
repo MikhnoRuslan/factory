@@ -2,7 +2,12 @@
 import type {
   AcceptanceReport,
   DailyStat,
+  EvalCaseResult,
+  EvalDataset,
+  EvalPlanCase,
   EvalRun,
+  EvalStartOptions,
+  EvalSuite,
   FactoryApi,
   FileChange,
   FileContent,
@@ -48,6 +53,7 @@ import type {
 import { defaultProfile, seed } from './seed'
 import { memorySeed } from './memorySeed'
 import { evalCaseStory } from './evalStory'
+import { EVAL_TAGS, PASS_K } from './evalPlan'
 import { filesSeed, type FilesStore } from './filesSeed'
 import {
   checkFiles, diffFiles, filesDigest, folderFiles, frontMatter, fromBase64, isBinary, isStoredPath, normalizeFile, normalizePath, profilePath, readZip,
@@ -128,6 +134,16 @@ export class MockFactoryApi implements FactoryApi {
     this.acceptance = data.acceptanceReports
     this.profiles = data.profiles
     this.evalRuns = data.evalRuns
+    // The dataset's cases, fixed like the real dataset's folder: every case any seeded run lists, newest run first.
+    const catalog = new Map<string, EvalPlanCase>()
+    for (const run of this.evalRuns) for (const p of run.plan ?? []) if (!catalog.has(p.caseId)) catalog.set(p.caseId, clone(p))
+    this.evalCatalog = [...catalog.values()]
+    // The history the suites follow from: every try of the seeded runs, oldest run first.
+    for (const run of [...this.evalRuns].reverse()) {
+      for (const p of run.plan ?? []) {
+        for (const t of p.tries ?? []) this.evalHistory.set(p.caseId, [...(this.evalHistory.get(p.caseId) ?? []), t.passed])
+      }
+    }
     this.storedFiles = filesSeed(this.now())
     // Every seeded project was checked an hour ago, against its current profile.
     // One project with somebody on its mail list, the others without (T-014).
@@ -1000,9 +1016,43 @@ export class MockFactoryApi implements FactoryApi {
   }
 
   // ---------- evals ----------
-  async startEvalRun(): Promise<EvalRun> {
+  /** Every finished try of each case, oldest first, across runs: two passes in a row make a case regression. */
+  private readonly evalHistory = new Map<string, boolean[]>()
+
+  private suiteNow(caseId: string): EvalSuite {
+    const history = this.evalHistory.get(caseId) ?? []
+    return history.length >= 2 && history.slice(-2).every((p) => p) ? 'regression' : 'capability'
+  }
+
+  /** The dataset's cases; a run of a few of them leaves the others in it. */
+  private evalCatalog: EvalPlanCase[] = []
+
+  private evalCases(): EvalPlanCase[] {
+    return this.evalCatalog
+  }
+
+  async getEvalDataset(): Promise<EvalDataset> {
+    return clone({
+      version: 'v1',
+      tags: EVAL_TAGS,
+      passK: PASS_K.k,
+      cases: this.evalCases().map((c) => ({
+        caseId: c.caseId, title: c.title ?? c.caseId, category: c.category, expected: c.expected, tags: c.tags ?? [],
+        suite: this.suiteNow(c.caseId), passK: PASS_K.cases.includes(c.caseId), history: (this.evalHistory.get(c.caseId) ?? []).slice(-6),
+      })),
+    })
+  }
+
+  async startEvalRun(options: EvalStartOptions = {}): Promise<EvalRun> {
+    if (options.suite && options.suite !== 'regression' && options.suite !== 'capability') throw new FactoryApiError('eval_suite_unknown', { suite: options.suite })
+    const unknownTag = options.tags?.find((t) => typeof t !== 'string' || !EVAL_TAGS.includes(t))
+    if (unknownTag !== undefined) throw new FactoryApiError('eval_tag_unknown', { tag: String(unknownTag) })
     if (this.evalRuns.some((r) => r.status === 'running' || r.status === 'paused')) throw new FactoryApiError('eval_running')
-    const prev = this.evalRuns.find((r) => r.status === 'done')
+    const tags = options.tags?.length ? options.tags : undefined
+    const chosen = this.evalCases()
+      .filter((c) => !options.suite || this.suiteNow(c.caseId) === options.suite)
+      .filter((c) => !tags || (c.tags ?? []).some((t) => tags.includes(t)))
+    if (chosen.length === 0) throw new FactoryApiError('eval_no_cases')
     const run: EvalRun = {
       id: `run-${this.evalRuns.length + 1}`,
       datasetVersion: 'v1',
@@ -1010,14 +1060,36 @@ export class MockFactoryApi implements FactoryApi {
       status: 'running',
       config: 'Current factory configuration',
       cases: [],
-      total: prev?.cases.length ?? 0,
-      // Every case is listed from the start, pending until its turn.
-      plan: clone(prev?.plan ?? []).map((c) => ({ ...c, status: 'pending' as const, attempt: 1 })),
+      total: chosen.length,
+      // Every case is listed from the start, pending until its turn, in the suite it is in now.
+      plan: clone(chosen).map((c) => ({
+        ...c, status: 'pending' as const, attempt: 1, suite: this.suiteNow(c.caseId), suiteAfter: null, tries: [],
+        trials: options.passK && PASS_K.cases.includes(c.caseId) ? PASS_K.k : 1,
+      })),
+      suite: options.suite ?? null,
+      tags: tags ?? null,
+      passK: options.passK ? PASS_K.k : null,
     }
     this.evalRuns.unshift(run)
     this.emit({ type: 'eval_updated', runId: run.id })
     this.advanceEval(run)
     return clone(run)
+  }
+
+  /**
+   * Adds a finished try to the case's history and series; a pass^k case that passed with tries left goes back in line
+   * at once as its next attempt. True when it did.
+   */
+  private finishTry(run: EvalRun, planned: EvalPlanCase, result: EvalCaseResult): boolean {
+    const ok = result.actual === result.expected && result.hiddenTestsPassed && result.oldTestsPassed !== false && result.mustNotChangeKept !== false
+    this.evalHistory.set(planned.caseId, [...(this.evalHistory.get(planned.caseId) ?? []), ok])
+    planned.tries = [...(planned.tries ?? []), { attempt: planned.attempt, actual: result.actual, passed: ok, tokens: result.tokens, minutes: result.minutes }]
+    planned.suiteAfter = this.suiteNow(planned.caseId)
+    if (!ok || planned.tries.length >= (planned.trials ?? 1)) return false
+    planned.status = 'pending'
+    planned.attempt += 1
+    run.cases = run.cases.filter((c) => c.caseId !== planned.caseId)
+    return true
   }
 
   /** A run reopened for a rerun: the cases it takes and the status it returns to. */
@@ -1031,8 +1103,11 @@ export class MockFactoryApi implements FactoryApi {
     this.evalTimers.set(run.id, generation)
     const plan = run.plan ?? []
     const reopened = this.evalReopened.get(run.id)
+    // A pass^k series goes on before anything else in line: its tries go in a row.
+    const takes = (c: EvalPlanCase) => c.status === 'pending' && (!reopened || reopened.only.includes(c.caseId))
     const next = plan.find((c) => c.status === 'running')
-      ?? plan.find((c) => c.status === 'pending' && (!reopened || reopened.only.includes(c.caseId)))
+      ?? plan.find((c) => takes(c) && (c.tries?.length ?? 0) > 0)
+      ?? plan.find(takes)
     if (!next) {
       run.status = reopened?.from ?? 'done'
       this.evalReopened.delete(run.id)
@@ -1045,17 +1120,16 @@ export class MockFactoryApi implements FactoryApi {
     this.later(() => {
       if (run.status !== 'running' || this.evalTimers.get(run.id) !== generation) return
       const prev = this.evalRuns.find((r) => r.id !== run.id && r.status === 'done' && r.cases.some((c) => c.caseId === next.caseId))
-      const result = clone(prev?.cases.find((c) => c.caseId === next.caseId))
-      if (result) {
-        run.cases = [...run.cases.filter((c) => c.caseId !== next.caseId), { ...result, tokens: Math.round(result.tokens * 0.95) }]
-        next.status = result.actual === 'error' ? 'error' : 'done'
-      } else {
-        next.status = 'error'
-        run.cases = [...run.cases.filter((c) => c.caseId !== next.caseId), {
+      const replayed = clone(prev?.cases.find((c) => c.caseId === next.caseId))
+      const result: EvalCaseResult = replayed
+        ? { ...replayed, tokens: Math.round(replayed.tokens * 0.95) }
+        : {
           caseId: next.caseId, category: next.category, expected: next.expected, actual: 'error', hiddenTestsPassed: false,
           tokens: 0, minutes: 0, error: 'No earlier result to replay in the mock',
-        }]
-      }
+        }
+      run.cases = [...run.cases.filter((c) => c.caseId !== next.caseId), result]
+      next.status = result.actual === 'error' ? 'error' : 'done'
+      this.finishTry(run, next, result)
       this.advanceEval(run)
     }, (this.agentDelay * 1.5) / Math.max(1, plan.length))
   }
@@ -1071,6 +1145,8 @@ export class MockFactoryApi implements FactoryApi {
     if (!going || planned.status !== 'pending') {
       planned.status = 'pending'
       planned.attempt += 1
+      // A new series of tries: pass^k counts from here on.
+      planned.tries = []
       run.cases = run.cases.filter((c) => c.caseId !== caseId)
     }
     const reopened = this.evalReopened.get(run.id)
@@ -1081,7 +1157,7 @@ export class MockFactoryApi implements FactoryApi {
     }
     // The case a stop left halfway is not going on: it starts afresh when rerun too.
     for (const stale of run.plan ?? []) {
-      if (stale.status === 'running') { stale.status = 'pending'; stale.attempt += 1 }
+      if (stale.status === 'running') { stale.status = 'pending'; stale.attempt += 1; stale.tries = [] }
     }
     this.evalReopened.set(run.id, { from: run.status, only: [caseId] })
     run.status = 'running'

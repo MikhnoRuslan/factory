@@ -39,6 +39,9 @@ public sealed class DbValueMap<T>
         _fromDb.TryGetValue(value, out var result)
             ? result
             : throw new InvalidOperationException($"Unknown {typeof(T).Name} value '{value}' in the database.");
+
+    /// <summary>The value for a name from outside the database (a request); false for an unknown name.</summary>
+    public bool TryFromDb(string value, out T result) => _fromDb.TryGetValue(value, out result);
 }
 
 public static class DbValues
@@ -305,6 +308,12 @@ public static class DbValues
         [Domain.Evals.EvalActual.Question] = "question",
         [Domain.Evals.EvalActual.Stop] = "stop",
         [Domain.Evals.EvalActual.Error] = "error",
+    });
+
+    public static readonly DbValueMap<EvalSuite> EvalSuite = new(new Dictionary<EvalSuite, string>
+    {
+        [Domain.Evals.EvalSuite.Regression] = "regression",
+        [Domain.Evals.EvalSuite.Capability] = "capability",
     });
 
     public static readonly DbValueMap<EvalRunStatus> EvalRunStatus = new(new Dictionary<EvalRunStatus, string>

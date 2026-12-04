@@ -500,6 +500,38 @@ export interface EvalCaseResult {
    * tests and both kinds of protected paths into one flag, this tells them apart. Absent when nothing was released.
    */
   held?: Partial<Record<EvalCriterion['kind'], boolean>> | null
+  /** How the case's task got where it ended; absent for a case measured before trajectories were kept. */
+  trajectory?: EvalTrajectory | null
+}
+
+/**
+ * `regression`: the cases that pass steadily (two passes in a row put a case there), a drop is a regression;
+ * `capability`: those the factory cannot do yet, where a low pass rate is expected.
+ */
+export type EvalSuite = 'regression' | 'capability'
+
+/** How a case's task got where it ended, next to whether it passed: a pass at twice the rounds is a regression too. */
+export interface EvalTrajectory {
+  /** Step runs that started. */
+  steps: number
+  criticRounds: number
+  /** Implement runs that fixed what acceptance found. */
+  fixes: number
+  /** Questions Refinement asked the human (the simulator in an eval). */
+  questions: number
+  /** Tool calls the CLIs told; null when they told none. */
+  toolCalls?: number | null
+  /** Tokens and time by kind of step, in the order the kinds first ran. */
+  perStep: { kind: string; runs: number; tokens: number; seconds: number }[]
+}
+
+/** A finished try of a case in its series: one for a case run once, up to k for pass^k. */
+export interface EvalTry {
+  attempt: number
+  actual: EvalCaseResult['actual']
+  passed: boolean
+  tokens: number
+  minutes: number
 }
 
 /** One thing a case must do to pass: what the measurement of its task checks. */
@@ -527,6 +559,16 @@ export interface EvalPlanCase {
   title?: string | null
   /** What the case must do to pass; empty when the dataset of the run is no longer at hand. */
   criteria: EvalCriterion[]
+  /** What the case checks: `refinement`, `planning`, `critic`, `tests`, `security`, `stop`, `limits`. */
+  tags?: string[]
+  /** The suite the case was in when the run started; absent for a run from before the suites. */
+  suite?: EvalSuite | null
+  /** The suite after the case's last try in this run; absent until a try finished. */
+  suiteAfter?: EvalSuite | null
+  /** Tries in a row the case gets: k for a pass^k case, else 1. */
+  trials?: number
+  /** The finished tries of the current series, oldest first. */
+  tries?: EvalTry[]
 }
 
 export interface EvalRun {
@@ -549,6 +591,42 @@ export interface EvalRun {
   current?: { caseId: string; taskId: string } | null
   /** Every case of the run from its start, the pending ones too. */
   plan?: EvalPlanCase[]
+  /** The suite the run takes; absent: both. */
+  suite?: EvalSuite | null
+  /** The run takes the cases with any of these tags; absent: all. */
+  tags?: string[] | null
+  /** The k of the run's pass^k cases; absent when every case runs once. */
+  passK?: number | null
+}
+
+/** What a new run takes: a suite (absent: both), cases with any of the tags (absent: all), pass^k for the dataset's few. */
+export interface EvalStartOptions {
+  suite?: EvalSuite
+  tags?: string[]
+  passK?: boolean
+}
+
+/** A case of the dataset with its suite now and its last results, oldest first. */
+export interface EvalDatasetCase {
+  caseId: string
+  title: string
+  category: string
+  expected: EvalCaseResult['expected']
+  tags: string[]
+  suite: EvalSuite
+  /** Runs k times in a row when a run asks for pass^k. */
+  passK: boolean
+  history: boolean[]
+}
+
+/** The dataset a new run takes. */
+export interface EvalDataset {
+  version: string
+  /** Every tag a case can have. */
+  tags: string[]
+  /** The k the pass^k cases run with. */
+  passK: number
+  cases: EvalDatasetCase[]
 }
 
 /** A step run of a case's task with what it said, or a human's action between steps. */
@@ -1002,7 +1080,13 @@ export interface FactoryApi {
   exportMemoryMarkdown(projectId: ProjectId): Promise<string>
 
   listEvalRuns(): Promise<EvalRun[]>
-  startEvalRun(): Promise<EvalRun>
+  /**
+   * Starts a run of the whole dataset, or of a suite and the cases with any of the tags; with pass^k the dataset's few
+   * pass^k cases run k times in a row. Refused with `eval_no_cases` when no case matches.
+   */
+  startEvalRun(options?: EvalStartOptions): Promise<EvalRun>
+  /** The dataset a new run takes, each case with its suite now: for choosing what a run takes. */
+  getEvalDataset(): Promise<EvalDataset>
   /** Stops a running or paused run: no further case starts and the task of the case going on is cancelled. */
   cancelEvalRun(id: string): Promise<void>
   /** Pauses a running run: no further case starts and the task of the case going on stops after its current step. */
