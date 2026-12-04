@@ -31,6 +31,18 @@ public enum StopCode
     /// branch of that name since the factory chose it (T-047). The branch is not renamed silently: a PR may be open.
     /// </summary>
     BranchConflict,
+
+    /// <summary>
+    /// Refinement refused the task (T-037): it contradicts itself or the project's rules, or it needs paths the project
+    /// forbids. A human restarts it with a clarification (from Refinement) or cancels it.
+    /// </summary>
+    TaskBlocked,
+
+    /// <summary>
+    /// Implement answered that a fix needs a human decision (T-037): another fix would not help, so the task stops
+    /// at once instead of using up its fixes.
+    /// </summary>
+    NeedsHuman,
 }
 
 /// <summary>Why a task stopped; the UI renders it from the code, the message is for logs.</summary>
@@ -56,7 +68,10 @@ public abstract record StopResolution
     /// <summary>Continue with the work of this critic round as if the judge had picked it.</summary>
     public sealed record TakeRound(int Round) : StopResolution;
 
-    /// <summary>Start production again from Implement, with a hint for the agent.</summary>
+    /// <summary>
+    /// Start production again from Implement, with a hint for the agent; a task Refinement refused starts again from
+    /// Refinement, the hint clarifying the task.
+    /// </summary>
     public sealed record Restart(string Hint) : StopResolution;
 
     public sealed record Cancel : StopResolution;

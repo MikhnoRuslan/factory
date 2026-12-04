@@ -149,6 +149,50 @@ public sealed class EvalRepositoryTests(PostgresFixture postgres) : DatabaseTest
         Assert.NotNull(await evals.StartAsync("v1", "c", Cases, Ct));
     }
 
+    [Fact]
+    public async Task Alive_marks_give_the_gap_since_the_last_one_and_a_resume_starts_them_afresh()
+    {
+        var evals = new EvalRepository(DataSource);
+        var runId = (await evals.StartAsync("v1", "c", Cases, Ct))!.Value;
+        var (_, task) = await EvalTaskAsync(runId);
+        var cases = await evals.UnfinishedAsync(runId, Ct);
+        var gaps = new List<TimeSpan?>();
+        TimeSpan Gap(DateTimeOffset? previous, DateTimeOffset now)
+        {
+            gaps.Add(now - previous);
+            return previous is { } last && now - last > TimeSpan.FromMinutes(3) ? now - last : TimeSpan.Zero;
+        }
+
+        Assert.Null(await evals.MarkCaseAliveAsync(cases[0].Id, Gap, Ct));
+        await evals.StartCaseAsync(cases[0].Id, task.Id, Ct);
+
+        Assert.Equal<(TimeSpan, int)?>((TimeSpan.Zero, 0), await evals.MarkCaseAliveAsync(cases[0].Id, Gap, Ct));
+        Assert.Null(gaps[^1]);
+
+        // The factory was down for two hours after the last mark: the mark and the downtime are written together.
+        await ExecuteAsync($"UPDATE eval_case_results SET alive_at = now() - interval '2 hours' WHERE id = {cases[0].Id}");
+        var mark = (await evals.MarkCaseAliveAsync(cases[0].Id, Gap, Ct))!.Value;
+        Assert.InRange(mark.PausedSeconds, 7190, 7210);
+        Assert.Equal(mark.PausedSeconds, (await evals.UnfinishedAsync(runId, Ct))[0].PausedSeconds);
+        var downtime = mark.PausedSeconds;
+
+        // A pause is counted on resume, and the marks start again then: the pause is not counted twice as downtime.
+        Assert.True(await evals.PauseAsync(runId, "dev", Ct));
+        await ExecuteAsync(
+            $"UPDATE eval_runs SET paused_at = now() - interval '1 hour' WHERE id = {runId}; UPDATE eval_case_results SET alive_at = now() - interval '1 hour' WHERE id = {cases[0].Id}");
+        Assert.True(await evals.ResumeAsync(runId, Ct));
+        var resumed = (await evals.MarkCaseAliveAsync(cases[0].Id, Gap, Ct))!.Value;
+        Assert.InRange(gaps[^1]!.Value.TotalSeconds, 0, 60);
+        Assert.Equal(TimeSpan.Zero, resumed.Downtime);
+        Assert.InRange(resumed.PausedSeconds, downtime + 3600, downtime + 3660);
+    }
+
+    private async Task ExecuteAsync(string sql)
+    {
+        await using var command = DataSource.CreateCommand(sql);
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+
     private async Task<List<string>> PendingActionsAsync()
     {
         await using var command = DataSource.CreateCommand("SELECT task_id || ' ' || kind || ' ' || actor FROM human_actions WHERE consumed_at IS NULL ORDER BY id");

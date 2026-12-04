@@ -5,6 +5,7 @@
     "verdict",
     "summary",
     "remarks",
+    "previous_remarks",
     "learnings",
     "memory_cited"
   ],
@@ -24,12 +25,18 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "id",
           "severity",
           "text",
           "file",
-          "line"
+          "line",
+          "pre_existing"
         ],
         "properties": {
+          "id": {
+            "description": "A short id of the remark, unique in the task (r1-1, r2-3). A remark repeated from an earlier review keeps its id.",
+            "type": "string"
+          },
           "severity": {
             "enum": [
               "high",
@@ -38,6 +45,7 @@
             ]
           },
           "text": {
+            "description": "What is wrong, why it matters and the class of the mistake (\"every place where X\"), so it can be fixed everywhere at once.",
             "type": "string"
           },
           "file": {
@@ -51,6 +59,40 @@
               "integer",
               "null"
             ]
+          },
+          "pre_existing": {
+            "description": "True when the problem was there before this change and the change does not make it worse; such a remark never blocks.",
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "previous_remarks": {
+      "description": "Each remark of the earlier reviews in reviews.json and what became of it; empty in the first review.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "note"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "description": "fixed: closed, not raised again; open: not fixed, repeated in remarks with the same id; withdrawn: the implementer disputed it and the argument holds.",
+            "enum": [
+              "fixed",
+              "open",
+              "withdrawn"
+            ]
+          },
+          "note": {
+            "description": "For an open remark the implementer disputed: why the argument does not hold. Empty otherwise.",
+            "type": "string"
           }
         }
       }

@@ -110,6 +110,12 @@ public enum StepVerdict
     /// <summary>Refinement: questions for a human.</summary>
     Questions,
 
+    /// <summary>Refinement: the task cannot be done as asked (contradictory, against the project's rules, forbidden paths).</summary>
+    Blocked,
+
+    /// <summary>Implement during a fix: a human must decide; another fix would not help.</summary>
+    NeedsHuman,
+
     /// <summary>Critic.</summary>
     Accept,
 

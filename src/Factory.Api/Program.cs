@@ -76,6 +76,7 @@ builder.Services.AddFactoryAgentRunner(
     {
         DataDirectory = provider.GetRequiredService<IOptions<FactoryOptions>>().Value.DataDirectory,
         Lease = provider.GetRequiredService<IOptions<OrchestratorOptions>>().Value.Lease,
+        IdleTimeout = builder.Configuration.GetValue("Factory:AgentRunner:IdleTimeout", TimeSpan.FromMinutes(10)),
     },
     new AgentWorkerOptions { Enabled = builder.Configuration.GetValue("Factory:AgentRunner:Enabled", true) });
 builder.Services.AddFactoryMemory(new MemoryOptions { Enabled = builder.Configuration.GetValue("Factory:Memory:Enabled", true) });

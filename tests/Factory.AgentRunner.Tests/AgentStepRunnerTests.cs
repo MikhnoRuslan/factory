@@ -6,6 +6,7 @@ using Factory.Data;
 using Factory.Data.Migrations;
 using Factory.Data.Queue;
 using Factory.Domain;
+using Factory.Domain.Limits;
 using Factory.Domain.Memory;
 using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
@@ -219,6 +220,67 @@ public sealed class AgentStepRunnerTests(PostgresFixture postgres) : IAsyncLifet
         var planning = (await _actions.ListStepRunsAsync(id, Ct)).Single(r => r.Step == StepRef.Planning);
         Assert.Equal((StepRunStatus.Queued, 1L), (planning.Status, await ScalarAsync($"SELECT limit_waits FROM step_runs WHERE id = {planning.Id}")));
         Assert.Equal(1, await ScalarAsync($"SELECT count(*) FROM plan_drafts WHERE step_run_id = {planning.Id} AND author = 'second'"));
+    }
+
+    [Fact]
+    public async Task Codex_out_of_credits_waits_for_the_limit_it_told_only_in_its_error()
+    {
+        var id = await TaskAsync();
+        await RunUntilAsync(id, StepKind.Planning);
+        _claude.Script.Enqueue(new Turn("""{"verdict":"done","plan":1}"""));
+        _codex.Script.Enqueue(new Turn(null, Outcome: RunOutcome.AgentError, ErrorKind: ProviderErrorKind.Limit,
+            Error: "You've run out of credits. Try again in 2 hours."));
+
+        Assert.Equal(StepRunResult.WaitingForLimit, await RunNextAsync());
+
+        var planning = (await _actions.ListStepRunsAsync(id, Ct)).Single(r => r.Step == StepRef.Planning);
+        Assert.Equal((StepRunStatus.Queued, 1L), (planning.Status, await ScalarAsync($"SELECT limit_waits FROM step_runs WHERE id = {planning.Id}")));
+        var window = Assert.Single(await _runs.LatestRateLimitsAsync(Ct), l => l.Window == ProviderErrors.LimitWindow);
+        Assert.Equal("blocked", window.Status);
+        Assert.InRange(window.ResetsAt!.Value, DateTimeOffset.UtcNow.AddMinutes(110), DateTimeOffset.UtcNow.AddMinutes(130));
+    }
+
+    [Fact]
+    public async Task Provider_outage_waits_a_short_while_without_using_up_an_attempt()
+    {
+        var id = await TaskAsync();
+        _claude.Script.Enqueue(new Turn(null, Outcome: RunOutcome.AgentError, ErrorKind: ProviderErrorKind.Transient, Error: "API Error: 529 Overloaded"));
+
+        Assert.Equal(StepRunResult.WaitingForLimit, await RunNextAsync());
+
+        var step = (await _actions.ListStepRunsAsync(id, Ct))[0];
+        Assert.Equal(StepRunStatus.Queued, step.Status);
+        Assert.Contains("provider unavailable", step.Error, StringComparison.Ordinal);
+        Assert.Contains(await _runs.LatestRateLimitsAsync(Ct), l => l is { Window: ProviderErrors.UnavailableWindow, Status: "blocked" });
+    }
+
+    [Fact]
+    public async Task Login_error_fails_the_attempt_and_records_no_limit()
+    {
+        var id = await TaskAsync();
+        _claude.Script.Enqueue(new Turn(null, Outcome: RunOutcome.AgentError, ErrorKind: ProviderErrorKind.Auth, Error: "Invalid API key · Please run /login"));
+
+        Assert.Equal(StepRunResult.Failed, await RunNextAsync());
+
+        Assert.DoesNotContain(await _runs.LatestRateLimitsAsync(Ct), l => l.Window is ProviderErrors.LimitWindow or ProviderErrors.UnavailableWindow);
+        Assert.Contains("/login", (await _actions.ListStepRunsAsync(id, Ct))[0].Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Answer_cut_off_at_the_output_limit_is_asked_again_shorter_in_the_same_attempt()
+    {
+        var id = await TaskAsync();
+        _claude.Script.Enqueue(new Turn(null, Outcome: RunOutcome.AgentError, ErrorKind: ProviderErrorKind.Truncated,
+            Error: "Claude's response exceeded the 32000 output token maximum"));
+        _claude.Script.Enqueue(new Turn("""{"verdict":"no_questions"}"""));
+
+        Assert.Equal(StepRunResult.Completed, await RunNextAsync());
+
+        Assert.Equal(2, _claude.Requests.Count);
+        Assert.Contains("cut off", _claude.Requests[1].Prompt, StringComparison.Ordinal);
+        Assert.EndsWith("-shorter.jsonl.gz", _claude.Requests[1].RawLogPath, StringComparison.Ordinal);
+        Assert.Equal(1, await ScalarAsync($"SELECT count(*) FROM step_executions WHERE step_run_id = {(await _actions.ListStepRunsAsync(id, Ct))[0].Id}"));
+        Assert.All(_claude.Requests, r => Assert.Equal(TimeSpan.FromMinutes(10), r.IdleTimeout));
     }
 
     [Fact]
@@ -460,7 +522,8 @@ public sealed class AgentStepRunnerTests(PostgresFixture postgres) : IAsyncLifet
 
     private sealed record Turn(
         string? Answer, RunOutcome Outcome = RunOutcome.Succeeded, RateLimitInfo? RateLimit = null,
-        (string Path, string Content)? WriteFile = null, TimeSpan? Delay = null, string? Extra = null, TaskCompletionSource? Gate = null);
+        (string Path, string Content)? WriteFile = null, TimeSpan? Delay = null, string? Extra = null, TaskCompletionSource? Gate = null,
+        ProviderErrorKind ErrorKind = ProviderErrorKind.None, string? Error = null);
 
     /// <summary>A scripted agent: answers from the script, writes a file, reports log lines, tokens and limits.</summary>
     private sealed class FakeBackend(Executor executor) : IAgentBackend
@@ -507,7 +570,11 @@ public sealed class AgentStepRunnerTests(PostgresFixture postgres) : IAsyncLifet
                 await File.WriteAllTextAsync(Path.Combine(request.WorkDir, file.Path), file.Content, cancellationToken);
             }
 
-            return Result(turn.Outcome, turn.Answer is null ? null : JsonDocument.Parse(turn.Answer).RootElement.Clone(), turn.RateLimit);
+            return Result(turn.Outcome, turn.Answer is null ? null : JsonDocument.Parse(turn.Answer).RootElement.Clone(), turn.RateLimit) with
+            {
+                ErrorKind = turn.ErrorKind,
+                Error = turn.Error ?? (turn.Outcome == RunOutcome.Succeeded ? null : $"scripted {turn.Outcome}"),
+            };
         }
 
         private static AgentResult Result(RunOutcome outcome, JsonElement? answer, RateLimitInfo? limit) => new(

@@ -36,8 +36,17 @@ of them wrote it. The factory commits for you: do not commit, push, switch or cr
 ## A rejected round
 
 When `review.json` is there, a reviewer rejected the previous round. Fix every high and medium remark. Fix a low one
-when it is right; when you disagree with a remark, leave the code and explain why in `notes`. Do not start over:
-change what the remarks are about.
+when it is right. Do not start over: change what the remarks are about.
+
+- **Stay within the round's bounds.** `review.json` has a `scope`: the files the remarks name. Change those files and
+  their tests, nothing else. What earlier rounds made and the reviewer accepted is not rewritten; a change outside the
+  bounds becomes a remark of the next round.
+- **Fix the class, not the instance.** When a remark names a kind of mistake, find and fix every place it occurs in
+  the change, not only the line quoted.
+- **Answer every remark** in `remark_replies` by its id: `fixed` with what you did, or `disputed` with the reason the
+  code is right as it is, checkable in the code. The reviewer reads only these answers, not your `notes`; a disputed
+  remark is checked against your reason, so make it concrete.
+- When a remark asks for something the task does not require or contradicts the task, dispute it: the task wins.
 
 ## A human's hint
 

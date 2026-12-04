@@ -31,6 +31,20 @@ configuration, the `test`/`lint` scripts, CI files or `.factory/`, or adds a cov
 such a change. Only when the task itself requires removing or renaming a test, declare it in `removed_tests` with
 the reason; a human sees every declaration.
 
+## Stay within the fix
+
+A fix changes the files the report is about and their tests: the files of the failing tests and gates in
+`acceptance.json`, or the files of the blocking findings (`scope` in `security-review.json`). The rest of the change
+passed review; do not rewrite it.
+
+## When no fix can help
+
+Sometimes the check refuses exactly what the task requires: the task asks for an endpoint open to everyone and the
+reviewer blocks it for missing authorization, or a gate needs a change in a path the project forbids. Another fix
+would only spend the factory's attempts. Then change nothing, and put the reason in `needs_human`: what the task
+requires, what the check refuses, and the decision a person has to make. The task stops for that person. Use it only
+then: a failure you can fix is fixed.
+
 ## Never
 
 - Delete, skip or disable a test, or loosen its assertions, to make a gate pass; declaring such a removal in
@@ -49,4 +63,4 @@ suggests: those are the ones the project blocks on. Fix the others when the fix 
 ## When the critic rejected the previous fix
 
 When `review.json` is there too, the critic rejected your previous fix: answer its high and medium remarks in this
-fix as well.
+fix as well, each in `remark_replies`, within its `scope`.

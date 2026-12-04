@@ -5,7 +5,9 @@
     "summary",
     "files_changed",
     "notes",
+    "remark_replies",
     "removed_tests",
+    "needs_human",
     "learnings",
     "memory_cited"
   ],
@@ -20,8 +22,37 @@
       }
     },
     "notes": {
-      "description": "Anything the reviewer should know; empty string if nothing.",
+      "description": "Anything the reviewer should know; empty string if nothing. The reviewer does not see it: answers to remarks go into remark_replies.",
       "type": "string"
+    },
+    "remark_replies": {
+      "description": "An answer to every remark of review.json: fixed, or disputed with the reason. The reviewer of the next round reads these. Empty when there was no review.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "description": "The remark's id from review.json.",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "fixed",
+              "disputed"
+            ]
+          },
+          "reason": {
+            "description": "For a disputed remark: why the code is right as it is, checkable in the code. What was done, for a fixed one.",
+            "type": "string"
+          }
+        }
+      }
     },
     "removed_tests": {
       "description": "Existing tests this change deletes, renames or skips on purpose because the task requires it, each with the reason; empty when none. A test that ran before the change and is missing or skipped after it fails acceptance unless it is declared here.",
@@ -45,7 +76,13 @@
         }
       }
     },
-
+    "needs_human": {
+      "description": "Only while fixing a change that failed acceptance or the security review: why a person must decide before any fix can help (the task requires what the check refuses, the fix needs a decision outside the task). The task stops for a person. Null otherwise, and whenever a fix is possible.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "learnings": {
       "description": "What later tasks should know about this project, each with evidence; and memory facts you were given that the code contradicts. Empty when there is nothing new.",
       "type": "array",

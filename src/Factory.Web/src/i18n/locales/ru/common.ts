@@ -61,6 +61,8 @@ export const common: Messages<typeof en> = {
     custom_step_failed: 'Свой шаг не прошёл',
     step_failed: 'Шаг раз за разом падает',
     branch_conflict: 'В ветку задачи запушил кто-то другой',
+    task_blocked: 'Фабрика отказалась от задачи в таком виде',
+    needs_human: 'Для исправления нужно решение человека',
   },
   stopShort: {
     critic_rejected: 'STOP · критик',
@@ -69,6 +71,8 @@ export const common: Messages<typeof en> = {
     custom_step_failed: 'STOP · свой шаг',
     step_failed: 'STOP · ошибка',
     branch_conflict: 'STOP · ветка',
+    task_blocked: 'STOP · отказ',
+    needs_human: 'STOP · решение',
   },
   waitingAction: { stop: 'Разобрать', answers: 'Ответить', plan_approval: 'Открыть план', pr_review: 'Открыть PR' },
   executor: { claude: 'Claude', codex: 'Codex', tool: 'Инструмент', human: 'Человек', orchestrator: 'Orchestrator' },

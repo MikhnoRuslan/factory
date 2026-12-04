@@ -252,7 +252,7 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
 
         var profile = await profiles.GetAsync(connection, transaction, task.ProjectId, claim.ProfileVersion, cancellationToken);
         var state = new RouteState(task.Source, task.CriticRound, task.FixCount, task.InFix);
-        var decision = profile.Pipeline.Decide(claim.Step, verdict, state);
+        var decision = WithAgentReason(profile.Pipeline.Decide(claim.Step, verdict, state), resultJson);
         await Transitions.ApplyAsync(connection, transaction, task, decision, profile,
             new StepOutcome(claim.Step, claim.StepRunId, resultJson), EventActor.Orchestrator, cancellationToken);
 
@@ -311,7 +311,7 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
         {
             var reason = stop is { } code
                 ? new StopReason(code, $"{claim.Step.ToKey()}: {error}")
-                : new StopReason(StopCode.StepFailed, $"{claim.Step.ToKey()} failed {claim.Attempt} times: {error}");
+                : new StopReason(StopCode.StepFailed, $"{claim.Step.ToKey()} failed {claim.Attempt - claim.LimitWaits} times: {error}");
             await Transitions.FinishAsync(connection, transaction, task, FactoryTaskStatus.Stopped, reason, EventActor.Orchestrator, cancellationToken);
             await Transitions.AdmitAsync(connection, transaction, task.ProjectId, profiles, cancellationToken);
         }
@@ -358,6 +358,29 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
             new JsonObject { ["attempt"] = claim.Attempt, ["reason"] = reason }, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return true;
+    }
+
+    /// <summary>
+    /// A stop the agent asked for (Refinement refused the task, Implement needs a human, T-037) carries the agent's
+    /// reason in its message: the human reads why on the STOP screen.
+    /// </summary>
+    public static Decision WithAgentReason(Decision decision, string? resultJson)
+    {
+        var field = decision switch
+        {
+            Decision.Stopped { Reason.Code: StopCode.TaskBlocked } => "blocked",
+            Decision.Stopped { Reason.Code: StopCode.NeedsHuman } => "needs_human",
+            _ => null,
+        };
+        if (field is null || resultJson is null || decision is not Decision.Stopped stopped)
+        {
+            return decision;
+        }
+
+        var reason = JsonNode.Parse(resultJson)?[field] is JsonValue value && value.TryGetValue<string>(out var text) ? text.Trim() : null;
+        return string.IsNullOrEmpty(reason)
+            ? decision
+            : stopped with { Reason = stopped.Reason with { Message = $"{stopped.Reason.Message}: {reason}" } };
     }
 
     private static async Task MarkExecutionAsync(

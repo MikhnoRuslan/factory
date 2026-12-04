@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"th-3"}
+{"type":"turn.started"}
+{"type":"error","message":"You've run out of credits. Add credits or try again in 2 days 3 hours.","codex_error_info":"usage_limit_exceeded"}
+{"type":"turn.failed","error":{"message":"stream disconnected before completion"}}

@@ -141,13 +141,21 @@ public sealed class TaskPipeline
 
         return completed.Kind switch
         {
-            StepKind.Refinement => Expect(completed, verdict, StepVerdict.NoQuestions, StepVerdict.Questions) == StepVerdict.Questions
-                ? new Decision.WaitHuman(WaitingKind.Answers, ResumeAfter(completed, state), state)
-                : Advance(completed, state),
+            StepKind.Refinement => Expect(completed, verdict, StepVerdict.NoQuestions, StepVerdict.Questions, StepVerdict.Blocked) switch
+            {
+                StepVerdict.Questions => new Decision.WaitHuman(WaitingKind.Answers, ResumeAfter(completed, state), state),
+                StepVerdict.Blocked => new Decision.Stopped(new StopReason(StopCode.TaskBlocked, "refinement refused the task"), state),
+                _ => Advance(completed, state),
+            },
 
             StepKind.Planning => AfterPlanning(verdict, state),
 
-            StepKind.Implement or StepKind.WriteTests => Advance(completed, Expect(completed, verdict, state, StepVerdict.Done)),
+            // A fix that needs a human stops at once: the fixes left would be spent on what no fix can answer.
+            StepKind.Implement => Expect(completed, verdict, StepVerdict.Done, StepVerdict.NeedsHuman) == StepVerdict.NeedsHuman
+                ? new Decision.Stopped(new StopReason(StopCode.NeedsHuman, "implementation needs a human decision"), state)
+                : Advance(completed, state),
+
+            StepKind.WriteTests => Advance(completed, Expect(completed, verdict, state, StepVerdict.Done)),
 
             StepKind.Critic => DecideCritic(verdict, state),
 
@@ -173,7 +181,8 @@ public sealed class TaskPipeline
     /// The route after a human resolved a STOP. Taking a round continues past the judge (its custom steps, then
     /// acceptance) and is possible only when the stop came from the critic or the judge, with a round that ran.
     /// Restarting goes back to Implement with fresh round and fix counters: the human decided another attempt is worth
-    /// it. Cancelling ends the task and has no next step.
+    /// it. A task Refinement refused has no plan to implement: it starts again from Refinement, which reads the hint as
+    /// the human's clarification. Cancelling ends the task and has no next step.
     /// </summary>
     public Decision ResolveStop(StopCode stop, StopResolution resolution, RouteState state)
     {
@@ -191,6 +200,9 @@ public sealed class TaskPipeline
                 }
 
                 return Advance(StepRef.Judge, state with { InFix = false });
+
+            case StopResolution.Restart when stop == StopCode.TaskBlocked:
+                return new Decision.RunNext(First, state with { CriticRound = 0, FixCount = 0, InFix = false });
 
             case StopResolution.Restart:
                 return new Decision.RunNext(StepRef.Implement, state with { CriticRound = 1, FixCount = 0, InFix = false });

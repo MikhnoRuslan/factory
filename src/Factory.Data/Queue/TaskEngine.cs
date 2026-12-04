@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Factory.Domain;
 using Factory.Domain.Pipeline;
@@ -46,6 +47,9 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
             await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
             await Transitions.LockProjectAsync(connection, transaction, projectId, cancellationToken);
 
+            // What the earlier attempts ended with, read before the row is overwritten: only the last one may have died.
+            var (lastError, failedAttempts) = await AttemptErrorsAsync(connection, transaction, stepRunId, cancellationToken);
+
             string? step = null;
             await using (var fail = new NpgsqlCommand(
                 """
@@ -69,7 +73,7 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
                 var task = await Transitions.LockTaskAsync(connection, transaction, taskId, cancellationToken);
                 await Transitions.EventAsync(connection, transaction, taskId, "step_failed", EventActor.Orchestrator, stepRunId,
                     new JsonObject { ["attempt"] = options.MaxAttempts, ["error"] = "lease expired on every attempt" }, cancellationToken);
-                var reason = new StopReason(StopCode.StepFailed, $"{step}: the worker died on all {options.MaxAttempts} attempts");
+                var reason = new StopReason(StopCode.StepFailed, ExhaustedMessage(step, options.MaxAttempts, failedAttempts, lastError));
                 await Transitions.FinishAsync(connection, transaction, task, FactoryTaskStatus.Stopped, reason, EventActor.Orchestrator, cancellationToken);
                 await Transitions.AdmitAsync(connection, transaction, projectId, profiles, cancellationToken);
                 failed++;
@@ -79,6 +83,43 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
         }
 
         return failed;
+    }
+
+    /// <summary>
+    /// Why a step used up its attempts when its last worker died: from the attempts' own ends, so a step that failed
+    /// with an error twice and then lost its worker is not reported as three dead workers.
+    /// </summary>
+    public static string ExhaustedMessage(string step, int attempts, int failedAttempts, string? lastError)
+    {
+        var failed = Math.Clamp(failedAttempts, 0, attempts);
+        if (failed == 0 || string.IsNullOrWhiteSpace(lastError))
+        {
+            return $"{step}: the worker died on all {attempts} attempts";
+        }
+
+        var died = attempts - failed;
+        var dead = died == 1 ? "the last one" : string.Create(CultureInfo.InvariantCulture, $"{died} of them");
+        return string.Create(CultureInfo.InvariantCulture, $"{step} failed {failed} of {attempts} attempts: {lastError}; the worker died on {dead}");
+    }
+
+    private static async Task<(string? LastError, int FailedAttempts)> AttemptErrorsAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, long stepRunId, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT (SELECT v.detail->>'error' FROM task_events v
+                    WHERE v.task_id = s.task_id AND v.step_run_id = s.id AND v.kind IN ('step_retry', 'step_failed')
+                    ORDER BY v.id DESC LIMIT 1),
+                   (SELECT count(*) FROM step_executions e WHERE e.step_run_id = s.id AND e.outcome = 'failed')::int
+            FROM step_runs s WHERE s.id = @id
+            """,
+            connection,
+            transaction);
+        command.Parameters.AddWithValue("id", stepRunId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? (reader.IsDBNull(0) ? null : reader.GetString(0), reader.GetInt32(1))
+            : (null, 0);
     }
 
     /// <summary>Applies pending human actions in order, each with its transition; returns how many were consumed.</summary>

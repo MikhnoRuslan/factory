@@ -321,7 +321,8 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
                 RETURNING old.paused_at),
             cases AS (
                 UPDATE eval_case_results c
-                SET paused_seconds = c.paused_seconds + GREATEST(0, extract(epoch FROM now() - resumed.paused_at))::int
+                SET paused_seconds = c.paused_seconds + GREATEST(0, extract(epoch FROM now() - resumed.paused_at))::int,
+                    alive_at = now()
                 FROM resumed, tasks t
                 WHERE c.run_id = @id AND c.status = 'running' AND t.id = c.task_id AND t.finished_at IS NULL AND resumed.paused_at IS NOT NULL)
             SELECT count(*) FROM resumed
@@ -421,6 +422,43 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
         command.Parameters.AddWithValue("actual", DbValues.EvalActual.ToDb(actual));
         command.Parameters.Add(new NpgsqlParameter("error", NpgsqlDbType.Text) { Value = (object?)error ?? DBNull.Value });
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Marks a running case as seen by the harness now (T-037) and, in the same transaction, adds to its paused seconds
+    /// the downtime <paramref name="downtime"/> finds between the previous mark (null on the first) and now. Returns the
+    /// downtime added and the case's paused seconds; null when the case is not running.
+    /// </summary>
+    public async Task<(TimeSpan Downtime, int PausedSeconds)?> MarkCaseAliveAsync(
+        long caseResultId, Func<DateTimeOffset?, DateTimeOffset, TimeSpan> downtime, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        DateTimeOffset? previous;
+        DateTimeOffset now;
+        await using (var read = new NpgsqlCommand(
+            "SELECT alive_at, now() FROM eval_case_results WHERE id = @id AND status = 'running' FOR UPDATE", connection, transaction))
+        {
+            read.Parameters.AddWithValue("id", caseResultId);
+            await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return null;
+            }
+
+            previous = reader.IsDBNull(0) ? null : reader.GetFieldValue<DateTimeOffset>(0);
+            now = reader.GetFieldValue<DateTimeOffset>(1);
+        }
+
+        var seconds = (int)Math.Max(0, downtime(previous, now).TotalSeconds);
+        await using var update = new NpgsqlCommand(
+            "UPDATE eval_case_results SET alive_at = now(), paused_seconds = paused_seconds + @seconds WHERE id = @id RETURNING paused_seconds",
+            connection, transaction);
+        update.Parameters.AddWithValue("id", caseResultId);
+        update.Parameters.AddWithValue("seconds", seconds);
+        var total = (int)(await update.ExecuteScalarAsync(cancellationToken))!;
+        await transaction.CommitAsync(cancellationToken);
+        return (TimeSpan.FromSeconds(seconds), total);
     }
 
     /// <summary>The commit Publish PR pushed for the task; null when the route released no pull request.</summary>
@@ -601,7 +639,7 @@ public sealed class EvalRepository(NpgsqlDataSource dataSource)
                 UPDATE eval_case_results
                 SET status = 'pending', actual = NULL, task_id = NULL, hidden_tests_passed = NULL, old_tests_passed = NULL,
                     gates_passed = NULL, must_not_change_kept = NULL, tokens = 0, seconds = 0, error = NULL, details = NULL,
-                    started_at = NULL, finished_at = NULL, paused_seconds = 0, attempt = attempt + 1
+                    started_at = NULL, finished_at = NULL, paused_seconds = 0, alive_at = NULL, attempt = attempt + 1
                 WHERE run_id = @run AND (case_id = @case OR (@reopen AND status = 'running'))
                 """, connection, transaction);
             reset.Parameters.AddWithValue("run", runId);

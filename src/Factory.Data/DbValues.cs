@@ -120,6 +120,8 @@ public static class DbValues
         [Domain.Pipeline.StopCode.CustomStepFailed] = "custom_step_failed",
         [Domain.Pipeline.StopCode.StepFailed] = "step_failed",
         [Domain.Pipeline.StopCode.BranchConflict] = "branch_conflict",
+        [Domain.Pipeline.StopCode.TaskBlocked] = "task_blocked",
+        [Domain.Pipeline.StopCode.NeedsHuman] = "needs_human",
     });
 
     public static readonly DbValueMap<StepKind> StepKind = new(new Dictionary<StepKind, string>

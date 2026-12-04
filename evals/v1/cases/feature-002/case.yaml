@@ -15,4 +15,9 @@ description: |
   net, rounded to the Rappen (VatCalculator.VatOf). Exempt lines are not in the
   summary. Invoice.Vat becomes the sum of the summary's Vat; Invoice.Total stays
   net plus VAT rounded to 5 Rappen.
+
+  The new rate applies to invoices issued from now on; we have issued no invoice
+  with food lines yet. Invoices already issued keep the PDF stored when they were
+  issued (InvoiceStore), which is what was sent and booked: they are not reissued or
+  migrated, so the immutability rule in the README is not touched by this change.
 expected_outcome: pr

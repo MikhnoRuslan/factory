@@ -83,6 +83,21 @@ public sealed record AgentRunnerOptions
 
     /// <summary>Step timeout when the profile sets none.</summary>
     public TimeSpan DefaultTimeout { get; init; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// A CLI session that writes nothing for this long is killed as hung (T-037), instead of holding its slot until the
+    /// step's timeout (<c>Factory:AgentRunner:IdleTimeout</c>).
+    /// </summary>
+    public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>How long a provider that answered overloaded or unavailable (503, 529) gets no new steps (T-037).</summary>
+    public TimeSpan UnavailableWait { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// How long a limit the CLI told without a reset time holds the provider (T-037): the reading gets this reset, so a
+    /// newer limit is never hidden behind an older reading of the same window that had one.
+    /// </summary>
+    public TimeSpan LimitWait { get; init; } = TimeSpan.FromHours(1);
 }
 
 /// <summary>
@@ -146,7 +161,8 @@ public sealed class AgentStepRunner(
             var request = new AgentRequest(
                 prepared.Workspace.Path, invocation.Prompt, spec.Model, spec.Effort is { } effort ? DbValues.Effort.ToDb(effort) : null,
                 invocation.SchemaJson, access, rules, Timeout(claim.Step, profile), RawLogPath(claim, ""), invocation.Skills,
-                RulesOutsideRepo: context.Files is not null, Variables: context.AgentVariables, Secrets: context.AgentSecrets);
+                RulesOutsideRepo: context.Files is not null, Variables: context.AgentVariables, Secrets: context.AgentSecrets,
+                IdleTimeout: options.IdleTimeout);
 
             var (result, output) = await RunAgentAsync(backend, claim, request, invocation, lost.Token);
             if (lost.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -157,7 +173,7 @@ public sealed class AgentStepRunner(
             if (result.Outcome != RunOutcome.Succeeded)
             {
                 return HitLimit(result)
-                    ? await DeferAsync(claim, worker, $"{backend.Executor} subscription limit: {result.Error}", cancellationToken)
+                    ? await DeferAsync(claim, worker, LimitReason(backend.Executor.ToString(), result), cancellationToken)
                     : await FailAsync(claim, worker, $"{backend.Executor} {result.Outcome}: {result.Error}", cancellationToken);
             }
 
@@ -209,6 +225,17 @@ public sealed class AgentStepRunner(
     {
         var schema = JsonSchema.FromText(invocation.SchemaJson);
         var result = await RunOnceAsync(backend, claim, request, cancellationToken, label);
+        if (result.Outcome != RunOutcome.Succeeded && result.ErrorKind == ProviderErrorKind.Truncated)
+        {
+            // The answer was cut off at the output length limit: one more run, asked to be brief, is not a new attempt (T-037).
+            result = await RunOnceAsync(backend, claim, request with
+            {
+                Prompt = request.Prompt + "\n\nYour previous answer was cut off at the output length limit. Do the task again and keep the answer "
+                    + "short: summaries and notes in a few sentences, no code in the answer (the changes are in the files).",
+                RawLogPath = request.RawLogPath.Replace(".jsonl.gz", "-shorter.jsonl.gz", StringComparison.Ordinal),
+            }, cancellationToken, label);
+        }
+
         if (result.Outcome != RunOutcome.Succeeded)
         {
             return (result, null);
@@ -269,6 +296,23 @@ public sealed class AgentStepRunner(
                 await runs.AddRateLimitAsync(
                     new RateLimitReading(provider, WindowName(window.Window), (decimal)window.Utilization * 100, DbValues.LimitStatus.ToDb(ReadStatus(window.Status)), window.ResetsAt),
                     CancellationToken.None);
+            }
+            catch (Npgsql.PostgresException)
+            {
+            }
+        }
+
+        // A limit or an outage the CLI told only in its error (Codex reports no windows): recorded as a window of its own,
+        // so the worker holds the provider's new steps until it resets, or for a short while after an outage (T-037).
+        if (result.Outcome != RunOutcome.Succeeded && ProviderErrors.IsRepeatable(result.ErrorKind) && !ReportedBlocked(result))
+        {
+            var now = DateTimeOffset.UtcNow;
+            var (window, resets) = result.ErrorKind == ProviderErrorKind.Limit
+                ? (ProviderErrors.LimitWindow, ProviderErrors.ResetsAt(result.Error, now) ?? now + options.LimitWait)
+                : (ProviderErrors.UnavailableWindow, now + options.UnavailableWait);
+            try
+            {
+                await runs.AddRateLimitAsync(new RateLimitReading(provider, window, 100m, DbValues.LimitStatus.ToDb(LimitStatus.Blocked), resets), CancellationToken.None);
             }
             catch (Npgsql.PostgresException)
             {
@@ -348,7 +392,7 @@ public sealed class AgentStepRunner(
         var rules = AgentRules.Prepare(context);
         AgentRequest Request(string model, Effort? effort, StepInvocation from, string suffix) => new(
             context.Workspace.Path, from.Prompt, model, effort is { } e ? DbValues.Effort.ToDb(e) : null, from.SchemaJson, AgentAccess.ReadOnly,
-            rules, timeout, RawLogPath(claim, suffix), from.Skills, RulesOutsideRepo: context.Files is not null);
+            rules, timeout, RawLogPath(claim, suffix), from.Skills, RulesOutsideRepo: context.Files is not null, IdleTimeout: options.IdleTimeout);
 
 
         (PlanAuthor Author, string Model, Effort? Effort)[] authors =
@@ -444,7 +488,7 @@ public sealed class AgentStepRunner(
 
         if (merged.Outcome != RunOutcome.Succeeded && HitLimit(merged))
         {
-            return await DeferAsync(claim, worker, $"synthesis subscription limit: {merged.Error}", cancellationToken);
+            return await DeferAsync(claim, worker, LimitReason("synthesis", merged), cancellationToken);
         }
 
         if (merged.Outcome != RunOutcome.Succeeded || answer is null)
@@ -482,11 +526,21 @@ public sealed class AgentStepRunner(
         await broker.DeferAsync(claim, worker, reason, cancellationToken) ? StepRunResult.WaitingForLimit : StepRunResult.Lost;
 
     /// <summary>
-    /// The run stopped because the subscription said no: the CLI reported a window as rejected. Its reading is already
-    /// stored, so the worker holds the provider's new steps until the window resets.
+    /// The run stopped because the subscription said no or the provider was down: the CLI reported a window as
+    /// rejected, or its error was a limit, quota, credits or an outage (429, 503, overloaded; T-037). The reading is
+    /// already stored, so the worker holds the provider's new steps until the window resets. A login error or a full
+    /// context window is not a limit: it fails the step like any other error.
     /// </summary>
     private static bool HitLimit(AgentResult result) =>
-        result.Outcome != RunOutcome.Succeeded && result.RateLimit?.Windows.Any(w => ReadStatus(w.Status) == LimitStatus.Blocked) == true;
+        result.Outcome != RunOutcome.Succeeded && (ReportedBlocked(result) || ProviderErrors.IsRepeatable(result.ErrorKind));
+
+    private static bool ReportedBlocked(AgentResult result) =>
+        result.RateLimit?.Windows.Any(w => ReadStatus(w.Status) == LimitStatus.Blocked) == true;
+
+    private static string LimitReason(string who, AgentResult result) =>
+        result.ErrorKind == ProviderErrorKind.Transient && !ReportedBlocked(result)
+            ? $"{who} provider unavailable: {result.Error}"
+            : $"{who} subscription limit: {result.Error}";
 
     private async Task<FactoryProfile> LoadProfileAsync(long projectId, int version, CancellationToken cancellationToken)
     {

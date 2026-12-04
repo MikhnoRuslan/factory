@@ -160,6 +160,61 @@ public sealed class StepBrokerTests(PostgresFixture postgres) : OrchestratorTest
 
         var task = await GetTaskAsync(id);
         Assert.Equal((FactoryTaskStatus.Stopped, StopCode.StepFailed), (task.Status, task.StopCode));
+        Assert.Contains("the worker died on all 3 attempts", task.StopReason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Step_that_failed_with_errors_before_its_last_worker_died_says_so()
+    {
+        var project = await ProjectAsync("orders-api");
+        var id = await TaskAsync(project);
+        await Engine.AdmitAllAsync(Ct);
+        for (var attempt = 1; attempt < Options.MaxAttempts; attempt++)
+        {
+            Assert.True(await Broker.FailAsync(await ClaimAsync($"w{attempt}"), $"w{attempt}", "codex AgentError: build failed", Ct));
+        }
+
+        // A wait for the limit between them overwrites the step's error but is not an attempt that failed.
+        Assert.True(await Broker.DeferAsync(await ClaimAsync("wl"), "wl", "codex subscription limit: quota", Ct));
+        await ExpireLeaseAsync((await ClaimAsync("w9")).StepRunId);
+        Assert.Equal(1, await Engine.FailExhaustedStepsAsync(Ct));
+
+        var task = await GetTaskAsync(id);
+        Assert.Equal(StopCode.StepFailed, task.StopCode);
+        Assert.Equal("refinement failed 2 of 3 attempts: codex AgentError: build failed; the worker died on the last one", task.StopReason);
+    }
+
+    [Theory]
+    [InlineData("refinement", 3, 0, null, "refinement: the worker died on all 3 attempts")]
+    [InlineData("implement", 3, 1, "timeout", "implement failed 1 of 3 attempts: timeout; the worker died on 2 of them")]
+    public void Exhausted_message_comes_from_the_attempts(string step, int attempts, int failed, string? error, string expected) =>
+        Assert.Equal(expected, TaskEngine.ExhaustedMessage(step, attempts, failed, error));
+
+    [Fact]
+    public async Task Refinement_that_refuses_the_task_stops_it_for_a_human_with_the_reason()
+    {
+        var project = await ProjectAsync("orders-api");
+        var id = await TaskAsync(project);
+        await Engine.AdmitAllAsync(Ct);
+
+        await RunStepAsync(StepVerdict.Blocked, """{"summary":"s","questions":[],"blocked":"It asks to change src/Payments, which the project forbids."}""");
+
+        var task = await GetTaskAsync(id);
+        Assert.Equal((FactoryTaskStatus.WaitingHuman, WaitingKind.Stop, StopCode.TaskBlocked), (task.Status, task.WaitingKind, task.StopCode));
+        Assert.Equal("refinement refused the task: It asks to change src/Payments, which the project forbids.", task.StopReason);
+    }
+
+    [Fact]
+    public void Only_stops_an_agent_asked_for_carry_its_reason()
+    {
+        var state = RouteState.New(TaskSource.Jira);
+        var judge = new Decision.Stopped(new StopReason(StopCode.JudgeUndecided, "judge could not decide"), state);
+        var human = new Decision.Stopped(new StopReason(StopCode.NeedsHuman, "implementation needs a human decision"), state);
+
+        Assert.Same(judge, StepBroker.WithAgentReason(judge, """{"needs_human":"x"}"""));
+        Assert.Equal("implementation needs a human decision: The task wants the endpoint open.",
+            Assert.IsType<Decision.Stopped>(StepBroker.WithAgentReason(human, """{"needs_human":" The task wants the endpoint open. "}""")).Reason.Message);
+        Assert.Same(human, StepBroker.WithAgentReason(human, """{"needs_human":null}"""));
     }
 
     [Fact]

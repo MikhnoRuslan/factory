@@ -55,6 +55,8 @@ export const common = {
     custom_step_failed: 'A custom step failed',
     step_failed: 'A step kept failing',
     branch_conflict: 'Someone else pushed to the task branch',
+    task_blocked: 'The factory refused the task as written',
+    needs_human: 'A fix needs a decision from a person',
   },
   stopShort: {
     critic_rejected: 'STOP · critic',
@@ -63,6 +65,8 @@ export const common = {
     custom_step_failed: 'STOP · custom step',
     step_failed: 'STOP · error',
     branch_conflict: 'STOP · branch',
+    task_blocked: 'STOP · refused',
+    needs_human: 'STOP · decision',
   },
   waitingAction: { stop: 'Review', answers: 'Answer', plan_approval: 'Open plan', pr_review: 'Open PR' },
   executor: { claude: 'Claude', codex: 'Codex', tool: 'Tool', human: 'Human', orchestrator: 'Orchestrator' },

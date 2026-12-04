@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Factory.Domain.Limits;
 
 namespace Factory.AgentRunner.Agents;
 
@@ -19,6 +20,9 @@ public sealed class ClaudeStreamParser(Action<AgentEvent>? onEvent = null)
     public bool ResultSeen { get; private set; }
     public bool IsError { get; private set; }
     public string? ErrorMessage { get; private set; }
+
+    /// <summary>What the error result says about the provider (T-037): its limit, an outage, a lost login, a cut-off answer.</summary>
+    public ProviderErrorKind ErrorKind { get; private set; }
 
     public void OnLine(string line)
     {
@@ -74,6 +78,7 @@ public sealed class ClaudeStreamParser(Action<AgentEvent>? onEvent = null)
         if (IsError)
         {
             ErrorMessage = root.GetStringOrNull("result") ?? root.GetStringOrNull("subtype") ?? "error";
+            ErrorKind = ProviderErrors.Classify(ErrorMessage, ResultSubtype);
         }
 
         if (root.TryGetProperty("total_cost_usd", out var cost) && cost.ValueKind == JsonValueKind.Number)
@@ -162,6 +167,16 @@ public sealed class CodexStreamParser(Action<AgentEvent>? onEvent = null)
     public bool Failed { get; private set; }
     public string? ErrorMessage { get; private set; }
 
+    /// <summary>
+    /// What the error events say about the provider (T-037), by their text and type: Codex reports the end of its
+    /// credits or quota only this way, with no limit windows. The first error that names a kind wins: the
+    /// <c>turn.failed</c> after it may say less.
+    /// </summary>
+    public ProviderErrorKind ErrorKind { get; private set; }
+
+    /// <summary>The type or code of the error, when the event gives one (<c>usage_limit_reached</c>, <c>insufficient_quota</c>).</summary>
+    public string? ErrorType { get; private set; }
+
     public void OnLine(string line)
     {
         JsonElement root;
@@ -195,16 +210,43 @@ public sealed class CodexStreamParser(Action<AgentEvent>? onEvent = null)
                 Emit(AgentEventKind.Result, "turn.completed");
                 break;
             case "turn.failed":
-                Failed = true;
-                ErrorMessage = root.TryGetProperty("error", out var error) ? error.GetStringOrNull("message") ?? "turn.failed" : "turn.failed";
-                Emit(AgentEventKind.Error, ErrorMessage);
+                var error = root.TryGetProperty("error", out var failure) ? failure : default;
+                OnError(error.GetStringOrNull("message") ?? "turn.failed", TypeOf(error) ?? TypeOf(root));
                 break;
             case "error":
-                Failed = true;
-                ErrorMessage = root.GetStringOrNull("message") ?? "error";
-                Emit(AgentEventKind.Error, ErrorMessage);
+                OnError(root.GetStringOrNull("message") ?? "error", TypeOf(root) ?? (root.TryGetProperty("error", out var inner) ? TypeOf(inner) : null));
                 break;
         }
+    }
+
+    private void OnError(string message, string? type)
+    {
+        Failed = true;
+        ErrorType ??= type;
+        if (ErrorKind == ProviderErrorKind.None)
+        {
+            // The message that named the kind is kept: it carries the reset time a later, vaguer error does not.
+            ErrorKind = ProviderErrors.Classify(message, type);
+            ErrorMessage = message;
+        }
+
+        Emit(AgentEventKind.Error, message);
+    }
+
+    /// <summary>An error's type or code: <c>type</c>, <c>code</c> or <c>codex_error_info</c> (a string, or an object named by its key).</summary>
+    private static string? TypeOf(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var type = element.GetStringOrNull("type");
+        var named = type is not null and not ("error" or "turn.failed") ? type : null;
+        return named ?? element.GetStringOrNull("code") ?? element.GetStringOrNull("codex_error_info")
+            ?? (element.TryGetProperty("codex_error_info", out var info) && info.ValueKind == JsonValueKind.Object
+                ? info.EnumerateObject().Select(p => p.Name).FirstOrDefault()
+                : null);
     }
 
     private void OnItemCompleted(JsonElement item)

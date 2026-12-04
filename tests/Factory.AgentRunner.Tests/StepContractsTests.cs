@@ -71,20 +71,26 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     }
 
     [Theory]
-    [InlineData("refinement", """{"summary":"s","questions":[{"id":"q1","text":"Which API?"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Questions)]
-    [InlineData("refinement", """{"summary":"s","questions":[],"learnings":[],"memory_cited":[]}""", StepVerdict.NoQuestions)]
+    [InlineData("refinement", """{"summary":"s","questions":[{"id":"q1","text":"Which API?"}],"blocked":null,"learnings":[],"memory_cited":[]}""", StepVerdict.Questions)]
+    [InlineData("refinement", """{"summary":"s","questions":[],"blocked":null,"learnings":[],"memory_cited":[]}""", StepVerdict.NoQuestions)]
+    [InlineData("refinement", """{"summary":"s","questions":[],"blocked":"It asks to change src/Payments, which the project forbids.","learnings":[],"memory_cited":[]}""", StepVerdict.Blocked)]
+    [InlineData("refinement", """{"summary":"s","questions":[],"blocked":" ","learnings":[],"memory_cited":[]}""", StepVerdict.NoQuestions)]
     [InlineData("planning", """{"summary":"s","steps":["a"],"files":["b"],"risks":[],"bugfix":true,"split":null,"learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
-    [InlineData("implement", """{"summary":"s","files_changed":["a.cs"],"notes":"","removed_tests":[{"name":"Orders.Tests.Export.Rounds","reason":"Rounding moved to the price service."}],"learnings":[{"kind":"fact","type":"command","area":"Build","text":"Builds run with `make`.","scope":[],"evidence":[{"kind":"code","ref":"Makefile:1","quote":"build:"}],"fact_id":null,"note":null}],"memory_cited":[]}""", StepVerdict.Done)]
+    [InlineData("implement", """{"summary":"s","files_changed":["a.cs"],"notes":"","remark_replies":[{"id":"r1","status":"disputed","reason":"The task does not ask for it."}],"removed_tests":[{"name":"Orders.Tests.Export.Rounds","reason":"Rounding moved to the price service."}],"learnings":[{"kind":"fact","type":"command","area":"Build","text":"Builds run with `make`.","scope":[],"evidence":[{"kind":"code","ref":"Makefile:1","quote":"build:"}],"fact_id":null,"note":null}],"needs_human":null,"memory_cited":[]}""", StepVerdict.Done)]
+    [InlineData("implement", """{"summary":"s","files_changed":[],"notes":"","remark_replies":[],"removed_tests":[],"needs_human":"Only a person can choose the rounding.","learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
     [InlineData("write_tests", """{"summary":"s","tests":[{"name":"t","file":"t.cs","kind":"unit"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
-    [InlineData("critic", """{"verdict":"reject","summary":"s","remarks":[{"severity":"high","text":"bug","file":"a.cs","line":3}],"learnings":[],"memory_cited":[]}""", StepVerdict.Reject)]
-    [InlineData("critic", """{"verdict":"accept","summary":"s","remarks":[],"learnings":[],"memory_cited":[]}""", StepVerdict.Accept)]
+    [InlineData("critic", """{"verdict":"reject","summary":"s","remarks":[{"id":"r1","severity":"high","text":"bug","file":"a.cs","line":3,"pre_existing":false}],"previous_remarks":[],"learnings":[],"memory_cited":[]}""", StepVerdict.Reject)]
+    [InlineData("critic", """{"verdict":"accept","summary":"s","remarks":[],"previous_remarks":[{"id":"r1","status":"fixed","note":""}],"learnings":[],"memory_cited":[]}""", StepVerdict.Accept)]
+    [InlineData("critic", """{"verdict":"reject","summary":"s","remarks":[{"id":"r2","severity":"high","text":"old bug","file":"a.cs","line":3,"pre_existing":true}],"previous_remarks":[],"learnings":[],"memory_cited":[]}""", StepVerdict.Accept)]
+    [InlineData("critic", """{"verdict":"reject","summary":"s","remarks":[{"id":"r3","severity":"medium","text":"naming","file":"a.cs","line":3,"pre_existing":false}],"previous_remarks":[],"learnings":[],"memory_cited":[]}""", StepVerdict.Accept)]
     [InlineData("judge", """{"verdict":"decided","preferred_round":2,"rationale":"r","learnings":[],"memory_cited":[]}""", StepVerdict.Decided)]
     [InlineData("judge", """{"verdict":"decided","preferred_round":null,"rationale":"r","learnings":[],"memory_cited":[]}""", StepVerdict.Undecided)]
     [InlineData("judge", """{"verdict":"decided","preferred_round":99,"rationale":"r","learnings":[],"memory_cited":[]}""", StepVerdict.Undecided)]
     [InlineData("judge", """{"verdict":"decided","preferred_round":0,"rationale":"r","learnings":[],"memory_cited":[]}""", StepVerdict.Undecided)]
     [InlineData("custom:x", """{"verdict":"fail","summary":"s","details":"d","learnings":[],"memory_cited":[]}""", StepVerdict.Fail)]
-    [InlineData("security_review", """{"summary":"s","findings":[{"severity":"high","category":"injection","text":"t","file":"a.cs","line":3,"introduced":true,"fix":"f"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Fail)]
-    [InlineData("security_review", """{"summary":"s","findings":[{"severity":"critical","category":"injection","text":"t","file":"a.cs","line":3,"introduced":false,"fix":"f"},{"severity":"medium","category":"injection","text":"t","file":"a.cs","line":3,"introduced":true,"fix":"f"},{"severity":"low","category":"injection","text":"t","file":"a.cs","line":3,"introduced":true,"fix":"f"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Pass)]
+    [InlineData("security_review", """{"summary":"s","findings":[{"severity":"high","category":"injection","text":"t","file":"a.cs","line":3,"introduced":true,"needs_decision":false,"fix":"f"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Fail)]
+    [InlineData("security_review", """{"summary":"s","findings":[{"severity":"high","category":"authz","text":"t","file":"a.cs","line":3,"introduced":true,"needs_decision":true,"fix":"f"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Pass)]
+    [InlineData("security_review", """{"summary":"s","findings":[{"severity":"critical","category":"injection","text":"t","file":"a.cs","line":3,"introduced":false,"needs_decision":false,"fix":"f"},{"severity":"medium","category":"injection","text":"t","file":"a.cs","line":3,"introduced":true,"needs_decision":false,"fix":"f"},{"severity":"low","category":"injection","text":"t","file":"a.cs","line":3,"introduced":true,"needs_decision":false,"fix":"f"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Pass)]
     [InlineData("security_review", """{"summary":"s","findings":[],"learnings":[],"memory_cited":[]}""", StepVerdict.Pass)]
     [InlineData("release_notes", """{"title":"REF-1: Add retries","changes":{"new":["Retry of webhooks"],"update":[],"fix":[],"remove":[],"refactor":[]},"notes":[],"learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
     public void Valid_answers_pass_the_schema_and_give_their_verdict(string step, string answer, StepVerdict verdict)
@@ -617,6 +623,84 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     }
 
     [Fact]
+    public void Implementation_needs_a_human_only_in_a_fix()
+    {
+        var answer = JsonDocument.Parse("""{"summary":"s","files_changed":[],"notes":"","remark_replies":[],"removed_tests":[],"needs_human":"Only a person can choose the rounding.","learnings":[],"memory_cited":[]}""").RootElement;
+        var round = Context(Implement, criticRound: 1);
+        var fix = round with { Claim = round.Claim with { Fix = 1 } };
+
+        Assert.Equal(StepVerdict.Done, _contracts.ReadVerdict(round, answer));
+        Assert.Equal(StepVerdict.NeedsHuman, _contracts.ReadVerdict(fix, answer));
+    }
+
+    [Fact]
+    public void Remarks_that_block_are_high_and_made_by_the_change()
+    {
+        var verdict = JsonNode.Parse("""
+            {"verdict":"reject","remarks":[
+              {"id":"r1","severity":"high","pre_existing":false},
+              {"id":"r2","severity":"high","pre_existing":true},
+              {"id":"r3","severity":"medium","pre_existing":false}]}
+            """)!;
+
+        Assert.Equal(1, StepContracts.BlockingRemarks(JsonDocument.Parse(verdict.ToJsonString()).RootElement));
+    }
+
+    [Fact]
+    public void Review_for_the_fix_names_the_files_of_its_remarks_as_the_rounds_bounds()
+    {
+        var review = """{"verdict":"reject","summary":"s","remarks":[{"id":"r1","severity":"high","text":"bug","file":"src/Retry.cs","line":3,"pre_existing":false},{"id":"r2","severity":"low","text":"style","file":null,"line":null,"pre_existing":false}],"previous_remarks":[]}""";
+
+        var scoped = JsonNode.Parse(StepContracts.ReviewWithScope(review))!;
+
+        Assert.Equal(["src/Retry.cs"], scoped["scope"]!["files"]!.AsArray().Select(n => (string?)n));
+        Assert.Contains("names no file", (string?)scoped["scope"]!["rule"], StringComparison.Ordinal);
+        Assert.Equal("r1", (string?)scoped["remarks"]![0]!["id"]);
+    }
+
+    [Fact]
+    public async Task Refinement_and_planning_see_the_paths_the_project_forbids()
+    {
+        var task = await TaskAsync(yaml: "acceptance:\n  security:\n    policies:\n      enabled: true\n      forbidden_paths: [\"src/Payments/**\"]\n");
+
+        var (_, _, files) = await BuildNextAsync(task);
+        Assert.Equal(["task.md", "forbidden-paths.md"], files);
+        Assert.Contains("`src/Payments/**`", await ContextAsync(task, "forbidden-paths.md"), StringComparison.Ordinal);
+
+        await CompleteNextAsync(task, StepVerdict.NoQuestions, Refined);
+        var (claim, _, planningFiles) = await BuildNextAsync(task);
+        Assert.Equal(Planning, claim.Step);
+        Assert.Contains("forbidden-paths.md", planningFiles);
+    }
+
+    [Fact]
+    public async Task Critic_of_a_later_round_gets_its_earlier_reviews_the_rounds_delta_and_the_replies()
+    {
+        var task = await TaskAsync();
+        await RunToCriticAsync(task);
+        await CompleteNextAsync(task, StepVerdict.Reject, Rejected("Missing null check"));
+        await CompleteNextAsync(task, StepVerdict.Done,
+            """{"summary":"done","files_changed":["guard.cs"],"notes":"SECRET NOTES","remark_replies":[{"id":"r1","status":"fixed","reason":"Added the guard."}],"removed_tests":[],"needs_human":null,"learnings":[],"memory_cited":[]}""",
+            ("guard.cs", "class Guard {}"));
+        await CompleteNextAsync(task, StepVerdict.Done, Tested);
+
+        var (claim, _, files) = await BuildNextAsync(task);
+
+        Assert.Equal((Critic, 2), (claim.Step, claim.Round!.Value));
+        Assert.Equal(["task.md", "plan.json", "diff.patch", "tests.json", "reviews.json", "round-delta.patch", "replies.json"], files);
+        var reviews = JsonNode.Parse(await ContextAsync(task, "reviews.json"))!.AsArray();
+        Assert.Equal((1, "Missing null check"), ((int?)reviews[0]!["round"], (string?)reviews[0]!["remarks"]![0]!["text"]));
+        var delta = await ContextAsync(task, "round-delta.patch");
+        Assert.Contains("class Guard {}", delta, StringComparison.Ordinal);
+        Assert.DoesNotContain("class Retry {}", delta, StringComparison.Ordinal);
+        Assert.Contains("Added the guard.", await ContextAsync(task, "replies.json"), StringComparison.Ordinal);
+        foreach (var file in files)
+        {
+            Assert.DoesNotContain("SECRET", await ContextAsync(task, file), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void Security_review_blocks_on_the_profiles_severities_and_marks_the_findings()
     {
         var context = Context(SecurityReview, criticRound: 1);
@@ -633,7 +717,7 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
                 },
             },
         };
-        var answer = """{"summary":"s","findings":[{"severity":"medium","category":"web","text":"t","file":"a.ts","line":1,"introduced":true,"fix":"f"}],"learnings":[],"memory_cited":[]}""";
+        var answer = """{"summary":"s","findings":[{"severity":"medium","category":"web","text":"t","file":"a.ts","line":1,"introduced":true,"needs_decision":false,"fix":"f"}],"learnings":[],"memory_cited":[]}""";
 
         Assert.Equal(StepVerdict.Pass, _contracts.ReadVerdict(context, JsonDocument.Parse(answer).RootElement));
         Assert.Equal(StepVerdict.Fail, _contracts.ReadVerdict(strict, JsonDocument.Parse(answer).RootElement));
@@ -728,7 +812,7 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     private const string Tested = """{"summary":"tests","tests":[],"learnings":[],"memory_cited":[]}""";
 
     private static string Rejected(string remark) =>
-        $$"""{"verdict":"reject","summary":"s","remarks":[{"severity":"high","text":"{{remark}}","file":null,"line":null}],"learnings":[],"memory_cited":[]}""";
+        $$"""{"verdict":"reject","summary":"s","remarks":[{"id":"r1","severity":"high","text":"{{remark}}","file":null,"line":null,"pre_existing":false}],"previous_remarks":[],"learnings":[],"memory_cited":[]}""";
 
     private async Task RunToCriticAsync(long task)
     {

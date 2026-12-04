@@ -4,6 +4,7 @@
   "required": [
     "summary",
     "questions",
+    "blocked",
     "learnings",
     "memory_cited"
   ],
@@ -31,6 +32,13 @@
           }
         }
       }
+    },
+    "blocked": {
+      "description": "Why the factory must not do this task as asked, when it cannot be done without a person changing it: it contradicts itself, contradicts the project's rules, or needs changes in paths the project forbids. Null when the task can go on (with or without questions).",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "learnings": {
       "description": "What later tasks should know about this project, each with evidence; and memory facts you were given that the code contradicts. Empty when there is nothing new.",

@@ -66,6 +66,15 @@ describe('stop helpers', () => {
     expect(stopLabel(judged)).toBe('STOP · judge')
   })
 
+  it('keeps the reason of a refused task and of a fix that needs a person', () => {
+    const refused: Task = { ...base, status: 'waiting_human', stopCode: 'task_blocked', stopReason: 'refinement refused the task: it contradicts itself' }
+    const decision: Task = { ...base, status: 'waiting_human', stopCode: 'needs_human', stopReason: 'implementation needs a human decision: pick the rounding' }
+
+    expect(stopText(refused)).toEqual({ title: 'The factory refused the task as written', detail: 'refinement refused the task: it contradicts itself' })
+    expect(stopText(decision).detail).toBe('implementation needs a human decision: pick the rounding')
+    expect(stopLabel(refused)).toBe('STOP · refused')
+  })
+
   it('shows the text of a stop that has no code', () => {
     expect(stopText({ ...base, stopReason: 'cancelled by a human' })).toEqual({ title: 'cancelled by a human' })
   })

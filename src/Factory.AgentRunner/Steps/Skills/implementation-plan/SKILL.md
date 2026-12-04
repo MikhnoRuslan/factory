@@ -25,6 +25,10 @@ it. Write for them: concrete, grounded in this repository, no filler.
 - Reuse what exists. A new abstraction, library or pattern needs a reason in the step.
 - Schema and data changes: a new migration, never an edit of an applied one; say how existing data is handled.
 - No steps for things the task does not ask for: no refactoring on the side, no formatting of untouched code.
+- No requirements the task does not state. Behaviour the task leaves open is decided the way the code already does
+  it, not by a rule of yours; the reviewer checks the change against the plan, so an invented requirement becomes a
+  remark the implementer cannot satisfy from the task.
+- No change in a path the project forbids (`forbidden-paths.md` in the context): acceptance fails it.
 
 ## Files
 
