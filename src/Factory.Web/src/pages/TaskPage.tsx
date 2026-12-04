@@ -121,6 +121,7 @@ export function TaskPage() {
             <div className="card-body stack" style={{ gap: 8 }}>
               <Row label={t('task.project')}>{project ? <Link to={`/projects/${project.id}`}>{project.name}</Link> : task.projectId}</Row>
               <Row label={t('task.source')}>{t(`source.${task.source}`)}</Row>
+              {task.branch && <Row label={t('task.branch')}><span className="mono">{task.branch}</span></Row>}
               <Row label={t('task.created')}>{formatAgoPhrase(task.createdAt, now)}</Row>
               <Row label={t('task.criticRound')}>{task.criticRound > 0 ? (limits ? t('task.nOfMax', { n: task.criticRound, max: limits.maxRounds }) : task.criticRound) : '—'}</Row>
               <Row label={t('task.fixes')}>{task.fixCount > 0 ? (limits ? t('task.nOfMax', { n: task.fixCount, max: limits.maxFixes }) : task.fixCount) : '—'}</Row>

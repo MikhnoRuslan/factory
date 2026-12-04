@@ -13,4 +13,6 @@ export const newTask = {
   create: 'Create task',
   cancel: 'Cancel',
   created: 'Task {{id}} created, the agent is studying it',
+  branch: 'Branch (optional)',
+  branchHint: 'A new branch from the default one. Empty: factory/<task>. If the name is taken on the remote, the task gets it with a suffix (-2).',
 }

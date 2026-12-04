@@ -288,6 +288,9 @@ public sealed record ReleaseSettings
 {
     public MergePolicy Merge { get; init; }
     public IReadOnlyList<string> Reviewers { get; init; } = [];
+
+    /// <summary>The branch of a ticket task (T-047): a template with <c>{key}</c>, the Jira key or the issue number.</summary>
+    public string Branch { get; init; } = TaskBranches.DefaultTemplate;
 }
 
 public sealed record CustomStepSettings

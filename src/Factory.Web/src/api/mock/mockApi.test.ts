@@ -9,6 +9,19 @@ function api() {
   return new MockFactoryApi({ live: false, agentDelayMs: 0 })
 }
 
+describe('MockFactoryApi: the branch of a manual task (T-047)', () => {
+  it('takes a valid new name and refuses an invalid, default or taken one with codes', async () => {
+    const a = api()
+    const input = { projectId: 'docs-portal', title: 'Export', description: 'Описание задачи достаточно длинное' }
+    const created = await a.createTask({ ...input, branch: ' feature/export ' })
+    expect(created.branch).toBe('feature/export')
+    await expect(a.createTask({ ...input, branch: 'feature/export' })).rejects.toMatchObject({ code: 'branch_taken' })
+    await expect(a.createTask({ ...input, branch: 'main' })).rejects.toMatchObject({ code: 'branch_is_default' })
+    await expect(a.createTask({ ...input, branch: 'a..b' })).rejects.toMatchObject({ code: 'branch_name_invalid' })
+    expect((await a.createTask(input)).branch).toBeUndefined()
+  })
+})
+
 describe('MockFactoryApi: manual task flow', () => {
   it('goes refinement → questions → planning → plan approval → implement', async () => {
     const a = api()

@@ -181,7 +181,7 @@ public sealed class AgentStepRunner(
             // the last check of the change, so it pushes once the change passed.
             if (claim.Step == StepRef.SecurityReview && verdict == StepVerdict.Pass && !profile.Steps.Publish.Enabled)
             {
-                await git.PushAsync(prepared.Workspace, lost.Token);
+                await workspaces.PushAsync(prepared.Workspace, lost.Token);
             }
 
             var learnings = memory is null || context.Project.EvalRunId is not null ? null : await memory.ReadAsync(context, output.Value, lost.Token);

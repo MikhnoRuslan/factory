@@ -20,6 +20,7 @@ public static partial class ProfileRules
         CheckTimeouts(profile, errors);
         CheckSwitches(profile, errors);
         CheckReviewers(profile, errors);
+        CheckBranch(profile, errors);
         var customNames = CheckCustomSteps(profile, errors);
         CheckHooks(profile, customNames, errors);
         CheckSkills(profile, customNames, errors);
@@ -127,6 +128,14 @@ public static partial class ProfileRules
             {
                 errors.Add(new ProfileError($"release.reviewers[{i}]", ProfileErrorCodes.ReviewerLogin, new Dictionary<string, object> { ["login"] = login }));
             }
+        }
+    }
+
+    private static void CheckBranch(FactoryProfile p, List<ProfileError> errors)
+    {
+        if (TaskBranches.TemplateError(p.Release.Branch) is { } code)
+        {
+            errors.Add(new ProfileError("release.branch", code, new Dictionary<string, object> { ["template"] = p.Release.Branch }));
         }
     }
 

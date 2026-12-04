@@ -41,9 +41,25 @@ public sealed class LocalScmProvider : IScmProvider
     public Task DisableAutoMergeAsync(ScmRepository repository, int number, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
-    /// <summary>The task id of a <c>factory/&lt;id&gt;</c> branch: one pull request per task, as on an SCM.</summary>
-    private static int NumberOf(string branch) =>
-        branch.LastIndexOf('/') is var slash and >= 0 && int.TryParse(branch.AsSpan(slash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var id)
-            ? id
-            : 1;
+    /// <summary>
+    /// One pull request per branch, as on an SCM: the task id of a <c>factory/&lt;id&gt;</c> branch, and a number that stays
+    /// the same for any other name (a manual task's own branch, T-047).
+    /// </summary>
+    private static int NumberOf(string branch)
+    {
+        if (branch.StartsWith("factory/", StringComparison.Ordinal)
+            && int.TryParse(branch.AsSpan("factory/".Length), NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+        {
+            return id;
+        }
+
+        // FNV-1a: string.GetHashCode differs between processes, and the watcher asks again after a restart.
+        var hash = 2166136261u;
+        foreach (var c in branch)
+        {
+            hash = (hash ^ c) * 16777619u;
+        }
+
+        return (int)(hash & int.MaxValue) is var number and > 0 ? number : 1;
+    }
 }

@@ -147,20 +147,38 @@ public static class TaskEndpoints
         QueueReasons queue, CancellationToken cancellationToken)
     {
         var projectId = TaskViews.ParseId(input.ProjectId ?? "", "project_unknown");
-        if (await projects.GetAsync(projectId, cancellationToken) is null)
-        {
-            throw ApiException.NotFound("project_unknown", input.ProjectId);
-        }
-
+        var project = await projects.GetAsync(projectId, cancellationToken) ?? throw ApiException.NotFound("project_unknown", input.ProjectId);
         if (string.IsNullOrWhiteSpace(input.Title))
         {
             throw ApiException.Invalid("title_required");
         }
 
+        // Always a new branch from the default one (T-047): never the default branch itself, never one an unfinished
+        // task has or asked for. A branch that exists elsewhere gets a suffix when the task starts.
+        var branch = string.IsNullOrWhiteSpace(input.Branch) ? null : input.Branch.Trim();
+        if (branch is not null)
+        {
+            if (!TaskBranches.IsValidName(branch))
+            {
+                throw ApiException.Invalid("branch_name_invalid", new Dictionary<string, object> { ["branch"] = branch });
+            }
+
+            if (branch == project.DefaultBranch)
+            {
+                throw ApiException.Invalid("branch_is_default", new Dictionary<string, object> { ["branch"] = branch });
+            }
+
+            if (await tasks.BranchInUseAsync(projectId, branch, cancellationToken))
+            {
+                throw ApiException.Conflict("branch_taken", new Dictionary<string, object> { ["branch"] = branch });
+            }
+        }
+
         FactoryTask task;
         try
         {
-            (task, _) = await tasks.AddAsync(new NewTask(projectId, TaskSource.Manual, null, input.Title.Trim(), input.Description?.Trim() ?? "", Access.ActorOf(user)), cancellationToken);
+            (task, _) = await tasks.AddAsync(
+                new NewTask(projectId, TaskSource.Manual, null, input.Title.Trim(), input.Description?.Trim() ?? "", Access.ActorOf(user), branch), cancellationToken);
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.ForeignKeyViolation)
         {

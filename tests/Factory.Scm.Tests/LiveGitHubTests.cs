@@ -85,7 +85,7 @@ public sealed class LiveGitHubTests : IAsyncLifetime
 
         var first = await _gateway.PublishAsync(Request(workspace, MergePolicy.PrOnly), Ct);
         _cleanup.Add((first.PullRequest.Number, workspace.Branch));
-        var second = await _gateway.PublishAsync(Request(await RoundAsync(taskId, "round 2"), MergePolicy.PrOnly), Ct);
+        var second = await _gateway.PublishAsync(Request(await RoundAsync(taskId, "round 2") with { PushedCommit = first.Commit }, MergePolicy.PrOnly), Ct);
 
         Assert.Null(first.Merge);
         Assert.Equal(first.PullRequest.Number, second.PullRequest.Number);

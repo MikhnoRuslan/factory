@@ -57,6 +57,7 @@ import { validateVariables } from '../../domain/variables'
 import { projectNameError } from '../../domain/project'
 import { FACT_MAX, validateMemoryFact, validateProfile } from '../../domain/validation'
 import { FactoryApiError } from '../errors'
+import { DEFAULT_BRANCH_TEMPLATE, isValidBranchName } from '../../domain/branch'
 
 
 /** Ticks (seconds in live mode) a step takes before the simulation completes it. */
@@ -286,6 +287,13 @@ export class MockFactoryApi implements FactoryApi {
   async createTask(input: NewTaskInput): Promise<Task> {
     if (!this.projects.some((p) => p.id === input.projectId)) throw new FactoryApiError('project_unknown', { id: input.projectId })
     if (input.title.trim().length === 0) throw new FactoryApiError('title_required')
+    // As the API: a new branch from the default one, never the default itself, never one an unfinished task has (T-047).
+    const branch = input.branch?.trim() || undefined
+    if (branch !== undefined) {
+      if (!isValidBranchName(branch)) throw new FactoryApiError('branch_name_invalid', { branch })
+      if (branch === this.projects.find((p) => p.id === input.projectId)!.defaultBranch) throw new FactoryApiError('branch_is_default', { branch })
+      if (this.tasks.some((t) => t.projectId === input.projectId && t.branch === branch && !['done', 'stopped', 'cancelled'].includes(t.status))) throw new FactoryApiError('branch_taken', { branch })
+    }
     const now = this.now()
     const task: Task = {
       id: `M-${++this.taskSeq}`,
@@ -300,7 +308,10 @@ export class MockFactoryApi implements FactoryApi {
       criticRound: 0,
       fixCount: 0,
       steps: [],
+      // As the API: the requested name shows until the first step chooses the branch.
+      ...(branch ? { branch } : {}),
     }
+    if (branch) this.branchRequests.set(task.id, branch)
     this.tasks.unshift(task)
     this.admit(task.projectId)
     this.touch(task)
@@ -1074,6 +1085,21 @@ export class MockFactoryApi implements FactoryApi {
 
   private admitting = false
   private admitAgain = false
+  private branchRequests = new Map<TaskId, string>()
+
+  /**
+   * The branch of a manual task at its first step, as `StepWorkspaces` chooses it (T-047): the requested name or
+   * `factory/<task>`, with the first free suffix when another task of the project has it.
+   */
+  private chooseBranch(t: Task) {
+    if (t.source !== 'manual') return
+    const desired = this.branchRequests.get(t.id) ?? `factory/${t.id}`
+    this.branchRequests.delete(t.id)
+    const others = new Set(this.tasks.filter((x) => x !== t && x.projectId === t.projectId && x.branch).map((x) => x.branch!))
+    let n = 1
+    while (others.has(n === 1 ? desired : `${desired}-${n}`)) n++
+    t.branch = n === 1 ? desired : `${desired}-${n}`
+  }
 
   /**
    * Fills free slots FIFO. Re-entrant calls (pending work may itself wait or finish) are deferred
@@ -1112,7 +1138,7 @@ export class MockFactoryApi implements FactoryApi {
       const pending = this.pendingOnResume.get(t.id)
       this.pendingOnResume.delete(t.id)
       if (pending) pending()
-      else if (t.steps.length === 0) this.startRefinement(t)
+      else if (t.steps.length === 0) { this.chooseBranch(t); this.startRefinement(t) }
       else if (!t.steps.some((s) => s.state === 'running')) this.continueAfter(t, t.steps.at(-1)!)
       this.touch(t)
     }
@@ -1516,7 +1542,7 @@ function randomToolLine(kind: StepKind) {
     acceptance: ['stryker: 12/79 mutants checked', 'integration: 140/386', 'semgrep ci: 0 findings'],
     security_review: ['Read .factory-run/context/scanners.json', 'exec rg "FromSqlRaw" src', 'tracing the request body to the query'],
     release_notes: ['Read .factory-run/context/diff.patch', 'Skill factory:commit-and-pr'],
-    publish: ['push factory/<task>', 'opening the PR'],
+    publish: ['push the task branch', 'opening the PR'],
     refinement: ['Read README.md', 'Grep "Controller" src'],
     planning: ['Read src/Program.cs', 'Glob **/*Options.cs'],
   }
@@ -1553,7 +1579,7 @@ export function toYaml(p: Profile): string {
     ? ''
     : 'skills:\n' + [...bound].map(([path, steps]) => `  - { path: ${q(path)}, steps: [${steps.join(', ')}] }`).join('\n') + '\n'
   // Same layout as the backend's factory.yaml (T-006): critic rounds under steps, parallelism under tasks.
-  return `version: 2
+  return `version: 3
 tasks:
   max_parallel: ${p.maxParallel}
 steps:
@@ -1570,6 +1596,7 @@ memory:
 release:
   merge: ${p.release.merge}
   reviewers: [${p.release.reviewers.map(q).join(', ')}]
+  branch: ${q(p.release.branch ?? DEFAULT_BRANCH_TEMPLATE)}
 ${custom}
 ${skills}`
 }

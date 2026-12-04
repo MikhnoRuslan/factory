@@ -39,7 +39,8 @@ public sealed class WorkspaceManagerTests : IAsyncLifetime
         await Manager.ResetAsync(workspace, workspace.BaseCommit, Ct);
         var retried = await Manager.CommitAsync(workspace, "factory: round 1, retried", Ct);
 
-        Assert.Equal(retried, await Manager.PushAsync(workspace, Ct));
+        // The push expects the remote to still have what the factory pushed before (T-047).
+        Assert.Equal(retried, await Manager.PushAsync(workspace with { PushedCommit = round1 }, Ct));
         Assert.Equal(retried, await _git.RunAsync(_git.Origin, "rev-parse", "refs/heads/factory/5"));
     }
 

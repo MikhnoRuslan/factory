@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Factory.Domain;
 
 namespace Factory.Workspace;
 
@@ -19,11 +20,17 @@ public sealed record WorkspaceOptions
     public TimeSpan LockTimeout { get; init; } = TimeSpan.FromMinutes(5);
 }
 
-/// <summary>What a task needs to get its workspace. <see cref="BaseCommit"/> is the one stored for the task, if any.</summary>
-public sealed record WorkspaceRequest(long ProjectId, long TaskId, string RepoUrl, string DefaultBranch, string? BaseCommit = null);
+/// <summary>
+/// What a task needs to get its workspace. <see cref="BaseCommit"/> and <see cref="Branch"/> are the ones stored for the
+/// task, if any; without a branch the task gets <c>factory/&lt;task&gt;</c>.
+/// </summary>
+public sealed record WorkspaceRequest(long ProjectId, long TaskId, string RepoUrl, string DefaultBranch, string? BaseCommit = null, string? Branch = null);
 
-/// <summary>A task's worktree: its folder, its branch <c>factory/&lt;task&gt;</c> and the commit it started from.</summary>
-public sealed record TaskWorkspace(long ProjectId, long TaskId, string Path, string Branch, string BaseCommit);
+/// <summary>
+/// A task's worktree: its folder, its branch and the commit it started from. <see cref="PushedCommit"/> is what the
+/// factory last pushed to the branch (null before the first push): a push expects the remote to still have it.
+/// </summary>
+public sealed record TaskWorkspace(long ProjectId, long TaskId, string Path, string Branch, string BaseCommit, string? PushedCommit = null);
 
 /// <summary>A repository before it is connected: its branches and the default one (HEAD on the remote).</summary>
 public sealed record RemoteRepository(string DefaultBranch, IReadOnlyList<string> Branches);
@@ -62,7 +69,8 @@ public sealed partial class WorkspaceManager
         Directory.CreateDirectory(_root);
     }
 
-    public static string BranchName(long taskId) => $"factory/{Id(taskId)}";
+    /// <summary>The branch of a task with neither a ticket nor a name of its own (T-047).</summary>
+    public static string BranchName(long taskId) => TaskBranches.Default(taskId);
 
     public string WorktreePath(long projectId, long taskId) => Path.Combine(_root, "worktrees", Id(projectId), Id(taskId));
 
@@ -104,7 +112,8 @@ public sealed partial class WorkspaceManager
         }
 
         var path = WorktreePath(request.ProjectId, request.TaskId);
-        var branch = BranchName(request.TaskId);
+        var branch = request.Branch ?? BranchName(request.TaskId);
+        await RequireBranchNameAsync(branch, cancellationToken);
         var repository = RepositoryPath(request.ProjectId);
 
         await using var repositoryLock = await LockRepositoryAsync(request.ProjectId, cancellationToken);
@@ -232,9 +241,11 @@ public sealed partial class WorkspaceManager
     }
 
     /// <summary>
-    /// Pushes the task branch to the remote and returns the pushed commit. The remote branch <c>factory/&lt;task&gt;</c>
-    /// belongs to the factory and is overwritten: a retry or a taken round rewrites the task branch. Local pre-push
-    /// hooks do not run.
+    /// Pushes the task branch to the remote and returns the pushed commit. The factory may rewrite its own branch (a
+    /// retry or a taken round does), but only while the remote has what the factory left there: the push expects the
+    /// branch to be missing before the first push and at <see cref="TaskWorkspace.PushedCommit"/> after it
+    /// (<c>--force-with-lease</c>). A branch someone else created or moved meanwhile is never overwritten:
+    /// <see cref="BranchConflictException"/>. Local pre-push hooks do not run.
     /// </summary>
     public async Task<string> PushAsync(TaskWorkspace workspace, CancellationToken cancellationToken = default)
     {
@@ -242,9 +253,85 @@ public sealed partial class WorkspaceManager
         var reference = $"refs/heads/{workspace.Branch}";
         await using var repositoryLock = await LockRepositoryAsync(workspace.ProjectId, cancellationToken);
         var commit = await GitDirAsync(repository, cancellationToken, "rev-parse", "--verify", "--end-of-options", $"{reference}^{{commit}}");
+        var expected = workspace.PushedCommit is { } pushed ? RequireCommit(pushed) : null;
+
         // The resolved commit, not the branch: a commit or reset in between cannot make the push differ from the result.
-        await RemoteAsync(repository, cancellationToken, "push", "--quiet", "--no-verify", "origin", $"+{commit}:{reference}");
-        return commit;
+        var result = await TryRemoteAsync(repository, cancellationToken,
+            "push", "--quiet", "--no-verify", $"--force-with-lease={reference}:{expected ?? ""}", "origin", $"{commit}:{reference}");
+        if (result.ExitCode == 0)
+        {
+            return commit;
+        }
+
+        // Refused or failed: what the remote has now tells which. The commit already there is a push that went through
+        // before a crash kept the factory from recording it.
+        var found = await RemoteBranchAsync(repository, workspace.Branch, cancellationToken);
+        if (found == commit)
+        {
+            return commit;
+        }
+
+        // The factory's branch is gone (deleted after its PR was merged, or by hand): nobody else's work is on it, so it
+        // is pushed again as new rather than stopping the task.
+        if (found is null && expected is not null)
+        {
+            var again = await TryRemoteAsync(repository, cancellationToken,
+                "push", "--quiet", "--no-verify", $"--force-with-lease={reference}:", "origin", $"{commit}:{reference}");
+            if (again.ExitCode == 0)
+            {
+                return commit;
+            }
+
+            found = await RemoteBranchAsync(repository, workspace.Branch, cancellationToken);
+            expected = null;
+        }
+
+        if (found != expected)
+        {
+            throw new BranchConflictException(workspace.Branch, expected, found);
+        }
+
+        throw new GitException("push", result.ExitCode, result.Error);
+    }
+
+    /// <summary>
+    /// Whether a task choosing its branch name can have <paramref name="branch"/> (T-047), looking at the branches of the
+    /// remote and of the factory's clone (task branches never pushed): free, taken (the name, or a branch under it like
+    /// <c>name/x</c>: a suffix helps), or blocked by a branch the name would be under (<c>feature</c> for
+    /// <c>feature/ABC-1</c>: git cannot create it, and no suffix helps).
+    /// </summary>
+    public async Task<BranchUse> BranchUseAsync(long projectId, string repoUrl, string branch, CancellationToken cancellationToken = default)
+    {
+        await RequireBranchNameAsync(branch, cancellationToken);
+        var repository = RepositoryPath(projectId);
+        string local;
+        await using (await LockRepositoryAsync(projectId, cancellationToken))
+        {
+            await EnsureRepositoryAsync(repository, repoUrl, cancellationToken);
+            local = await GitDirAsync(repository, cancellationToken, "for-each-ref", "--format=%(refname)", "refs/heads/");
+        }
+
+        var remote = await RemoteAsync(repository, cancellationToken, "ls-remote", "--heads", "origin");
+        var names = local.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Concat(remote.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t') is [_, var name] ? name.Trim() : ""))
+            .Where(r => r.StartsWith("refs/heads/", StringComparison.Ordinal))
+            .Select(r => r["refs/heads/".Length..]);
+        return TaskBranches.Use(branch, names);
+    }
+
+    /// <summary>The commit a branch of the remote is at, or null when the remote has no such branch.</summary>
+    private async Task<string?> RemoteBranchAsync(string repository, string branch, CancellationToken cancellationToken)
+    {
+        var output = await RemoteAsync(repository, cancellationToken, "ls-remote", "--heads", "origin", $"refs/heads/{branch}");
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (line.Split('\t') is [var sha, var name] && name == $"refs/heads/{branch}")
+            {
+                return sha;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -662,6 +749,14 @@ public sealed partial class WorkspaceManager
         var url = await RemoteUrlAsync(repository, cancellationToken);
         var config = url is null ? null : _credentials?.ConfigFor(url);
         return await _git.RunAsync(_root, ["--git-dir", repository, .. arguments], config, cancellationToken);
+    }
+
+    /// <summary>Same as <see cref="RemoteAsync"/>, with the exit code instead of an exception.</summary>
+    private async Task<GitResult> TryRemoteAsync(string repository, CancellationToken cancellationToken, params string[] arguments)
+    {
+        var url = await RemoteUrlAsync(repository, cancellationToken);
+        var config = url is null ? null : _credentials?.ConfigFor(url);
+        return await _git.TryRunAsync(_root, ["--git-dir", repository, .. arguments], config, cancellationToken);
     }
 
     private async Task<string?> RemoteUrlAsync(string repository, CancellationToken cancellationToken)

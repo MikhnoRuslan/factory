@@ -109,6 +109,8 @@ export const settings = {
     prOnly: 'PR only',
     autoMerge: 'Auto-merge',
     reviewers: 'PR reviewers (comma-separated)',
+    branch: 'Branch of a ticket task',
+    branchHint: '{key}: the Jira key or the GitHub issue number. Manual tasks use the name given or factory/<task>.',
     outcome: 'Outcome: merged, or the PR waits for human review',
   },
   limits: {

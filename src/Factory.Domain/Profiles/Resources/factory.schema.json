@@ -241,7 +241,11 @@
       "additionalProperties": false,
       "properties": {
         "merge": { "enum": ["pr_only", "auto_merge"] },
-        "reviewers": { "type": "array", "items": { "type": "string" } }
+        "reviewers": { "type": "array", "items": { "type": "string" } },
+        "branch": {
+          "description": "Branch of a Jira or GitHub Issue task; {key} is the ticket key or the issue number. Manual tasks use the name given or factory/<task>.",
+          "type": "string"
+        }
       }
     },
     "custom_steps": {

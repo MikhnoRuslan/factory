@@ -2,6 +2,7 @@ using Factory.AgentRunner.Agents;
 using Factory.Data;
 using Factory.Data.Queue;
 using Factory.Domain.Limits;
+using Factory.Workspace;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -120,7 +121,10 @@ public sealed partial class AgentWorker(
     {
         try
         {
-            await broker.FailAsync(claim, worker, $"{error.GetType().Name}: {error.Message}", CancellationToken.None);
+            // A branch someone else moved is not fixed by a retry: the task stops for a human (T-047).
+            await (error is BranchConflictException
+                ? broker.FailAsync(claim, worker, error.Message, Domain.Pipeline.StopCode.BranchConflict, CancellationToken.None)
+                : broker.FailAsync(claim, worker, $"{error.GetType().Name}: {error.Message}", CancellationToken.None));
         }
         catch (Exception e)
         {

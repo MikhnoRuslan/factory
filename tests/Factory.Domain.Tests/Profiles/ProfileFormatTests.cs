@@ -53,7 +53,7 @@ public sealed class ProfileFormatTests
     {
         var migrated = Load("version: 1\nsteps:\n  planning:\n    alt_plan: { enabled: false, model: gpt-6.2-sol }");
 
-        Assert.Equal(2, (int)migrated.Document!["version"]!);
+        Assert.Equal(ProfileFormat.LatestVersion, (int)migrated.Document!["version"]!);
         Assert.Equal(("gpt-6.2-sol", false), (migrated.Profile!.Steps.Planning.SecondPlan!.Model, migrated.Profile.Steps.Planning.SecondPlan.Enabled));
         Assert.Null(migrated.Document["steps"]!["planning"]!["alt_plan"]);
         Assert.False(Load("version: 2\nsteps:\n  planning:\n    alt_plan: { model: gpt-6.2-sol }").IsValid);

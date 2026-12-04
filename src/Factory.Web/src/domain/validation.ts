@@ -2,6 +2,7 @@
 // checks the same rules again on save (the profile loader), so the UI shows a field error before the round trip.
 import type { CustomStep, MemoryFactInput, Profile, ProfileValidationError, StepKind } from '../api/types'
 import { anchorsOf } from './profile'
+import { branchTemplateError, DEFAULT_BRANCH_TEMPLATE } from './branch'
 
 const STEP_KINDS: StepKind[] = ['refinement', 'planning', 'plan_approval', 'implement', 'write_tests', 'critic', 'judge', 'acceptance', 'security_review', 'release_notes', 'publish', 'custom']
 
@@ -34,6 +35,8 @@ export function validateProfile(profile: Profile): ProfileValidationError[] {
   if (publishOn) profile.release.reviewers.forEach((r, i) => {
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(r)) errors.push({ path: `release.reviewers[${i}]`, code: 'reviewer_login', params: { login: r } })
   })
+  const branchError = branchTemplateError(profile.release.branch ?? DEFAULT_BRANCH_TEMPLATE)
+  if (branchError) errors.push({ path: 'release.branch', code: branchError, params: { template: profile.release.branch ?? '' } })
   const names = new Set<string>()
   profile.customSteps.forEach((c: CustomStep, i) => {
     const at = `customSteps[${i}]`
