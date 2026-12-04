@@ -38,6 +38,9 @@ public sealed partial class SchemaValuesTests(PostgresFixture postgres) : Databa
         { "eval_case_results", "expected", [.. DbValues.EvalOutcome.DbValues] },
         { "eval_case_results", "status", [.. DbValues.EvalCaseStatus.DbValues] },
         { "eval_case_results", "actual", [.. DbValues.EvalActual.DbValues] },
+        { "notifications", "waiting_kind", [.. DbValues.WaitingKind.DbValues] },
+        { "notifications", "status", [.. DbValues.NotificationStatus.DbValues] },
+        { "notifications", "skip_reason", [.. DbValues.NotificationSkip.DbValues] },
     };
 
     [Theory]

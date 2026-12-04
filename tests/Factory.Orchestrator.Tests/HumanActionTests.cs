@@ -45,6 +45,27 @@ public sealed class HumanActionTests(PostgresFixture postgres) : OrchestratorTes
     }
 
     [Fact]
+    public async Task Each_waiting_episode_queues_one_mail_with_the_transition()
+    {
+        var id = await StartedTaskAsync(TaskSource.Manual);
+        await RunStepAsync(StepVerdict.NoQuestions);
+        await RunStepAsync(StepVerdict.Done, """{"plan":{"summary":"Add retries"}}""");
+        await ApplyAsync(id, HumanActionKind.RequestPlanChanges, new JsonObject { ["comment"] = "Keep the old API" });
+        await RunStepAsync(StepVerdict.Done);
+
+        await using var command = DataSource.CreateCommand(
+            $"SELECT n.waiting_kind, n.status, e.kind FROM notifications n JOIN task_events e ON e.id = n.event_id WHERE n.task_id = {id} ORDER BY n.id");
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        var rows = new List<(string, string, string)>();
+        while (await reader.ReadAsync(Ct))
+        {
+            rows.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+        }
+
+        Assert.Equal([("plan_approval", "pending", "waiting_human"), ("plan_approval", "pending", "waiting_human")], rows);
+    }
+
+    [Fact]
     public async Task Action_that_does_not_fit_the_task_state_is_rejected()
     {
         var id = await StartedTaskAsync(TaskSource.Jira);

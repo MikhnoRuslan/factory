@@ -3,6 +3,7 @@ using Factory.Domain;
 using Factory.Domain.Evals;
 using Factory.Domain.Limits;
 using Factory.Domain.Memory;
+using Factory.Domain.Notifications;
 using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
 
@@ -328,5 +329,20 @@ public static class DbValues
         [Data.EvalCaseStatus.Running] = "running",
         [Data.EvalCaseStatus.Done] = "done",
         [Data.EvalCaseStatus.Error] = "error",
+    });
+
+    public static readonly DbValueMap<NotificationStatus> NotificationStatus = new(new Dictionary<NotificationStatus, string>
+    {
+        [Domain.Notifications.NotificationStatus.Pending] = "pending",
+        [Domain.Notifications.NotificationStatus.Sent] = "sent",
+        [Domain.Notifications.NotificationStatus.Failed] = "failed",
+        [Domain.Notifications.NotificationStatus.Skipped] = "skipped",
+    });
+
+    public static readonly DbValueMap<NotificationSkip> NotificationSkip = new(new Dictionary<NotificationSkip, string>
+    {
+        [Domain.Notifications.NotificationSkip.NotConfigured] = "not_configured",
+        [Domain.Notifications.NotificationSkip.NoLongerWaiting] = "no_longer_waiting",
+        [Domain.Notifications.NotificationSkip.NoRecipients] = "no_recipients",
     });
 }
