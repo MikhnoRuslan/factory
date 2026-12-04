@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Factory.Data;
 using Factory.Data.Queue;
 using Factory.Domain;
@@ -513,7 +514,8 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
 
         await AssertProblemAsync(await _client.PostAsJsonAsync($"/api/tasks/{id}/stop", new { action = "restart", hint = " " }, Ct), HttpStatusCode.BadRequest, "hint_required");
         await AssertProblemAsync(await _client.PostAsJsonAsync($"/api/tasks/{id}/stop", new { action = "take_round", round = 7 }, Ct), HttpStatusCode.Conflict, "round_unknown");
-        Assert.Equal(HttpStatusCode.NoContent, (await _client.PostAsJsonAsync($"/api/tasks/{id}/stop", new { action = "take_round", round = 2 }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.PostAsJsonAsync($"/api/tasks/{id}/stop",
+            new { action = "take_round", round = 2, reason = "  Two retries\n are enough here " }, Ct)).StatusCode);
 
         var taken = await GetJsonAsync($"/api/tasks/{id}");
         Assert.False(taken.TryGetProperty("waiting", out _));
@@ -522,6 +524,13 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal("took round 2", human.GetProperty("verdict").GetString());
         var task = (await Service<TaskRepository>().GetAsync(long.Parse(id, CultureInfo.InvariantCulture), Ct))!;
         Assert.Equal((2, rounds[1].GetProperty("commit").GetString()), (task.ChosenRound, task.ResetTo));
+
+        // The reason is kept on one line with the STOP it decided (T-038), and the decision counts in the reviewer's metrics.
+        var decided = JsonNode.Parse((await Service<TaskRepository>().ListEventsAsync(task.Id, Ct)).Last(e => e.Kind == "resolve_stop").DetailJson!)!;
+        Assert.Equal(("Two retries are enough here", "judge_undecided"), ((string?)decided["reason"], (string?)decided["stop"]));
+        var metrics = await GetJsonAsync($"/api/review-metrics?projectId={projectId}&days=7");
+        Assert.Equal((7, 1, 1), (metrics.GetProperty("days").GetInt32(), metrics.GetProperty("tasks").GetInt32(), metrics.GetProperty("roundStops").GetInt32()));
+        Assert.Equal((1, 1), (metrics.GetProperty("highDecided").GetInt32(), metrics.GetProperty("highOverruled").GetInt32()));
     }
 
     [Fact]

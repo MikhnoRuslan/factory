@@ -1,7 +1,11 @@
 namespace Factory.Domain.Pipeline;
 
-/// <summary>Routing state of a task; stored in the tasks table (critic_round, fix_count, in_fix).</summary>
-public sealed record RouteState(TaskSource Source, int CriticRound, int FixCount, bool InFix)
+/// <summary>
+/// Routing state of a task; stored in the tasks table (critic_round, fix_count, in_fix, replanned).
+/// <paramref name="Replanned"/> is set once the task went back to Planning instead of a STOP (T-038): the next time it
+/// stops for a human.
+/// </summary>
+public sealed record RouteState(TaskSource Source, int CriticRound, int FixCount, bool InFix, bool Replanned = false)
 {
     public static RouteState New(TaskSource source) => new(source, 0, 0, false);
 }
@@ -51,7 +55,14 @@ public sealed record StopReason(StopCode Code, string Message);
 /// <summary>What happens after a step: run the next one, wait for a human, finish, or stop for a human decision.</summary>
 public abstract record Decision(RouteState State)
 {
-    public sealed record RunNext(StepRef Step, RouteState NewState) : Decision(NewState);
+    public sealed record RunNext(StepRef Step, RouteState NewState) : Decision(NewState)
+    {
+        /// <summary>
+        /// The STOP this step replaces (T-038): the task goes back to Planning once, with its rounds and remarks, and
+        /// the work starts again from the base commit.
+        /// </summary>
+        public StopReason? Instead { get; init; }
+    }
 
     /// <summary>Wait for a human; after the answer the task resumes at <paramref name="Resume"/>.</summary>
     public sealed record WaitHuman(WaitingKind Kind, StepRef Resume, RouteState NewState) : Decision(NewState);

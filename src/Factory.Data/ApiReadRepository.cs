@@ -1,10 +1,83 @@
+using Factory.Domain;
+using Factory.Domain.Pipeline;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace Factory.Data;
 
 /// <summary>Reads the Factory API needs on top of the step queue (T-021): tokens per step, log batches, active tasks, slots.</summary>
 public sealed class ApiReadRepository(NpgsqlDataSource dataSource)
 {
+    /// <summary>
+    /// The review history of the tasks created since <paramref name="since"/>, of one project or all (T-038): their
+    /// STOPs, returns to Planning and STOP decisions, and their succeeded critic runs. Without a project, the hidden
+    /// projects of eval runs are left out. Both reads see one snapshot: a step's verdict and the STOP it caused come
+    /// together or not at all.
+    /// </summary>
+    public async Task<ReviewStats> ReviewStatsAsync(long? projectId, DateTimeOffset since, CancellationToken cancellationToken = default)
+    {
+        const string Tasks = """
+            SELECT id FROM tasks WHERE created_at >= @since
+              AND (project_id = @project_id OR (@project_id IS NULL AND project_id IN (SELECT id FROM projects WHERE eval_run_id IS NULL)))
+            """;
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, cancellationToken);
+        var events = new List<TaskEvent>();
+        await using (var command = new NpgsqlCommand(
+            $"""
+            SELECT id, task_id, at, kind, actor, step_run_id, detail::text FROM task_events
+            WHERE task_id IN ({Tasks}) AND kind IN ('stopped', 'replanned', 'resolve_stop')
+            ORDER BY id
+            """, connection, transaction))
+        {
+            AddWindow(command, projectId, since);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                events.Add(TaskRepository.ReadEvent(reader));
+            }
+        }
+
+        var critics = new List<StepRun>();
+        await using (var command = new NpgsqlCommand(
+            $"""
+            SELECT id, task_id, name, executor, round, fix, attempt, verdict, result::text, created_at FROM step_runs
+            WHERE task_id IN ({Tasks}) AND kind = 'critic' AND status = 'succeeded'
+            ORDER BY id
+            """, connection, transaction))
+        {
+            AddWindow(command, projectId, since);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                critics.Add(new StepRun
+                {
+                    Id = reader.GetInt64(0),
+                    TaskId = reader.GetInt64(1),
+                    Step = StepRef.Critic,
+                    Name = reader.GetString(2),
+                    Executor = DbValues.Executor.FromDb(reader.GetString(3)),
+                    Status = StepRunStatus.Succeeded,
+                    Round = reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                    Fix = reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                    Attempt = reader.GetInt32(6),
+                    Verdict = reader.IsDBNull(7) ? null : reader.GetString(7),
+                    ResultJson = reader.IsDBNull(8) ? null : reader.GetString(8),
+                    CreatedAt = reader.GetFieldValue<DateTimeOffset>(9),
+                });
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return ReviewMetrics.Compute(events, critics);
+    }
+
+    private static void AddWindow(NpgsqlCommand command, long? projectId, DateTimeOffset since)
+    {
+        command.Parameters.AddWithValue("since", since);
+        command.Parameters.Add(new NpgsqlParameter("project_id", NpgsqlDbType.Bigint) { Value = (object?)projectId ?? DBNull.Value });
+    }
+
     /// <summary>All tokens (input, cache, output) each step run of a task used, over all its executions.</summary>
     public async Task<IReadOnlyDictionary<long, long>> StepTokensAsync(long taskId, CancellationToken cancellationToken = default)
     {

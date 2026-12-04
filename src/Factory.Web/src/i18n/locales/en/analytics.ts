@@ -20,4 +20,12 @@ export const analytics = {
   prAwaiting: 'PR awaiting review',
   branchReadySeries: 'Branch, no PR',
   stoppedSeries: 'Stopped',
+  review: 'Reviewer',
+  roundStops: 'STOPs over rounds',
+  roundStopsSub: '{{stops}} of {{tasks}} reviewed tasks, {{replanned}} replanned',
+  overruled: 'High remarks overruled',
+  overruledSub: '{{overruled}} of {{decided}} decided by a human',
+  roundsPerTask: 'Critic rounds per task',
+  roundsToAccept: 'Rounds to accept',
+  roundsToAcceptSub: 'until the first accept',
 }

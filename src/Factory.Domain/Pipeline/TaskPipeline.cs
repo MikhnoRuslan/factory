@@ -48,9 +48,11 @@ public sealed class TaskPipeline
     public static StepRef First => StepRef.Refinement;
 
     /// <summary>
-    /// An upper bound on steps in one task's route: every critic round and fix repeats at most the whole line.
+    /// An upper bound on steps in one task's route: every critic round and fix repeats at most the whole line, and a
+    /// return to Planning (T-038) repeats all of that once.
     /// </summary>
-    public int MaxRouteLength => (_options.MaxRounds + _options.MaxFixes + 2) * (Line.Length + _customs.Count);
+    public int MaxRouteLength =>
+        (_options.MaxRounds + _options.MaxFixes + 2) * (Line.Length + _customs.Count) * (_options.ReplanBeforeStop ? 2 : 1);
 
     /// <summary>
     /// The forward line for display: active built-in steps with their custom steps, Plan approval and Judge included
@@ -161,7 +163,7 @@ public sealed class TaskPipeline
 
             StepKind.Judge => Expect(completed, verdict, StepVerdict.Decided, StepVerdict.Undecided) == StepVerdict.Decided
                 ? Advance(completed, state)
-                : new Decision.Stopped(new StopReason(StopCode.JudgeUndecided, "judge could not decide"), state),
+                : StopOrReplan(new StopReason(StopCode.JudgeUndecided, "judge could not decide"), state),
 
             StepKind.Acceptance => Expect(completed, verdict, StepVerdict.Pass, StepVerdict.Fail) == StepVerdict.Pass
                 ? Advance(completed, state)
@@ -237,8 +239,19 @@ public sealed class TaskPipeline
 
         return _options.Judge
             ? new Decision.RunNext(StepRef.Judge, state)
-            : new Decision.Stopped(new StopReason(StopCode.CriticRejected, $"critic rejected {_options.MaxRounds} rounds"), state);
+            : StopOrReplan(new StopReason(StopCode.CriticRejected, $"critic rejected {_options.MaxRounds} rounds"), state);
     }
+
+    /// <summary>
+    /// A STOP over rounds or fixes, or once per task, with the profile's <c>replan_before_stop</c>, a return to
+    /// Planning instead (T-038): repeated rejections and failed fixes point at the plan more often than at the code,
+    /// and the production loop never sees the plan. The new plan starts the rounds and fixes again from the base commit
+    /// and goes through plan approval like the first one.
+    /// </summary>
+    private Decision StopOrReplan(StopReason reason, RouteState state) =>
+        _options.ReplanBeforeStop && !state.Replanned
+            ? new Decision.RunNext(StepRef.Planning, state with { CriticRound = 0, FixCount = 0, InFix = false, Replanned = true }) { Instead = reason }
+            : new Decision.Stopped(reason, state);
 
     private Decision DecideCustom(StepRef completed, StepVerdict verdict, RouteState state)
     {
@@ -277,7 +290,7 @@ public sealed class TaskPipeline
     private Decision FailedFix(RouteState state, string reason) =>
         state.FixCount < _options.MaxFixes
             ? new Decision.RunNext(StepRef.Implement, state with { InFix = true, FixCount = state.FixCount + 1 })
-            : new Decision.Stopped(new StopReason(StopCode.FixesExhausted, $"{reason}, {_options.MaxFixes} fixes used"), state);
+            : StopOrReplan(new StopReason(StopCode.FixesExhausted, $"{reason}, {_options.MaxFixes} fixes used"), state);
 
     /// <summary>The next step on the forward line after <paramref name="from"/>.</summary>
     private Decision Advance(StepRef from, RouteState state)

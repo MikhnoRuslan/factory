@@ -95,6 +95,26 @@ describe('MockFactoryApi: STOP decisions', () => {
     await a.resolveStop('PAY-142', { action: 'cancel' })
     expect((await a.getTask('PAY-142'))?.status).toBe('cancelled')
   })
+
+  it('taking a round over a high remark teaches the reviewer a pitfall with the reason (T-038)', async () => {
+    const a = api()
+    const before = await a.getReviewMetrics(30)
+    await a.resolveStop('PAY-142', { action: 'take_round', round: 1, reason: '  zero delay   ends the retries\nhere ' })
+    const facts = (await a.listMemory('billing-service')).filter((f) => f.area === 'Review')
+    expect(facts).toHaveLength(1)
+    expect(facts[0]).toMatchObject({ type: 'pitfall', scope: ['WebhookRetryPolicy.cs'] })
+    expect(facts[0]?.text).toContain("The human's reason: zero delay ends the retries here")
+    const after = await a.getReviewMetrics(30)
+    expect(after.highDecided - before.highDecided).toBe(1)
+    expect(after.highOverruled - before.highOverruled).toBe(1)
+    expect(after.roundStops).toBe(before.roundStops)
+  })
+
+  it('a round without high remarks teaches nothing about the reviewer', async () => {
+    const a = api()
+    await a.resolveStop('PAY-142', { action: 'take_round', round: 2 })
+    expect((await a.listMemory('billing-service')).filter((f) => f.area === 'Review')).toHaveLength(0)
+  })
 })
 
 describe('MockFactoryApi: profile validation', () => {

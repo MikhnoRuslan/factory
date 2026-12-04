@@ -71,6 +71,7 @@ internal static class Transitions
                 critic_round = @critic_round,
                 fix_count = @fix_count,
                 in_fix = @in_fix,
+                replanned = @replanned,
                 profile_version = @profile_version,
                 outcome = @outcome,
                 stop_code = @stop_code,
@@ -93,6 +94,7 @@ internal static class Transitions
         command.Parameters.AddWithValue("critic_round", task.CriticRound);
         command.Parameters.AddWithValue("fix_count", task.FixCount);
         command.Parameters.AddWithValue("in_fix", task.InFix);
+        command.Parameters.AddWithValue("replanned", task.Replanned);
         command.Parameters.Add(new NpgsqlParameter("profile_version", NpgsqlDbType.Integer) { Value = (object?)task.ProfileVersion ?? DBNull.Value });
         command.Parameters.Add(Text("outcome", task.Outcome is { } outcome ? DbValues.TaskOutcome.ToDb(outcome) : null));
         command.Parameters.Add(Text("stop_code", task.StopCode is { } code ? DbValues.StopCode.ToDb(code) : null));
@@ -189,6 +191,7 @@ internal static class Transitions
             CriticRound = state.CriticRound,
             FixCount = state.FixCount,
             InFix = state.InFix,
+            Replanned = state.Replanned,
             WaitingKind = null,
             WaitingJson = null,
             StopCode = null,
@@ -201,6 +204,19 @@ internal static class Transitions
             && await RoundCommitAsync(connection, transaction, task.Id, round, cancellationToken) is { } commit)
         {
             next = next with { ChosenRound = round, ResetTo = commit };
+        }
+
+        // Back to Planning instead of a STOP (T-038): a new attempt from the base commit, like a human's restart. The
+        // event records the STOP it replaces and where the attempt begins; later steps see only the rounds after it.
+        if (decision is Decision.RunNext { Instead: { } instead })
+        {
+            next = next with { ChosenRound = null, ResetTo = task.BaseCommit };
+            await EventAsync(connection, transaction, task.Id, "replanned", actor, null, new JsonObject
+            {
+                ["code"] = DbValues.StopCode.ToDb(instead.Code),
+                ["message"] = instead.Message,
+                ["after_step_run"] = await LastStepRunAsync(connection, transaction, task.Id, cancellationToken),
+            }, cancellationToken);
         }
 
         switch (decision)
@@ -429,7 +445,7 @@ internal static class Transitions
 
     /// <summary>
     /// The commit a critic round ended with: the last code-changing step of that round outside fixes, after the latest
-    /// restart (a restart starts the rounds again).
+    /// restart or return to Planning (either starts the rounds again).
     /// </summary>
     public static async Task<string?> RoundCommitAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, long taskId, int round, CancellationToken cancellationToken)
@@ -439,7 +455,7 @@ internal static class Transitions
             SELECT result->>'commit' FROM step_runs
             WHERE task_id = @task_id AND round = @round AND fix IS NULL AND status = 'succeeded' AND result ? 'commit'
               AND id > coalesce((SELECT max((detail->>'after_step_run')::bigint) FROM task_events
-                                 WHERE task_id = @task_id AND kind = 'resolve_stop' AND detail ? 'after_step_run'), 0)
+                                 WHERE task_id = @task_id AND kind IN ('resolve_stop', 'replanned') AND detail ? 'after_step_run'), 0)
             ORDER BY id DESC LIMIT 1
             """,
             connection,

@@ -24,4 +24,12 @@ export const analytics: Messages<typeof en> = {
   prAwaiting: 'PR ждёт ревью',
   branchReadySeries: 'Ветка без PR',
   stoppedSeries: 'Остановлено',
+  review: 'Ревьюер',
+  roundStops: 'STOP по раундам',
+  roundStopsSub: '{{stops}} из {{tasks}} задач с ревью, {{replanned}} с новым планом',
+  overruled: 'Отвергнутые high-замечания',
+  overruledSub: '{{overruled}} из {{decided}} решённых человеком',
+  roundsPerTask: 'Раундов критика на задачу',
+  roundsToAccept: 'Раундов до accept',
+  roundsToAcceptSub: 'до первого accept',
 }

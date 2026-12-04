@@ -605,6 +605,47 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     }
 
     [Fact]
+    public async Task Planning_again_instead_of_a_stop_gets_the_earlier_attempt_and_starts_from_the_base()
+    {
+        var task = await TaskAsync(yaml: "steps:\n  planning:\n    replan_before_stop: true\n");
+        await RunToCriticAsync(task);
+        for (var round = 1; round <= 3; round++)
+        {
+            if (round > 1)
+            {
+                await CompleteNextAsync(task, StepVerdict.Done, Implemented, ($"old{round}.cs", "x"));
+                await CompleteNextAsync(task, StepVerdict.Done, Tested);
+            }
+
+            await CompleteNextAsync(task, StepVerdict.Reject, Rejected($"old remark {round}"));
+        }
+
+        await CompleteNextAsync(task, StepVerdict.Undecided, """{"verdict":"undecided","preferred_round":null,"rationale":"All rounds misread the task","learnings":[],"memory_cited":[]}""");
+        var baseCommit = (await _tasks.GetAsync(task, Ct))!.BaseCommit;
+
+        var (claim, _, files) = await BuildNextAsync(task, then: async workspace =>
+            Assert.Equal(baseCommit, await _git.HeadAsync(workspace, Ct)));
+
+        Assert.Equal(Planning, claim.Step);
+        Assert.Contains("replan.json", files);
+        var replan = JsonNode.Parse(await ContextAsync(task, "replan.json"))!;
+        Assert.Equal("judge_undecided", (string?)replan["stopped"]!["code"]);
+        Assert.NotNull(replan["plan"]!["summary"]);
+        Assert.Equal(["old remark 1", "old remark 2", "old remark 3"], replan["reviews"]!.AsArray().Select(r => (string?)r!["remarks"]![0]!["text"]));
+        Assert.Equal("All rounds misread the task", (string?)replan["judge"]!["rationale"]);
+        Assert.Contains("replan.json", StepContracts.BasePrompt(Planning), StringComparison.Ordinal);
+
+        // The new attempt's first critic sees none of the old reviews.
+        await CompleteClaimedAsync(claim, StepVerdict.Done, Plan);
+        await CompleteNextAsync(task, StepVerdict.Done, Implemented, ("new.cs", "x"));
+        await CompleteNextAsync(task, StepVerdict.Done, Tested);
+        var (critic, _, criticFiles) = await BuildNextAsync(task);
+        Assert.Equal((Critic, 1), (critic.Step, critic.Round!.Value));
+        Assert.DoesNotContain("reviews.json", criticFiles);
+        Assert.DoesNotContain("old3.cs", await ContextAsync(task, "diff.patch"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Fix_after_a_rejected_fix_gets_the_reviewers_remarks()
     {
         var task = await TaskAsync();

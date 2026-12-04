@@ -11,12 +11,24 @@ namespace Factory.Data;
 /// decisions (the human is the evidence), and from the last acceptance report the tests that failed on the base commit
 /// already or passed only on a retry (the report is the evidence). The curator still words and files them.
 /// </summary>
+/// <remarks>
+/// A STOP decision over rounds also calibrates the reviewer (T-038): a human who took round N overruled the high
+/// remarks against it, each a candidate pitfall ("here this is not a defect, because ..."); a human who rejected every
+/// round and restarted agreed with the high remarks on the last one, each a candidate convention. Both go to the critic
+/// and the judge, whose memory is conventions and pitfalls (<see cref="MemoryPackages"/>).
+/// </remarks>
 public static class MemoryHarvest
 {
     private static readonly HashSet<string> TestGates = new(StringComparer.Ordinal) { "unit", "integration", "property" };
 
     /// <summary>At most this many tests per kind from one report: a broken base branch is one problem, not fifty facts.</summary>
     private const int MaxTests = 5;
+
+    /// <summary>At most this many remarks from one STOP decision.</summary>
+    private const int MaxRemarks = 5;
+
+    /// <summary>The area of the facts about the reviewer's remarks.</summary>
+    public const string ReviewArea = "Review";
 
     public static IReadOnlyList<NewCandidate> Candidates(
         FactoryTask task, IReadOnlyList<TaskEvent> events, IReadOnlyList<StepRun> runs, IReadOnlyList<AcceptanceReportRow> reports)
@@ -42,6 +54,11 @@ public static class MemoryHarvest
                         $"After the task \"{task.Title}\" stopped, a human restarted it with this direction: {hint}",
                         [], [new Evidence(EvidenceKind.Human, $"STOP decision in task {task.Id}", hint)]));
                     break;
+            }
+
+            if (RoundDecisions.Of(e, events, runs) is { } decided)
+            {
+                candidates.AddRange(Review(task, decided));
             }
         }
 
@@ -86,6 +103,46 @@ public static class MemoryHarvest
                 [], [new Evidence(EvidenceKind.Human, $"answer in task {task.Id}", answer)]);
         }
     }
+
+    /// <summary>
+    /// A human's decision over rounds calibrates the reviewer (T-038). Each high remark against a round the human took
+    /// did not hold here: a pitfall. Each high remark on the last round, when the human rejected every round, held: a
+    /// convention. The candidate is narrow: the remark with its file, which becomes the fact's scope, and the human's
+    /// reason when given.
+    /// </summary>
+    private static IEnumerable<NewCandidate> Review(FactoryTask task, RoundDecision decided)
+    {
+        var round = decided.Round.ToString(CultureInfo.InvariantCulture);
+        var source = new FactSource(FactSourceKind.HumanDecision, task.Id, StepKind.Critic);
+        foreach (var remark in RoundDecisions.HighRemarks(decided.Review).Take(MaxRemarks))
+        {
+            if (decided.Overruled)
+            {
+                var text = $"The reviewer rejected round {round} of the task \"{task.Title}\" with a high remark, and a human took that round anyway, so in this project it was not a defect: {Quoted(remark)}."
+                    + (decided.Reason is null ? " The human gave no reason." : $" The human's reason: {decided.Reason}");
+                yield return new NewCandidate(source, FactType.Pitfall, ReviewArea, text, Scope(remark),
+                    [new Evidence(EvidenceKind.Human, $"STOP decision in task {task.Id}: took round {round}", decided.Reason ?? Str(remark, "text"))]);
+            }
+            else
+            {
+                var text = $"A human rejected every round of the task \"{task.Title}\" and restarted it, agreeing with the reviewer's high remark on round {round}: {Quoted(remark)}.";
+                yield return new NewCandidate(source, FactType.Convention, ReviewArea, text, Scope(remark),
+                    [new Evidence(EvidenceKind.Human, $"STOP decision in task {task.Id}: restart", decided.Reason ?? Str(remark, "text"))]);
+            }
+        }
+    }
+
+    private static string Quoted(JsonObject remark)
+    {
+        var where = Str(remark, "file") is { } file
+            ? remark["line"] is JsonValue line && line.TryGetValue<int>(out var number) ? $" (`{file}:{number}`)" : $" (`{file}`)"
+            : "";
+        return $"\"{Str(remark, "text")}\"{where}";
+    }
+
+    /// <summary>The remark's file as the fact's scope: the fact is given to reviews of changes to that file.</summary>
+    private static IReadOnlyList<string> Scope(JsonObject remark) =>
+        Str(remark, "file") is { } file && ScopeGlob.Normalize(file) is { Length: > 0 } path ? [path] : [];
 
     private static IEnumerable<NewCandidate> Acceptance(FactoryTask task, AcceptanceReportRow report)
     {

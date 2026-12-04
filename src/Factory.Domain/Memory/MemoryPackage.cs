@@ -18,7 +18,8 @@ public sealed record MemoryPackage(IReadOnlyList<MemoryFile> Files, IReadOnlyLis
 /// the full text of the facts about the files the task touches (and of unscoped facts of the kinds the step needs),
 /// <c>facts/&lt;id&gt;.md</c> for the rest of the index. Index and relevant facts together stay within the budget: over
 /// it the index keeps only the areas of the relevant facts, then the facts cited most often. The critic gets only
-/// conventions and pitfalls, never decisions, so its review stays its own.
+/// conventions and pitfalls, never decisions, so its review stays its own; the judge gets the same facts as the critic
+/// (T-038), among them what humans' STOP decisions taught about the reviewer's remarks.
 /// </summary>
 public static class MemoryPackages
 {
@@ -30,7 +31,7 @@ public static class MemoryPackages
     public static MemoryPackage Build(IReadOnlyList<MemoryFact> facts, StepKind step, IReadOnlyCollection<string> paths, int budgetTokens)
     {
         var eligible = facts
-            .Where(f => f.Status == FactStatus.Active && (step != StepKind.Critic || f.Type is FactType.Convention or FactType.Pitfall))
+            .Where(f => f.Status == FactStatus.Active && (!Reviews(step) || f.Type is FactType.Convention or FactType.Pitfall))
             .OrderByDescending(Usefulness).ThenByDescending(f => f.Cited).ThenBy(f => f.Id)
             .ToList();
         if (eligible.Count == 0)
@@ -95,6 +96,9 @@ public static class MemoryPackages
         files.AddRange(kept.Select(f => new MemoryFile($"facts/{FactIds.Format(f.Id)}.md", Block(f))));
         return new MemoryPackage(files, [.. relevant, .. kept]);
     }
+
+    /// <summary>The steps that review the change: they get conventions and pitfalls only.</summary>
+    public static bool Reviews(StepKind step) => step is StepKind.Critic or StepKind.Judge;
 
     /// <summary>The share of steps that cited the fact when given it, smoothed so a new fact is not last.</summary>
     public static double Usefulness(MemoryFact fact) => (fact.Cited + 1.0) / (fact.Given + 2.0);

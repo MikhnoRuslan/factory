@@ -40,8 +40,10 @@ public sealed class MemoryPackageTests
         Assert.Equal([1L, 3L, 2L], package.Given.Select(f => f.Id));
     }
 
-    [Fact]
-    public void The_critic_gets_only_conventions_and_pitfalls()
+    [Theory]
+    [InlineData(StepKind.Critic)]
+    [InlineData(StepKind.Judge)]
+    public void The_critic_and_the_judge_get_only_conventions_and_pitfalls(StepKind step)
     {
         var facts = new[]
         {
@@ -49,7 +51,7 @@ public sealed class MemoryPackageTests
             Fact(3, FactType.Pitfall, "Api", "p", []), Fact(4, FactType.Command, "Api", "m", []),
         };
 
-        var package = MemoryPackages.Build(facts, StepKind.Critic, [], 3000);
+        var package = MemoryPackages.Build(facts, step, [], 3000);
 
         Assert.Equal([1L, 3L], package.Given.Select(f => f.Id).Order());
     }

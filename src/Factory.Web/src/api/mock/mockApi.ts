@@ -45,6 +45,8 @@ import type {
   NotificationRecord,
   ProjectNotifications,
   StepKind,
+  ProjectId,
+  ReviewMetrics,
   StepRun,
   StopAction,
   Task,
@@ -121,6 +123,10 @@ export class MockFactoryApi implements FactoryApi {
   private stepSeq = 1000
   private taskSeq = 70
   private prSeq = 170
+  /** High remarks of the rounds humans decided on in STOPs over rounds, and whether they overruled them (T-038). */
+  private reviewDecisions: { taskId: TaskId; remarks: number; overruled: boolean }[] = []
+  /** Tasks that stopped over rounds and whose STOP a human resolved (taken, restarted or cancelled). */
+  private roundStopped = new Set<TaskId>()
   private timer?: ReturnType<typeof setInterval>
 
   constructor(options: MockOptions = {}) {
@@ -205,6 +211,30 @@ export class MockFactoryApi implements FactoryApi {
       })
     }
     return out
+  }
+
+  async getReviewMetrics(days: number, projectId?: ProjectId): Promise<ReviewMetrics> {
+    const window = Math.min(Math.max(Math.trunc(days) || 14, 1), 365)
+    const since = this.now() - window * 86_400_000
+    const tasks = this.tasks.filter((t) => t.createdAt >= since && (!projectId || t.projectId === projectId))
+    const rounds = tasks
+      .map((t) => t.steps.filter((s) => s.kind === 'critic' && s.state === 'done' && s.fix === undefined))
+      .filter((critics) => critics.length > 0)
+    const toAccept = rounds.map((critics) => critics.findIndex((s) => s.verdict === 'accept')).filter((i) => i >= 0).map((i) => i + 1)
+    const ids = new Set(tasks.map((t) => t.id))
+    const decisions = this.reviewDecisions.filter((d) => ids.has(d.taskId))
+    const roundStop = (t: Task) => t.stopCode === 'critic_rejected' || t.stopCode === 'judge_undecided' || this.roundStopped.has(t.id)
+    const average = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null)
+    return {
+      days: window,
+      tasks: rounds.length,
+      roundStops: tasks.filter(roundStop).length,
+      replanned: 0, // the mock never goes back to Planning: the profile flag is off by default
+      highDecided: decisions.reduce((sum, d) => sum + d.remarks, 0),
+      highOverruled: decisions.filter((d) => d.overruled).reduce((sum, d) => sum + d.remarks, 0),
+      roundsPerTask: average(rounds.map((critics) => critics.length)),
+      roundsToAccept: average(toAccept),
+    }
   }
 
   // ---------- projects ----------
@@ -388,6 +418,9 @@ export class MockFactoryApi implements FactoryApi {
     if (action.action === 'restart' && !action.hint.trim()) throw new FactoryApiError('hint_required')
     const now = this.now()
     const refused = t.stopCode === 'task_blocked'
+    const reason = action.action === 'take_round' ? action.reason?.split(/\s+/).filter(Boolean).join(' ').slice(0, 300) || undefined : undefined
+    if (t.stopCode === 'critic_rejected' || t.stopCode === 'judge_undecided') this.roundStopped.add(t.id)
+    this.learnFromRounds(t, action, reason)
     t.waiting = undefined
     t.stopCode = undefined
     t.stopReason = undefined
@@ -1514,6 +1547,33 @@ export class MockFactoryApi implements FactoryApi {
    * The curator's rules (ADR-0018): no evidence → dropped (a guess is not a fact); same text as an active fact →
    * merged into it; contradicts an active fact → waits for a human; otherwise applied at once.
    */
+  /**
+   * A STOP decision over rounds calibrates the reviewer (T-038), like the real harvest: a taken round overrules its
+   * high remarks (pitfalls), a restart after the critic or the judge stopped upholds those of the last round
+   * (conventions). Facts go to area Review, scoped to the remark's file.
+   */
+  private learnFromRounds(t: Task, action: StopAction, reason: string | undefined) {
+    const rounds = t.waiting?.decision?.rounds ?? []
+    const overruled = action.action === 'take_round'
+    const round = overruled
+      ? rounds.find((r) => r.round === action.round)
+      : action.action === 'restart' && (t.stopCode === 'critic_rejected' || t.stopCode === 'judge_undecided') ? rounds.at(-1) : undefined
+    if (!round) return
+    const remarks = round.critic.remarks.filter((m, i, all) => m.severity === 'high' && all.findIndex((o) => o.severity === 'high' && o.text === m.text && o.file === m.file) === i)
+    this.reviewDecisions.push({ taskId: t.id, remarks: remarks.length, overruled })
+    for (const m of remarks.slice(0, 5)) {
+      const where = m.file ? ` (\`${m.file}${m.line ? `:${m.line}` : ''}\`)` : ''
+      this.learn(t, {
+        type: overruled ? 'pitfall' : 'convention', area: 'Review',
+        text: overruled
+          ? `The reviewer rejected round ${round.round} of “${t.title}” with a high remark, and a human took that round anyway, so here it was not a defect: “${m.text}”${where}.${reason ? ` The human's reason: ${reason}` : ''}`
+          : `A human rejected every round of “${t.title}” and restarted it, agreeing with the reviewer's high remark on round ${round.round}: “${m.text}”${where}.`,
+        scope: m.file ? [m.file] : [],
+        evidence: [{ kind: 'human', ref: `STOP decision in ${t.id}`, quote: reason ?? (action.action === 'restart' ? action.hint.trim() : m.text) }],
+      }, { kind: 'human_decision', taskId: t.id })
+    }
+  }
+
   private learn(t: Task, candidate: Candidate, source: MemorySource) {
     const receipt = (this.receipts[t.id] ??= { given: [], cited: [], learned: [], dropped: [] })
     const evidence = cleanEvidence(candidate.evidence)

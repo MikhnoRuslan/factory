@@ -37,6 +37,7 @@ import type {
   RepositoryInfo,
   SaveFileInput,
   SkillStepsInput,
+  ReviewMetrics,
   StopAction,
   Task,
   TaskId,
@@ -345,6 +346,12 @@ export class HttpFactoryApi implements FactoryApi {
 
   getEvalCaseStory(runId: string, caseId: string) {
     return this.get<EvalCaseStory>(`/evals/${encodeURIComponent(runId)}/cases/${encodeURIComponent(caseId)}`)
+  }
+
+  getReviewMetrics(days: number, projectId?: ProjectId) {
+    const query = new URLSearchParams({ days: String(days) })
+    if (projectId) query.set('projectId', projectId)
+    return this.get<ReviewMetrics>(`/review-metrics?${query}`)
   }
 
   // ---------- not served yet: daily statistics ----------

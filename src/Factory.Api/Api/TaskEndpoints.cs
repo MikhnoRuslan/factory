@@ -68,15 +68,30 @@ public static class TaskEndpoints
         return payload;
     }
 
+    /// <summary>The longest reason a STOP decision keeps; it is one line for a memory fact, not a review.</summary>
+    public const int MaxReason = 300;
+
     private static JsonObject StopPayload(StopActionInput input) => input.Action switch
     {
-        "take_round" when input.Round is { } round => new JsonObject { ["action"] = "take_round", ["round"] = round },
+        "take_round" when input.Round is { } round => WithReason(new JsonObject { ["action"] = "take_round", ["round"] = round }, input.Reason),
         "take_round" => throw ApiException.Invalid("round_unknown", new Dictionary<string, object> { ["round"] = "?" }),
         "restart" when !string.IsNullOrWhiteSpace(input.Hint) => new JsonObject { ["action"] = "restart", ["hint"] = input.Hint.Trim() },
         "restart" => throw ApiException.Invalid("hint_required"),
         "cancel" => new JsonObject { ["action"] = "cancel" },
         _ => throw ApiException.Invalid("invalid_state"),
     };
+
+    /// <summary>The human's reason on one line, cut to <see cref="MaxReason"/> characters; nothing when blank.</summary>
+    private static JsonObject WithReason(JsonObject payload, string? reason)
+    {
+        var line = string.Join(' ', (reason ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (line.Length > 0)
+        {
+            payload["reason"] = line.Length > MaxReason ? line[..MaxReason] : line;
+        }
+
+        return payload;
+    }
 
     /// <summary>The latest tasks first; <c>projectId</c> narrows to one project. The total is in <c>X-Total-Count</c>.</summary>
     private static async Task<IReadOnlyList<TaskDto>> ListAsync(

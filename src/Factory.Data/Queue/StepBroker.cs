@@ -251,7 +251,7 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
             new JsonObject { ["step"] = claim.Step.ToKey(), ["verdict"] = Verdicts.ToDb(verdict) }, cancellationToken);
 
         var profile = await profiles.GetAsync(connection, transaction, task.ProjectId, claim.ProfileVersion, cancellationToken);
-        var state = new RouteState(task.Source, task.CriticRound, task.FixCount, task.InFix);
+        var state = new RouteState(task.Source, task.CriticRound, task.FixCount, task.InFix, task.Replanned);
         var decision = WithAgentReason(profile.Pipeline.Decide(claim.Step, verdict, state), resultJson);
         await Transitions.ApplyAsync(connection, transaction, task, decision, profile,
             new StepOutcome(claim.Step, claim.StepRunId, resultJson), EventActor.Orchestrator, cancellationToken);
