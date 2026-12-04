@@ -52,6 +52,22 @@ public sealed class BugfixProofTests
         Assert.False(result.Findings![0].Blocking);
     }
 
+    [Fact]
+    public void A_gate_without_results_on_the_base_commit_makes_a_missing_proof_inconclusive()
+    {
+        GateResult[] head = [.. Head, Gate(GateKind.Integration, ["T.IntOk", "T.IntBug"], [])];
+        GateResult[] onBase =
+        [
+            Unit(["T.Ok", "T.Rounds", "T.Legacy"], failed: ["T.Legacy"]),
+            new(GateKind.Integration, GateStatus.Failed, "it", TimeSpan.Zero, "Exit code 1", [AcceptanceGates.ExitCodeFailure], [], [], []),
+        ];
+
+        var result = BugfixProof.Judge(head, onBase, Base, 1, null, blocking: true, TimeSpan.Zero);
+
+        Assert.Equal(GateStatus.Skipped, result.Status);
+        Assert.Contains("integration", result.Summary, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("tests/Orders.Tests/TotalsTests.cs", true)]
     [InlineData("src/Orders.Tests/Totals.cs", true)]
@@ -69,6 +85,8 @@ public sealed class BugfixProofTests
     private static GateResult Judge(IReadOnlyList<GateResult> onBase, bool blocking = false) =>
         BugfixProof.Judge(Head, onBase, Base, 1, null, blocking, TimeSpan.Zero);
 
-    private static GateResult Unit(IReadOnlyList<string> ran, IReadOnlyList<string> failed) =>
-        new(GateKind.Unit, failed.Count > 0 ? GateStatus.Failed : GateStatus.Passed, "unit", TimeSpan.Zero, "", failed, failed, [], [], Tests: ran, Skipped: []);
+    private static GateResult Unit(IReadOnlyList<string> ran, IReadOnlyList<string> failed) => Gate(GateKind.Unit, ran, failed);
+
+    private static GateResult Gate(GateKind kind, IReadOnlyList<string> ran, IReadOnlyList<string> failed) =>
+        new(kind, failed.Count > 0 ? GateStatus.Failed : GateStatus.Passed, "unit", TimeSpan.Zero, "", failed, failed, [], [], Tests: ran, Skipped: []);
 }

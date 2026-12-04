@@ -350,10 +350,14 @@ public sealed partial class AcceptanceGates(VerificationOptions options, Accepta
         }
 
         // Which tests ran and which were skipped, for the integrity gate (T-043): only from a run of the whole suite.
+        // A whole run that succeeded without writing results ran no test the integrity gate can see: an empty list, so
+        // the tests the base commit reported count as gone.
         var complete = first.HasResults && filter is null;
+        var silent = kind != GateKind.Lint && !first.HasResults && filter is null && first.Failed.Count == 0;
         return new GateResult(kind, status, command, first.Duration, summary, first.Failed, newFailures, knownHere, flaky, Output: first.Output, ExitCode: first.ExitCode,
-            Tests: complete ? [.. first.Passed.Concat(first.Failed.Except(Markers, StringComparer.Ordinal)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)] : null,
-            Skipped: complete ? [.. first.Skipped.Order(StringComparer.Ordinal)] : null);
+            Tests: complete ? [.. first.Passed.Concat(first.Failed.Except(Markers, StringComparer.Ordinal)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]
+                : silent ? [] : null,
+            Skipped: complete ? [.. first.Skipped.Order(StringComparer.Ordinal)] : silent ? [] : null);
     }
 
     private async Task<GateResult> CoverageAsync(TaskWorkspace workspace, PreparedEnvironment prepared, CoverageGateSettings settings, GateRun run, CancellationToken cancellationToken)

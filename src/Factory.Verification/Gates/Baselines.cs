@@ -117,8 +117,16 @@ public sealed class Baselines(
                 }
 
                 var to = Path.Combine(workspace.Path, file.Replace('/', Path.DirectorySeparatorChar));
-                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-                File.Copy(from, to, overwrite: true);
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                    File.Copy(from, to, overwrite: true);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // A file where the change has a folder (or the other way round): the base cannot take the change's tests.
+                    return BugfixProof.Judge(headGates, null, baseline, testFiles.Count, $"{file} could not be copied: {e.Message}", blocking, DateTime.UtcNow - started);
+                }
             }
 
             await using var prepared = await environment.PrepareAsync(workspace, profile.Environment, services.ProjectName(taskId, "bugfix"), cancellationToken);

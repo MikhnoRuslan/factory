@@ -42,10 +42,19 @@ public static partial class BugfixProof
 
         var proving = new List<string>();
         var compared = false;
-        foreach (var before in onBase.Where(g => TestKinds.Contains(g.Kind) && g.Tests is not null))
+        var unread = new List<GateKind>();
+        foreach (var before in onBase.Where(g => TestKinds.Contains(g.Kind)))
         {
             if (head.FirstOrDefault(g => g.Kind == before.Kind && g.Tests is not null) is not { } after)
             {
+                continue;
+            }
+
+            // A gate that ran with the change but left no results on the base commit (its tests did not build there):
+            // the new test may be in it, so passing elsewhere proves nothing either way.
+            if (before.Tests is null)
+            {
+                unread.Add(before.Kind);
                 continue;
             }
 
@@ -58,6 +67,12 @@ public static partial class BugfixProof
         if (!compared)
         {
             return Inconclusive("The test gates left no test results to compare on the base commit.", duration);
+        }
+
+        if (proving.Count == 0 && unread.Count > 0)
+        {
+            return Inconclusive(
+                $"The {string.Join(", ", unread.Select(AcceptanceGates.Name))} tests left no results on the base commit (they may not build there).", duration);
         }
 
         if (proving.Count == 0)

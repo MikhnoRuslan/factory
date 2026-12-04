@@ -16,11 +16,14 @@ public sealed record RemovedTest(string Name, string Reason)
     public bool Covers(string test)
     {
         var name = Name.Trim();
+        // A parameterized test's arguments (Rounds(value: 2)) are not part of the name a declaration gives.
+        var method = test.Split('(')[0];
         return name.Length > 0
             && (test.Equals(name, StringComparison.Ordinal)
+                || method.Equals(name, StringComparison.Ordinal)
                 || test.EndsWith("." + name, StringComparison.Ordinal)
-                || test.StartsWith(name + ".", StringComparison.Ordinal)
-                || test.StartsWith(name + "(", StringComparison.Ordinal));
+                || method.EndsWith("." + name, StringComparison.Ordinal)
+                || method.StartsWith(name + ".", StringComparison.Ordinal));
     }
 
     /// <summary>The declarations in the results of a task's implementation runs (JSON), the last one of a name winning.</summary>
@@ -101,17 +104,28 @@ public static partial class TestIntegrity
         var started = DateTime.UtcNow;
         var touched = await workspaces.TouchedPathsAsync(workspace, baseCommit, cancellationToken);
         var diff = await workspaces.DiffAsync(workspace, baseCommit, null, 0, cancellationToken);
-        return Check(baseline, gates, touched, diff, declared) with { Duration = DateTime.UtcNow - started };
+        var head = await workspaces.HeadAsync(workspace, cancellationToken);
+        var packages = new List<PackageScripts>();
+        foreach (var path in touched.Where(p => p.Split('/')[^1] == "package.json").Distinct(StringComparer.Ordinal))
+        {
+            packages.Add(new PackageScripts(path,
+                await workspaces.ReadAtAsync(workspace, baseCommit, path, cancellationToken), await workspaces.ReadAtAsync(workspace, head, path, cancellationToken)));
+        }
+
+        return Check(baseline, gates, touched, diff, declared, packages) with { Duration = DateTime.UtcNow - started };
     }
 
     /// <param name="touched">Every path the change touched, deleted ones included.</param>
     /// <param name="diff">The change as a patch without context lines.</param>
+    /// <param name="packages">The <c>package.json</c> files the change touched, before and after it.</param>
     public static GateResult Check(
-        Baseline? baseline, IReadOnlyList<GateResult> gates, IReadOnlyList<string> touched, string diff, IReadOnlyList<RemovedTest> declared)
+        Baseline? baseline, IReadOnlyList<GateResult> gates, IReadOnlyList<string> touched, string diff, IReadOnlyList<RemovedTest> declared,
+        IReadOnlyList<PackageScripts>? packages = null)
     {
         var (findings, compared) = Tests(baseline, gates, declared);
         findings.AddRange(Paths(touched));
         findings.AddRange(AddedLines(diff));
+        findings.AddRange((packages ?? []).SelectMany(Scripts));
 
         var blocking = findings.Where(f => f.Blocking).ToList();
         var removed = findings.Count(f => f.Rule == RemovedRule);
@@ -208,13 +222,46 @@ public static partial class TestIntegrity
     }
 
     /// <summary>
-    /// Lines of the patch: added coverage or mutation exclusions, and a changed <c>test</c> or <c>lint</c> script in a
-    /// <c>package.json</c> that existed before (the default gate commands run those scripts).
+    /// The <c>test</c> and <c>lint</c> scripts (and <c>test:*</c>, <c>lint:*</c>) of a <c>package.json</c> that existed
+    /// before the change: the default gate commands run them, so a changed, added or removed one is a changed gate.
     /// </summary>
+    private static IEnumerable<SecurityFinding> Scripts(PackageScripts package)
+    {
+        if (package.Before is null)
+        {
+            yield break;
+        }
+
+        var before = ScriptsOf(package.Before);
+        var after = package.After is null ? [] : ScriptsOf(package.After);
+        foreach (var name in before.Keys.Union(after.Keys).Order(StringComparer.Ordinal))
+        {
+            if (before.GetValueOrDefault(name) != after.GetValueOrDefault(name))
+            {
+                yield return new SecurityFinding("gate_command", Severity.High,
+                    $"`{package.Path}` changes its `{name}` script, which the test gates run.", package.Path, Blocking: true);
+            }
+        }
+    }
+
+    private static Dictionary<string, string?> ScriptsOf(string json)
+    {
+        try
+        {
+            return (JsonNode.Parse(json)?["scripts"] as JsonObject ?? [])
+                .Where(s => s.Key is "test" or "lint" || s.Key.StartsWith("test:", StringComparison.Ordinal) || s.Key.StartsWith("lint:", StringComparison.Ordinal))
+                .ToDictionary(s => s.Key, s => s.Value?.ToJsonString(), StringComparer.Ordinal);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>Added coverage or mutation exclusions in code (documentation may name them).</summary>
     private static IEnumerable<SecurityFinding> AddedLines(string diff)
     {
         string? file = null;
-        var newFile = false;
         var header = false;
         var line = 0;
         foreach (var raw in diff.Split('\n'))
@@ -222,14 +269,13 @@ public static partial class TestIntegrity
             var text = raw.TrimEnd('\r');
             if (text.StartsWith("diff --git ", StringComparison.Ordinal))
             {
-                (file, newFile, header) = (null, false, true);
+                (file, header) = (null, true);
                 continue;
             }
 
             // A removed line can itself start with "--": the file names are read only in a file's header.
             if (header && text.StartsWith("--- ", StringComparison.Ordinal))
             {
-                newFile = text == "--- /dev/null";
                 continue;
             }
 
@@ -247,23 +293,16 @@ public static partial class TestIntegrity
                 continue;
             }
 
-            if (header || file is null || text.Length == 0)
+            if (header || file is null || text.Length == 0 || DocumentFiles.Contains(Path.GetExtension(file)))
             {
                 continue;
             }
 
             var added = text[0] == '+';
-            var content = text[1..];
-            if (added && Exclusion().Match(content) is { Success: true } exclusion)
+            if (added && Exclusion().Match(text[1..]) is { Success: true } exclusion)
             {
                 yield return new SecurityFinding("coverage_exclusion", Severity.High,
                     $"`{file}:{line.ToString(CultureInfo.InvariantCulture)}` adds a coverage or mutation exclusion ({exclusion.Value.Trim()}).", file, line, Blocking: true);
-            }
-
-            if (!newFile && (added || text[0] == '-') && Path.GetFileName(file) == "package.json" && Script().Match(content) is { Success: true } script)
-            {
-                yield return new SecurityFinding("gate_command", Severity.High,
-                    $"`{file}` changes its `{script.Groups[1].Value}` script, which the test gates run.", file, added ? line : null, Blocking: true);
             }
 
             if (added)
@@ -279,6 +318,8 @@ public static partial class TestIntegrity
     [GeneratedRegex(@"ExcludeFromCodeCoverage|istanbul\s+ignore|[cv]8\s+ignore|pragma:\s*no\s*cover|Stryker\s+disable", RegexOptions.IgnoreCase)]
     private static partial Regex Exclusion();
 
-    [GeneratedRegex(@"^\s*""((?:test|lint)(?::[^""]*)?)""\s*:")]
-    private static partial Regex Script();
+    private static readonly HashSet<string> DocumentFiles = new(StringComparer.OrdinalIgnoreCase) { ".md", ".markdown", ".txt", ".rst", ".adoc" };
 }
+
+/// <summary>A <c>package.json</c> the change touched: its text on the base commit and after the change; null where it does not exist.</summary>
+public sealed record PackageScripts(string Path, string? Before, string? After);

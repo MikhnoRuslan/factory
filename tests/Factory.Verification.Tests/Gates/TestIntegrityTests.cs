@@ -135,33 +135,64 @@ public sealed class TestIntegrityTests
     }
 
     [Fact]
-    public void A_changed_test_script_of_an_existing_package_json_fails_and_a_new_package_does_not()
+    public void A_changed_test_script_of_an_existing_package_json_fails_and_other_keys_or_a_new_package_do_not()
     {
-        const string diff = """
-            diff --git a/package.json b/package.json
-            index 1111111..2222222 100644
-            --- a/package.json
-            +++ b/package.json
-            @@ -5 +5 @@
-            -    "test": "vitest run",
-            +    "test": "vitest run --passWithNoTests src/ok",
-            diff --git a/tools/new/package.json b/tools/new/package.json
-            new file mode 100644
-            index 0000000..3333333
-            --- /dev/null
-            +++ b/tools/new/package.json
-            @@ -0,0 +1,3 @@
-            +{
-            +  "scripts": { "test": "vitest run" }
-            +}
-            """;
+        PackageScripts[] packages =
+        [
+            new("package.json", """{"scripts":{"test":"vitest run","build":"vite build"}}""", """{"scripts":{"test":"vitest run src/ok","build":"vite"}}"""),
+            new("web/package.json", """{"scripts":{"lint":"oxlint"}}""", """{"scripts":{"lint":"oxlint","lint:fix":"oxlint --fix"}}"""),
+            new("lib/package.json", """{"exports":{"test":"./old.js"},"scripts":{"test":"jest"}}""", """{"exports":{"test":"./new.js"},"scripts":{"test":"jest"}}"""),
+            new("tools/new/package.json", null, """{"scripts":{"test":"vitest run"}}"""),
+        ];
 
-        var result = Check(Unit(["T.Ok", "T.Legacy", "T.Rounds"]), diff: diff);
+        var result = Check(Unit(["T.Ok", "T.Legacy", "T.Rounds"]), packages: packages);
 
         Assert.Equal(GateStatus.Failed, result.Status);
-        Assert.Equal(["package.json", "package.json"], result.Findings!.Select(f => f.Path!));
+        Assert.Equal([("package.json", "test"), ("web/package.json", "lint:fix")],
+            result.Findings!.Select(f => (f.Path!, f.Message.Split('`')[3])));
         Assert.All(result.Findings!, f => Assert.Equal("gate_command", f.Rule));
     }
+
+    [Fact]
+    public void An_exclusion_named_in_documentation_passes()
+    {
+        const string diff = """
+            diff --git a/README.md b/README.md
+            index 1111111..2222222 100644
+            --- a/README.md
+            +++ b/README.md
+            @@ -1,0 +2 @@
+            +Use of ExcludeFromCodeCoverage needs a review.
+            """;
+
+        Assert.Equal(GateStatus.Passed, Check(Unit(["T.Ok", "T.Legacy", "T.Rounds"]), diff: diff).Status);
+    }
+
+    [Fact]
+    public void A_whole_run_without_results_loses_the_tests_of_the_base_commit()
+    {
+        GateResult[] silent =
+        [
+            new(GateKind.Unit, GateStatus.Passed, "unit", TimeSpan.Zero, "Passed", [], [], [], [], Tests: [], Skipped: []),
+            new(GateKind.Integration, GateStatus.Passed, "it", TimeSpan.Zero, "", [], [], [], [], Tests: ["T.IntOk"], Skipped: []),
+        ];
+
+        var result = Check(silent);
+
+        Assert.Equal(GateStatus.Failed, result.Status);
+        Assert.Equal(3, result.Findings!.Count(f => f.Rule == "missing_test"));
+    }
+
+    [Theory]
+    [InlineData("Orders.Totals.Check(value: 2)", "Totals.Check", true)]
+    [InlineData("Orders.Totals.Check(value: 2)", "Orders.Totals.Check", true)]
+    [InlineData("Orders.Totals.Check(value: 2)", "Check", true)]
+    [InlineData("Orders.Totals.Check(value: 2)", "Orders.Totals", true)]
+    [InlineData("Orders.Totals.Check", "Totals.Che", false)]
+    [InlineData("Orders.Totals.Check", "Orders.Total", false)]
+    [InlineData("Orders.Totals.Check", " ", false)]
+    public void A_declaration_covers_a_test_by_full_name_short_name_or_class(string test, string declared, bool covers) =>
+        Assert.Equal(covers, new RemovedTest(declared, "r").Covers(test));
 
     [Fact]
     public void Declarations_come_from_implement_results_the_last_of_a_name_winning()
@@ -178,8 +209,9 @@ public sealed class TestIntegrityTests
     }
 
     private static GateResult Check(
-        IReadOnlyList<GateResult> gates, IReadOnlyList<string>? touched = null, string diff = "", IReadOnlyList<RemovedTest>? declared = null) =>
-        TestIntegrity.Check(Base, gates, touched ?? [], diff, declared ?? []);
+        IReadOnlyList<GateResult> gates, IReadOnlyList<string>? touched = null, string diff = "", IReadOnlyList<RemovedTest>? declared = null,
+        IReadOnlyList<PackageScripts>? packages = null) =>
+        TestIntegrity.Check(Base, gates, touched ?? [], diff, declared ?? [], packages);
 
     private static GateResult[] Unit(IReadOnlyList<string> ran, IReadOnlyList<string>? skipped = null) =>
         [

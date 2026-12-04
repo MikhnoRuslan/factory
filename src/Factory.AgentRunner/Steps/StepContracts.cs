@@ -608,7 +608,10 @@ public sealed partial class StepContracts(
     public static string Untrusted(string tag, string text) =>
         string.Create(CultureInfo.InvariantCulture, $"<{tag}>\n{WithoutDelimiters(text).Trim()}\n</{tag}>\n");
 
-    /// <summary>The text with the names of the delimiter tags removed, until none is left (a removal can join a new one).</summary>
+    /// <summary>
+    /// The text with the names of the delimiter tags removed where they open or close a tag (<c>&lt;/task_text&gt;</c>
+    /// becomes <c>&lt;/&gt;</c>), until none is left; the same word in ordinary text stays.
+    /// </summary>
     public static string WithoutDelimiters(string text)
     {
         string before;
@@ -637,7 +640,8 @@ public sealed partial class StepContracts(
 
         """;
 
-    [GeneratedRegex($"{TaskTextTag}|{HumanAnswerTag}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // Only a name that opens or closes a tag (after "<" or "</", spaces allowed): the same word in ordinary text stays.
+    [GeneratedRegex($@"(?<=<\s*/?\s*)({TaskTextTag}|{HumanAnswerTag})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DelimiterName();
 
     private static string TaskText(FactoryTask task, IReadOnlyList<StepRun> done, IReadOnlyList<TaskEvent> events)
