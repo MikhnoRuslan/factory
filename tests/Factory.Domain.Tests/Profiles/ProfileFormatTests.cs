@@ -35,6 +35,45 @@ public sealed class ProfileFormatTests
         Assert.Equal(Scm.GitHub, profile.Scm!.Provider);
         Assert.Equal([Severity.High, Severity.Critical], profile.Acceptance.Security.SecurityReview.BlockOn);
         Assert.Equal(["planning", "implement"], Assert.Single(profile.Skills).Steps);
+        // Format 3 named Jira's trigger label under tasks.jira; it serves GitHub Issues too now.
+        Assert.Equal(("factory", "agent-question"), (IssueLabelNames.Of(profile.Tasks.Labels).Trigger, IssueLabelNames.Of(profile.Tasks.Labels).Question));
+        Assert.Equal("ABC", profile.Tasks.Jira!.ProjectKey);
+    }
+
+    [Fact]
+    public void Labels_move_to_tasks_labels_from_format_3_with_jira_first()
+    {
+        var migrated = Load("""
+            version: 3
+            tasks:
+              sources: [jira, github]
+              jira: { project_key: ORD, trigger_label: ai, done_label: ai-done, review_status: QA }
+              github: { trigger_label: factory }
+            """);
+
+        Assert.Empty(migrated.Errors);
+        var labels = IssueLabelNames.Of(migrated.Profile!.Tasks.Labels);
+        Assert.Equal(("ai", "agent-question", "ai-done"), (labels.Trigger, labels.Question, labels.Done));
+        Assert.Equal("QA", JiraIntake.ReviewStatusOf(migrated.Profile.Tasks.Jira));
+        Assert.Null(migrated.Document!["tasks"]!["github"]);
+        Assert.Null(migrated.Document["tasks"]!["jira"]!["trigger_label"]);
+
+        var github = Load("version: 3\ntasks:\n  sources: [github]\n  github: { trigger_label: factory }").Profile!;
+        Assert.Equal("factory", IssueLabelNames.Of(github.Tasks.Labels).Trigger);
+        Assert.Equal("agent", IssueLabelNames.Of(Load("version: 3\ntasks:\n  sources: [github]").Profile!.Tasks.Labels).Trigger);
+        Assert.False(Load("version: 4\ntasks:\n  github: { trigger_label: factory }").IsValid);
+    }
+
+    [Theory]
+    [InlineData("github: { trigger_label: agent-done }")]
+    [InlineData("github: { trigger_label: \"ready for ai\" }")]
+    [InlineData("jira: { trigger_label: \" \", question_label: agent-done }")]
+    public void Format_3_label_the_new_rules_refuse_falls_back_to_its_default(string tasks)
+    {
+        var migrated = Load($"version: 3\ntasks:\n  sources: [jira, github]\n  {tasks}");
+
+        Assert.Empty(migrated.Errors);
+        Assert.Equal(IssueLabelNames.Of(null), IssueLabelNames.Of(migrated.Profile!.Tasks.Labels));
     }
 
     [Fact]

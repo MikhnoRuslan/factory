@@ -4,14 +4,13 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
 
 namespace Factory.Scm.Intake.Jira;
 
 /// <summary>
-/// Jira Cloud through its REST API v3 with basic authentication (account e-mail and API token). Descriptions and
-/// comments are ADF documents (<see cref="Adf"/>).
+/// Jira Cloud through its REST API v3 with basic authentication (account e-mail and API token). Descriptions are ADF
+/// documents (<see cref="Adf"/>).
 /// </summary>
 public sealed partial class JiraCloudClient(IOptions<JiraOptions> options, IHttpClientFactory httpClients) : IJiraClient
 {
@@ -21,7 +20,6 @@ public sealed partial class JiraCloudClient(IOptions<JiraOptions> options, IHttp
     private const int MaxPages = 10;
 
     private readonly JiraOptions _options = options.Value;
-    private string? _myself;
 
     public Uri? Site =>
         !string.IsNullOrWhiteSpace(_options.Email) && !string.IsNullOrWhiteSpace(_options.Token)
@@ -75,36 +73,6 @@ public sealed partial class JiraCloudClient(IOptions<JiraOptions> options, IHttp
         };
     }
 
-    /// <summary>Newest first, so the replies after the factory's latest comment are read even on a long thread.</summary>
-    public async Task<IReadOnlyList<JiraComment>> ListCommentsAsync(string key, CancellationToken cancellationToken = default)
-    {
-        var comments = new List<JiraComment>();
-        for (var page = 0; page < MaxPages; page++)
-        {
-            var result = await SendAsync(HttpMethod.Get,
-                $"rest/api/3/issue/{Uri.EscapeDataString(key)}/comment?orderBy=-created&startAt={comments.Count.ToString(CultureInfo.InvariantCulture)}&maxResults={PageSize.ToString(CultureInfo.InvariantCulture)}",
-                null, cancellationToken);
-            if (result?["comments"] is not JsonArray found)
-            {
-                throw new JiraException($"Jira returned no comment list for {key}.");
-            }
-
-            comments.AddRange(found.OfType<JsonObject>().Select(ReadComment));
-            var total = result["total"] is JsonValue t && t.TryGetValue<int>(out var count) ? count : comments.Count;
-            if (found.Count == 0 || comments.Count >= total)
-            {
-                break;
-            }
-        }
-
-        // Ordered by id too: an id is assigned in the order comments were written.
-        return [.. comments.OrderBy(c => c.Id)];
-    }
-
-    public async Task<JiraComment> AddCommentAsync(string key, JsonObject body, CancellationToken cancellationToken = default) =>
-        ReadComment(await SendAsync(HttpMethod.Post, $"rest/api/3/issue/{Uri.EscapeDataString(key)}/comment",
-            new JsonObject { ["body"] = body }, cancellationToken) as JsonObject ?? throw new JiraException("Jira returned an empty comment."));
-
     public async Task UpdateLabelsAsync(
         string key, IReadOnlyCollection<string> add, IReadOnlyCollection<string> remove, CancellationToken cancellationToken = default)
     {
@@ -157,10 +125,6 @@ public sealed partial class JiraCloudClient(IOptions<JiraOptions> options, IHttp
         };
     }
 
-    public async Task<string> MyselfAsync(CancellationToken cancellationToken = default) =>
-        _myself ??= (await SendAsync(HttpMethod.Get, "rest/api/3/myself", null, cancellationToken))?["accountId"]?.GetValue<string>()
-            ?? throw new JiraException("Jira did not say whose the credentials are.");
-
     private static JiraIssue ReadIssue(JsonObject issue)
     {
         var fields = issue["fields"] as JsonObject;
@@ -170,28 +134,6 @@ public sealed partial class JiraCloudClient(IOptions<JiraOptions> options, IHttp
             Adf.ToText(fields?["description"]),
             fields?["labels"] is JsonArray labels ? [.. labels.Select(l => l?.GetValue<string>()).OfType<string>()] : [],
             fields?["status"]?["statusCategory"]?["key"]?.GetValue<string>());
-    }
-
-    private static JiraComment ReadComment(JsonObject comment) => new(
-        long.Parse(comment["id"]?.GetValue<string>() ?? throw new JiraException("Jira returned a comment without an id."), CultureInfo.InvariantCulture),
-        comment["author"]?["accountId"]?.GetValue<string>() ?? "",
-        comment["author"]?["displayName"]?.GetValue<string>() ?? "",
-        comment["author"]?["accountType"]?.GetValue<string>() == "app",
-        Adf.ToText(comment["body"]),
-        ParseTime(comment["created"]?.GetValue<string>()));
-
-    /// <summary>Jira writes <c>2026-12-04T10:15:30.000+0000</c>: an offset without a colon.</summary>
-    internal static DateTimeOffset ParseTime(string? value)
-    {
-        if (string.IsNullOrEmpty(value))
-        {
-            return DateTimeOffset.MinValue;
-        }
-
-        var normalized = OffsetWithoutColon().Replace(value, "$1:$2");
-        return DateTimeOffset.TryParse(normalized, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time)
-            ? time
-            : DateTimeOffset.MinValue;
     }
 
     private async Task<JsonNode?> SendAsync(HttpMethod method, string path, JsonObject? body, CancellationToken cancellationToken)
@@ -268,7 +210,4 @@ public sealed partial class JiraCloudClient(IOptions<JiraOptions> options, IHttp
     }
 
     private sealed record Response(HttpStatusCode Status, JsonNode? Body);
-
-    [GeneratedRegex(@"([+-]\d{2})(\d{2})$")]
-    private static partial Regex OffsetWithoutColon();
 }

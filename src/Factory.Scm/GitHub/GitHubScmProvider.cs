@@ -357,17 +357,54 @@ public sealed partial class GitHubScmProvider(IOptions<GitHubOptions> options, I
         return [.. items.OfType<JsonObject>().Where(i => i["pull_request"] is null).Select(ReadIssue)];
     }
 
-    public async Task<IReadOnlyList<IssueComment>> ListCommentsAsync(
-        ScmRepository repository, int number, DateTimeOffset? since, CancellationToken cancellationToken = default)
+    public async Task UpdateLabelsAsync(
+        ScmRepository repository, int number, IReadOnlyCollection<string> add, IReadOnlyCollection<string> remove, CancellationToken cancellationToken = default)
     {
-        var query = since is { } from ? "since=" + Uri.EscapeDataString(from.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)) : "";
-        var items = await ListAsync($"{Repo(repository)}/issues/{number.ToString(CultureInfo.InvariantCulture)}/comments", query, cancellationToken);
-        return [.. items.OfType<JsonObject>().Select(ReadComment)];
+        var path = $"{Repo(repository)}/issues/{number.ToString(CultureInfo.InvariantCulture)}/labels";
+        foreach (var label in remove.Except(add, StringComparer.Ordinal).Distinct(StringComparer.Ordinal))
+        {
+            // GitHub answers 404 for a label that is not on the issue: already gone is fine.
+            var response = await TrySendAsync(HttpMethod.Delete, $"{path}/{Uri.EscapeDataString(label)}", null, cancellationToken);
+            if (response.Status is not (HttpStatusCode.OK or HttpStatusCode.NoContent or HttpStatusCode.NotFound))
+            {
+                throw Failure($"take label {label} off #{number.ToString(CultureInfo.InvariantCulture)}", response);
+            }
+        }
+
+        if (add.Count == 0)
+        {
+            return;
+        }
+
+        // The answer lists the issue's labels: one the repository lacked may be missing from it, so it is created and
+        // added again. Still missing is an error, so the intake does not record a label the issue does not carry.
+        var missing = await AddLabelsAsync(path, add, cancellationToken);
+        if (missing.Count > 0)
+        {
+            foreach (var label in missing)
+            {
+                var created = await TrySendAsync(HttpMethod.Post, $"{Repo(repository)}/labels", new JsonObject { ["name"] = label }, cancellationToken);
+                if (created.Status is not (HttpStatusCode.Created or HttpStatusCode.UnprocessableEntity)) // 422: someone created it meanwhile
+                {
+                    throw Failure($"create label {label}", created);
+                }
+            }
+
+            missing = await AddLabelsAsync(path, missing, cancellationToken);
+            if (missing.Count > 0)
+            {
+                throw new ScmException($"GitHub did not put {string.Join(", ", missing)} on #{number.ToString(CultureInfo.InvariantCulture)}.");
+            }
+        }
     }
 
-    public async Task<IssueComment> AddCommentAsync(ScmRepository repository, int number, string body, CancellationToken cancellationToken = default) =>
-        ReadComment(await SendAsync(HttpMethod.Post, $"{Repo(repository)}/issues/{number.ToString(CultureInfo.InvariantCulture)}/comments",
-            new JsonObject { ["body"] = body }, cancellationToken) as JsonObject ?? throw new ScmException("GitHub returned an empty comment."));
+    /// <summary>Adds the labels to an issue; returns those its answer does not list.</summary>
+    private async Task<List<string>> AddLabelsAsync(string path, IReadOnlyCollection<string> add, CancellationToken cancellationToken)
+    {
+        var labels = await SendAsync(HttpMethod.Post, path, new JsonObject { ["labels"] = new JsonArray([.. add.Select(l => (JsonNode)l)]) }, cancellationToken);
+        var on = (labels as JsonArray ?? []).Select(l => l?["name"]?.GetValue<string>()).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. add.Where(l => !on.Contains(l))];
+    }
 
     /// <summary>All pages of a listing, up to <see cref="MaxPages"/>: a page shorter than <see cref="PageSize"/> is the last.</summary>
     private async Task<List<JsonNode?>> ListAsync(string path, string query, CancellationToken cancellationToken)
@@ -400,15 +437,6 @@ public sealed partial class GitHubScmProvider(IOptions<GitHubOptions> options, I
         issue["body"]?.GetValue<string>() ?? "",
         issue["user"]?["login"]?.GetValue<string>() ?? "",
         issue["html_url"]?.GetValue<string>() ?? "");
-
-    private static IssueComment ReadComment(JsonObject comment) => new(
-        comment["id"]!.GetValue<long>(),
-        comment["user"]?["login"]?.GetValue<string>() ?? "",
-        comment["author_association"]?.GetValue<string>() ?? "NONE",
-        comment["user"]?["type"]?.GetValue<string>() == "Bot",
-        comment["body"]?.GetValue<string>() ?? "",
-        comment["created_at"]?.GetValue<DateTimeOffset>() ?? DateTimeOffset.MinValue,
-        comment["html_url"]?.GetValue<string>() ?? "");
 
     private static PullRequest ReadPullRequest(JsonNode? pull)
     {

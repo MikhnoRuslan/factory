@@ -27,7 +27,7 @@ export function readinessItems(profile: Profile, fixed: ReadonlySet<string>, rec
     { group: 'build', key: 'build:dotnet build --no-restore', status: 'ok', code: 'command_passed', params: { command: 'dotnet build --no-restore', seconds: '38' } },
   ]
   if (id === 'billing-service') {
-    items.splice(5, 0, { group: 'access', key: 'intake.github', status: 'warning', code: 'label_missing', params: { label: 'factory' } })
+    items.splice(5, 0, { group: 'access', key: 'intake.github', status: 'warning', code: 'label_missing', params: { label: 'agent' } })
   }
   if (id === 'orders-api' && !fixed.has('gate.unit')) {
     items.push({
