@@ -49,7 +49,13 @@ export function readinessItems(profile: Profile, fixed: ReadonlySet<string>, rec
     { group: 'gates', key: 'gate.mutation', status: 'ok', code: 'mutation_not_run', params: { command: 'dotnet stryker --solution Orders.slnx --since:{base}' } },
     { group: 'security', key: 'gate.sast', status: 'ok', code: 'image_found', params: { image: 'semgrep/semgrep' } },
     { group: 'security', key: 'gate.secrets', status: 'ok', code: 'image_found', params: { image: 'zricethezav/gitleaks' } },
-    { group: 'security', key: 'gate.sca', status: 'warning', code: 'image_missing', params: { image: 'ghcr.io/google/osv-scanner' } },
+    // A .NET repository is checked with dotnet list package after restore (T-042); OSV-Scanner reads other ecosystems.
+    id === 'docs-portal'
+      ? { group: 'security', key: 'gate.sca', status: 'warning', code: 'image_missing', params: { image: 'ghcr.io/google/osv-scanner' } }
+      : {
+          group: 'security', key: 'gate.sca.dotnet', status: 'warning', code: 'sca_dotnet_vulnerable', params: { count: '1', high: '0', projects: '6', seconds: '9' },
+          output: 'medium Acme.Text.Encoding 4.0.1 (transitive) https://github.com/advisories/GHSA-0000-0000-0000',
+        },
     { group: 'security', key: 'gate.policies', status: 'ok', code: 'paths_match', params: { count: '2' } },
     // The mock sends mail (T-014); a project without recipients is warned about.
     { group: 'notifications', key: 'notifications.email', status: 'ok', code: 'mail_can_send', params: { sender: 'factory@acme.example' } },

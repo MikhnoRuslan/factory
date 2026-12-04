@@ -99,7 +99,7 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
         var gates = new AcceptanceGates(options, environment, _workspaces);
         _runner = new AcceptanceRunner(
             _steps, _broker, _tasks, _actions, _projects, new ProfileRepository(_db), _reports, _workspaces, environment, services,
-            new Baselines(options, _workspaces, environment, services, gates), gates, _scanners, new AcceptanceRunnerOptions { Lease = queue.Lease },
+            new Baselines(options, _workspaces, environment, services, gates), gates, _scanners, new DotnetSca(options), new AcceptanceRunnerOptions { Lease = queue.Lease },
             NullLogger<AcceptanceRunner>.Instance);
     }
 

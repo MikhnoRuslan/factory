@@ -25,6 +25,8 @@ public sealed class Baselines(
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
+    private readonly DotnetSca _dotnet = new(options);
+
     /// <summary>The cached baseline, or a new run of it. <paramref name="taskId"/> labels the run's test services.</summary>
     public async Task<Baseline> GetAsync(Project project, long taskId, FactoryProfile profile, string commit, CancellationToken cancellationToken = default)
     {
@@ -56,23 +58,27 @@ public sealed class Baselines(
             var variables = await VariablesAsync(project.Id, cancellationToken);
             await using var prepared = await environment.PrepareAsync(
                 workspace, profile.Environment, services.ProjectName(taskId, "baseline"), variables, cancellationToken);
+            var (vulnerabilities, scaError) = await VulnerabilitiesAsync(workspace, prepared, profile, cancellationToken);
             BaselineRun run;
             if (prepared.Status != PreparationStatus.Ready)
             {
                 // A base commit that does not build gives no failures to compare with: the report says why.
-                run = new BaselineRun(new Baseline(commit, new Dictionary<GateKind, IReadOnlyList<string>>(), prepared.Error), prepared.Status, prepared.Error, []);
+                run = new BaselineRun(
+                    new Baseline(commit, new Dictionary<GateKind, IReadOnlyList<string>>(), prepared.Error, Vulnerabilities: vulnerabilities, ScaError: scaError),
+                    prepared.Status, prepared.Error, []);
             }
             else
             {
                 var results = await gates.RunAsync(workspace, prepared, profile.Acceptance.Tests, new GateRun(GatePurpose.Baseline, commit), cancellationToken);
                 run = new BaselineRun(
-                    new Baseline(commit, AcceptanceGates.Failures(results), Tests: AcceptanceGates.TestsRan(results), Skipped: AcceptanceGates.TestsSkipped(results)),
+                    new Baseline(commit, AcceptanceGates.Failures(results), Tests: AcceptanceGates.TestsRan(results), Skipped: AcceptanceGates.TestsSkipped(results),
+                        Vulnerabilities: vulnerabilities, ScaError: scaError),
                     prepared.Status, null, results);
             }
 
-            // A baseline without results (the engine was down, a restore hit the network) is not kept: the next
-            // task tries again instead of being compared with nothing.
-            if (run.Baseline.Error is null)
+            // A baseline without results (the engine was down, a restore hit the network, no vulnerability source) is
+            // not kept: the next task tries again instead of being compared with nothing.
+            if (run.Baseline.Error is null && run.Baseline.ScaError is null)
             {
                 await WriteAsync(project.Id, profile, variables, run.Baseline, cancellationToken);
             }
@@ -82,6 +88,39 @@ public sealed class Baselines(
         finally
         {
             await workspaces.RemoveBaseAsync(project.Id, commit, CancellationToken.None);
+        }
+    }
+
+    /// <summary>
+    /// The NuGet vulnerabilities of the base commit (T-042) when the profile's SCA gate is on: <c>dotnet list package</c>
+    /// after the baseline's restore in a .NET repository, none in another one, unknown when restore failed.
+    /// </summary>
+    private async Task<(IReadOnlyList<string>? Keys, string? Error)> VulnerabilitiesAsync(
+        TaskWorkspace workspace, PreparedEnvironment prepared, FactoryProfile profile, CancellationToken cancellationToken)
+    {
+        if (!profile.Acceptance.Security.Sca.Enabled)
+        {
+            return (null, null);
+        }
+
+        if (!DotnetSca.Applies(workspace.Path))
+        {
+            return ([], null);
+        }
+
+        if (prepared.Status == PreparationStatus.RestoreFailed)
+        {
+            return (null, null);
+        }
+
+        try
+        {
+            var report = await _dotnet.RunAsync(workspace.Path, prepared.Variables, prepared.Secrets, cancellationToken);
+            return ([.. report.Vulnerabilities.Select(v => v.Key).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)], null);
+        }
+        catch (ScannerException e)
+        {
+            return (null, e.Message);
         }
     }
 
@@ -157,13 +196,15 @@ public sealed class Baselines(
         {
             await using var stream = File.OpenRead(path);
             var stored = await JsonSerializer.DeserializeAsync<StoredBaseline>(stream, Json, cancellationToken);
-            // An entry from before the integrity gate (T-043) does not list the tests: it is computed again.
-            return stored?.Tests is null || stored.Skipped is null ? null : new Baseline(
+            // An entry from before the integrity gate (T-043) does not list the tests, and one taken with the SCA gate
+            // off or from before T-042 not the vulnerabilities: it is computed again.
+            return stored?.Tests is null || stored.Skipped is null || (profile.Acceptance.Security.Sca.Enabled && stored.Vulnerabilities is null) ? null : new Baseline(
                 stored.Commit,
                 Lists(stored.Failures),
                 stored.Error,
                 Lists(stored.Tests),
-                Lists(stored.Skipped));
+                Lists(stored.Skipped),
+                stored.Vulnerabilities);
         }
         catch (Exception e) when (e is JsonException or ArgumentException or IOException)
         {
@@ -181,7 +222,8 @@ public sealed class Baselines(
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var stored = new StoredBaseline(baseline.Commit, Stored(baseline.Failures), baseline.Error, Stored(baseline.Tests), Stored(baseline.Skipped));
+        var stored = new StoredBaseline(baseline.Commit, Stored(baseline.Failures), baseline.Error, Stored(baseline.Tests), Stored(baseline.Skipped),
+            baseline.Vulnerabilities?.ToList());
         var temporary = path + ".tmp";
         await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(stored, Json), cancellationToken);
         File.Move(temporary, path, overwrite: true);
@@ -215,5 +257,5 @@ public sealed class Baselines(
 
     private sealed record StoredBaseline(
         string Commit, Dictionary<string, List<string>> Failures, string? Error,
-        Dictionary<string, List<string>>? Tests = null, Dictionary<string, List<string>>? Skipped = null);
+        Dictionary<string, List<string>>? Tests = null, Dictionary<string, List<string>>? Skipped = null, List<string>? Vulnerabilities = null);
 }
