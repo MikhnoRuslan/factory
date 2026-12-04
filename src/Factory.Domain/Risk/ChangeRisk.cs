@@ -65,6 +65,12 @@ public static class RiskReasons
 
     /// <summary>The security review left a finding to a person (<c>needs_decision</c>, T-037): a human merges.</summary>
     public const string SecurityDecision = "security_decision";
+
+    /// <summary>
+    /// An attempt of the task that a restart or a return to Planning discarded was riskier than the published change
+    /// (T-038 with T-041): the level stays, the reasons of that attempt are not in the change any more.
+    /// </summary>
+    public const string EarlierAttempt = "earlier_attempt";
 }
 
 /// <summary>
@@ -133,6 +139,24 @@ public sealed record RiskAssessment(RiskLevel Level, ChangeSize Size, int Lines,
         [.. reasons.OrderByDescending(r => r.Level).ThenBy(r => r.Code, StringComparer.Ordinal).ThenBy(r => r.Path, StringComparer.Ordinal).Take(MaxReasons)];
 
     public static RiskLevel Max(RiskLevel a, RiskLevel b) => a >= b ? a : b;
+
+    /// <summary>
+    /// What a pull request says about its risk: the published change's own size and reasons, at the task's level when an
+    /// earlier, discarded attempt raised it higher (named by <see cref="RiskReasons.EarlierAttempt"/>).
+    /// </summary>
+    public static RiskAssessment Published(RiskAssessment? task, RiskAssessment published)
+    {
+        if (task is null || task.Level <= published.Level)
+        {
+            return published;
+        }
+
+        return published with
+        {
+            Level = task.Level,
+            Reasons = Ordered(published.Reasons.Append(new RiskReason(RiskReasons.EarlierAttempt, task.Level))),
+        };
+    }
 
     public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
 

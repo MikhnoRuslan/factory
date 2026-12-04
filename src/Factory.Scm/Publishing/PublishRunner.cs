@@ -126,17 +126,18 @@ public sealed partial class PublishRunner(
         release.Merge == MergePolicy.AutoMerge && risk?.Level == RiskLevel.High;
 
     /// <summary>
-    /// The risk the merge follows: the task's, or, for a task that reached Publish without one (it was under way when
-    /// risk came in), the change it publishes assessed now; a finding left to a person always makes it high.
+    /// The risk the pull request names and the merge follows: the change it publishes assessed now (a restart or a return
+    /// to Planning discarded earlier work, T-038), at the task's level when that is higher (a task that reached Publish
+    /// without one was under way when risk came in); a finding left to a person always makes it high.
     /// </summary>
     private async Task<RiskAssessment?> RiskAsync(
         FactoryTask task, FactoryProfile profile, TaskWorkspace workspace, IReadOnlyList<DecisionFinding> leftToPerson, CancellationToken cancellationToken)
     {
         var risk = RiskAssessment.FromJson(task.RiskJson);
-        if (risk is null && git is not null)
+        if (git is not null)
         {
-            risk = RiskClassifier.Assess(
-                await git.ChangedFileStatsAsync(workspace, workspace.BaseCommit, cancellationToken: cancellationToken), RiskSettings.Of(profile));
+            risk = RiskAssessment.Published(risk, RiskClassifier.Assess(
+                await git.ChangedFileStatsAsync(workspace, workspace.BaseCommit, cancellationToken: cancellationToken), RiskSettings.Of(profile)));
         }
 
         return leftToPerson.Count == 0 ? risk : RiskAssessment.WithReasons(risk, DecisionFinding.Reasons(leftToPerson));

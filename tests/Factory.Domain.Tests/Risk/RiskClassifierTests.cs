@@ -168,6 +168,22 @@ public sealed class RiskClassifierTests
     }
 
     [Fact]
+    public void Pull_request_names_the_published_change_at_the_level_of_a_discarded_attempt()
+    {
+        // The first attempt added a migration, then a return to Planning started again from the base commit (T-038).
+        var task = Assess(Modified("db/migrations/V3__orders.sql"));
+        var published = Assess(Modified("src/Orders/Export.cs", 3));
+
+        var shown = RiskAssessment.Published(task, published);
+
+        Assert.Equal(RiskLevel.High, shown.Level);
+        Assert.DoesNotContain(shown.Reasons, r => r.Code == RiskReasons.Migration);
+        Assert.Contains(shown.Reasons, r => r.Code == RiskReasons.EarlierAttempt);
+        Assert.Same(published, RiskAssessment.Published(null, published));
+        Assert.Same(published, RiskAssessment.Published(published, published));
+    }
+
+    [Fact]
     public void Finding_left_to_a_person_makes_the_change_high_without_changing_its_size()
     {
         var low = Assess(Modified("src/Orders/Export.cs", 3));

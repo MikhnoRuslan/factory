@@ -148,6 +148,12 @@ public sealed partial class StepContracts(
     /// Critic remarks that make a rejection count (T-037): high ones about this change. A remark marked
     /// <c>pre_existing</c> describes a problem the change found, not one it made: it is reported, it does not block.
     /// </summary>
+    private static bool Stricter(JsonObject remark, JsonObject than) =>
+        (BlocksRound(remark), Rank(Str(remark["severity"]))).CompareTo((BlocksRound(than), Rank(Str(than["severity"])))) > 0;
+
+    private static bool BlocksRound(JsonObject remark) =>
+        Str(remark["severity"]) == "high" && !(remark["pre_existing"] is JsonValue old && old.TryGetValue<bool>(out var isOld) && isOld);
+
     public static int BlockingRemarks(JsonElement result) =>
         result.ValueKind == JsonValueKind.Object && result.TryGetProperty("remarks", out var remarks) && remarks.ValueKind == JsonValueKind.Array
             ? remarks.EnumerateArray().Count(r => r.ValueKind == JsonValueKind.Object
@@ -200,13 +206,23 @@ public sealed partial class StepContracts(
                 {
                     if (earlier.Contains(id))
                     {
-                        // Both repeat the same earlier remark: one remark, at the severity of the stricter reviewer.
-                        if (Rank(Str(copy["severity"])) > Rank(Str(taken["severity"])))
+                        // Both repeat the same earlier remark: one remark, taken whole from the stricter reviewer (a
+                        // blocking copy first, then the higher severity), so its severity and pre_existing stay one
+                        // reviewer's judgement: memory and metrics read them as the reason a round was rejected (T-038).
+                        var reviewers = $"{Str(taken["reviewer"])}, {model}";
+                        if (Stricter(copy, taken))
                         {
-                            taken["severity"] = Str(copy["severity"]);
+                            foreach (var field in new[] { "severity", "pre_existing", "text", "file", "line", "category" })
+                            {
+                                taken.Remove(field);
+                                if (copy[field] is { } value)
+                                {
+                                    taken[field] = value.DeepClone();
+                                }
+                            }
                         }
 
-                        taken["reviewer"] = $"{Str(taken["reviewer"])}, {model}";
+                        taken["reviewer"] = reviewers;
                         continue;
                     }
 

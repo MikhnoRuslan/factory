@@ -149,7 +149,10 @@ public sealed class PublishRunnerTests(PostgresFixture postgres) : IAsyncLifetim
         var body = Assert.Single(_provider.Drafts).Body;
         Assert.Contains("## Risk\n\n**High**", body, StringComparison.Ordinal);
         Assert.Contains("A person merges this pull request", body, StringComparison.Ordinal);
-        Assert.Contains("`db/migrations/V3__orders.sql`", body, StringComparison.Ordinal);
+        // The stored risk came from work the published branch no longer has (an earlier attempt, T-038): the level
+        // stays, the pull request does not name a migration it does not contain.
+        Assert.DoesNotContain("`db/migrations/V3__orders.sql`", body, StringComparison.Ordinal);
+        Assert.Contains("An earlier, discarded attempt of the task was this risky", body, StringComparison.Ordinal);
         Assert.Contains("## How to revert", body, StringComparison.Ordinal);
         Assert.Contains("## Decisions", body, StringComparison.Ordinal);
         var publish = (await _actions.ListStepRunsAsync(id, Ct)).Single(r => r.Step == StepRef.Publish);

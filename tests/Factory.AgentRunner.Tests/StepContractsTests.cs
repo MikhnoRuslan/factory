@@ -333,12 +333,34 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         var remarks = merged["remarks"]!.AsArray();
         Assert.Equal(["r1-1", "r2-1"], remarks.Select(r => (string?)r!["id"]));
         Assert.Equal("high", (string?)remarks[0]!["severity"]);
+        // Taken whole from one reviewer: the high copy is the pre-existing one, not a high remark about the change.
+        Assert.Equal(true, (bool?)remarks[0]!["pre_existing"]);
+        Assert.Equal("gpt-6.2-sol, opus-5.5", (string?)remarks[0]!["reviewer"]);
         var report = Assert.Single(merged["previous_remarks"]!.AsArray());
         Assert.Equal("open", (string?)report!["status"]);
 
         var lenient = JsonDocument.Parse("""{"verdict":"reject","summary":"b","remarks":[{"id":"b1-1","severity":"low","text":"style","file":"a.cs","line":2,"pre_existing":false}],"previous_remarks":[],"learnings":[],"memory_cited":[]}""").RootElement;
         var calm = JsonDocument.Parse("""{"verdict":"accept","summary":"a","remarks":[],"previous_remarks":[],"learnings":[],"memory_cited":[]}""").RootElement;
         Assert.Equal("accept", (string?)StepContracts.MergeReviews(calm, "gpt-6.2-sol", lenient, "opus-5.5")["verdict"]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_repeated_remark_keeps_the_blocking_copy_in_either_reviewer_order(bool blockingFirst)
+    {
+        var blocking = JsonDocument.Parse("""{"verdict":"reject","summary":"a","remarks":[{"id":"r1-1","severity":"high","text":"made worse","file":"a.cs","line":3,"pre_existing":false}],"previous_remarks":[{"id":"r1-1","status":"open","note":""}],"learnings":[],"memory_cited":[]}""").RootElement;
+        var old = JsonDocument.Parse("""{"verdict":"accept","summary":"b","remarks":[{"id":"r1-1","severity":"high","text":"was there before","file":"a.cs","line":1,"pre_existing":true}],"previous_remarks":[{"id":"r1-1","status":"open","note":""}],"learnings":[],"memory_cited":[]}""").RootElement;
+
+        var merged = blockingFirst
+            ? StepContracts.MergeReviews(blocking, "gpt-6.2-sol", old, "opus-5.5")
+            : StepContracts.MergeReviews(old, "gpt-6.2-sol", blocking, "opus-5.5");
+
+        Assert.Equal("reject", (string?)merged["verdict"]);
+        var remark = Assert.Single(merged["remarks"]!.AsArray());
+        Assert.Equal(false, (bool?)remark!["pre_existing"]);
+        Assert.Equal("made worse", (string?)remark["text"]);
+        Assert.Equal(3, (int?)remark["line"]);
     }
 
     [Fact]

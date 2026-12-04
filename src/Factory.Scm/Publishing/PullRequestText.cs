@@ -196,6 +196,7 @@ public static partial class PullRequestTextBuilder
         RiskReasons.ManyFiles => string.Create(CultureInfo.InvariantCulture, $"Many files ({risk.Files})"),
         RiskReasons.ManyLines => string.Create(CultureInfo.InvariantCulture, $"Many changed lines ({risk.Lines})"),
         RiskReasons.SecurityDecision => rule is null ? "Security finding left to a person" : $"Security finding left to a person ({Line(rule)})",
+        RiskReasons.EarlierAttempt => "An earlier, discarded attempt of the task was this risky; the level does not go down within a task",
         _ => code,
     };
 
