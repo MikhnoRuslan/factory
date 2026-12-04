@@ -33,7 +33,7 @@ npm run build:api  # the same for the real API into dist-api/, served by ./facto
 cd poc && dotnet test   # PoC unit tests, no agents (VSTest, own global.json)
 
 # repo root: backend (Factory.slnx)
-pwsh ./factory.ps1 check|up|down|status   # local run: Factory DB in podman compose (127.0.0.1:55433) + API on 5180
+pwsh ./factory.ps1 check|up|down|status   # local run: Factory DB in podman compose (127.0.0.1:55433) + API on 5180; reads secrets from the git-ignored .env (template .env.example; add new config keys there)
 dotnet build
 dotnet test                         # xUnit v3 on Microsoft.Testing.Platform (global.json)
 dotnet format --verify-no-changes   # CI fails on style

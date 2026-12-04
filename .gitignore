@@ -4,5 +4,10 @@ obj/
 .vs/
 .idea/
 
+# Local settings and secrets for ./factory.ps1; .env.example is the template
+/.env
+/.env.*
+!/.env.example
+
 # Playwright MCP session output
 .playwright-mcp/
