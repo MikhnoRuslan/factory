@@ -253,7 +253,7 @@ public sealed partial class GitHubIssueIntake(
         !comment.IsBot
         && (string.Equals(comment.Author, issue.Author, StringComparison.OrdinalIgnoreCase) || TrustedAssociations.Contains(comment.AuthorAssociation));
 
-    private static List<Question> ReadQuestions(JsonNode? questions) =>
+    internal static List<Question> ReadQuestions(JsonNode? questions) =>
         questions is not JsonArray items
             ? []
             : [.. items.OfType<JsonObject>()

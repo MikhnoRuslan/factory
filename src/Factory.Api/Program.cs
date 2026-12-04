@@ -6,6 +6,7 @@ using Factory.Data;
 using Factory.Orchestrator;
 using Factory.Scm;
 using Factory.Scm.Intake;
+using Factory.Scm.Intake.Jira;
 using Factory.Scm.Publishing;
 using Factory.Verification;
 using Factory.Verification.Acceptance;
@@ -112,6 +113,14 @@ builder.Services.AddFactoryGitHubIntake(new GitHubIntakeOptions
 {
     Enabled = builder.Configuration.GetValue("Factory:Intake:GitHub:Enabled", true),
     Interval = builder.Configuration.GetValue("Factory:Intake:GitHub:Interval", TimeSpan.FromMinutes(1)),
+});
+
+// Jira issues by polling too (T-013); the site and credentials are Factory:Jira:Site, :Email and :Token.
+builder.Services.AddFactoryJiraIntake(new JiraIntakeOptions
+{
+    Enabled = builder.Configuration.GetValue("Factory:Intake:Jira:Enabled", true),
+    Interval = builder.Configuration.GetValue("Factory:Intake:Jira:Interval", TimeSpan.FromMinutes(1)),
+    FactoryUrl = builder.Configuration.GetValue<string?>("Factory:Url"),
 });
 
 builder.Services.AddHealthChecks().AddCheck<FactoryDbHealthCheck>("factory-db", tags: ["ready"]);

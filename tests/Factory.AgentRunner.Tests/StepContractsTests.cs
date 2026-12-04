@@ -169,7 +169,9 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         var (_, _, files) = await BuildNextAsync(task);
 
         Assert.Contains("plan-feedback.md", files);
-        Assert.Contains("Keep the public API", await ContextAsync(task, "plan-feedback.md"), StringComparison.Ordinal);
+        var feedback = await ContextAsync(task, "plan-feedback.md");
+        Assert.Contains("Keep the public API", feedback, StringComparison.Ordinal);
+        Assert.Contains("<human_answer>", feedback, StringComparison.Ordinal); // it may come from a ticket's comment (T-013)
     }
 
     [Fact]
@@ -333,6 +335,7 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
 
     [Theory]
     [InlineData(TaskSource.Jira, "ABC-123", "prefix", "ABC-123")]
+    [InlineData(TaskSource.Jira, "https://acme.atlassian.net/browse/ORD-7", "prefix", "ORD-7")]
     [InlineData(TaskSource.GitHub, "acme/orders-api#12", "suffix", "#12")]
     [InlineData(TaskSource.GitHub, "https://github.com/acme/orders-api/issues/12", "suffix", "#12")]
     [InlineData(TaskSource.Manual, null, "none", null)]

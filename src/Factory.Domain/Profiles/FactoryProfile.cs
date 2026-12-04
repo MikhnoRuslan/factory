@@ -92,10 +92,39 @@ public sealed record TasksSettings
     public int MaxParallel { get; init; }
 }
 
+/// <summary>
+/// Tasks from Jira issues (T-013): the trigger label hands an issue to the factory, which takes the label off and
+/// shows how the task goes with one result label at a time. Every name has a default, see <see cref="JiraIntakeNames"/>.
+/// </summary>
 public sealed record JiraIntake
 {
     public string? ProjectKey { get; init; }
     public string? TriggerLabel { get; init; }
+    public string? QuestionLabel { get; init; }
+    public string? BlockedLabel { get; init; }
+    public string? FailedLabel { get; init; }
+    public string? DoneLabel { get; init; }
+
+    /// <summary>The status a done task's issue moves to, by the transition that leads there.</summary>
+    public string? ReviewStatus { get; init; }
+}
+
+/// <summary>The label and status names of the Jira intake with the defaults filled in.</summary>
+public sealed record JiraIntakeNames(
+    string Trigger, string Question, string Blocked, string Failed, string Done, string ReviewStatus)
+{
+    public static JiraIntakeNames Of(JiraIntake? intake) => new(
+        Name(intake?.TriggerLabel, "agent"),
+        Name(intake?.QuestionLabel, "agent-question"),
+        Name(intake?.BlockedLabel, "agent-blocked"),
+        Name(intake?.FailedLabel, "agent-failed"),
+        Name(intake?.DoneLabel, "agent-done"),
+        Name(intake?.ReviewStatus, "Under Review"));
+
+    /// <summary>The labels that tell how a task went: one of them at a time is on the issue.</summary>
+    public IReadOnlyList<string> ResultLabels => [Question, Blocked, Failed, Done];
+
+    private static string Name(string? value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
 }
 
 public sealed record GitHubIntake

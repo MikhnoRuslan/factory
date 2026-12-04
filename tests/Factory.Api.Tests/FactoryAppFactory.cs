@@ -17,6 +17,7 @@ public sealed class FactoryAppFactory(string? connectionString = null, bool migr
         builder.UseSetting("Factory:Acceptance:Enabled", "false");
         builder.UseSetting("Factory:Publish:Enabled", "false");
         builder.UseSetting("Factory:Intake:GitHub:Enabled", "false");
+        builder.UseSetting("Factory:Intake:Jira:Enabled", "false");
         builder.UseSetting("Factory:Evals:Enabled", "false");
         builder.UseSetting("Factory:Evals:Root", EvalsRoot());
         builder.UseSetting("Factory:DataDirectory", dataDirectory ?? Path.Combine(Path.GetTempPath(), "factory-tests"));
