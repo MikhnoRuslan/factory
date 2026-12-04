@@ -23,6 +23,8 @@ export const decision = {
   takeRound: 'Take round {{n}}',
   tookRound: 'Took round {{n}}, the task goes to acceptance',
   takeRoundHint: 'the round goes to acceptance as is',
+  reason: 'Why this round, over the reviewer (optional)',
+  reasonPlaceholder: 'e.g. a null customer is valid for guest orders',
   hint: 'Hint for the agent to restart',
   hintPlaceholder: 'e.g. after the last attempt send the message to the dead-letter queue, take the limit from configuration',
   restart: 'Restart with hint',

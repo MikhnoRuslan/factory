@@ -63,6 +63,11 @@ the concrete input or scenario on which it breaks. If you cannot name one, it is
 high remark about code the change did not touch, raised for the first time in a later round, must be a defect that
 cannot be let through; say in the remark why it was not found earlier.
 
+Project memory facts of area `Review` record how humans decided earlier STOPs of this project: a kind of remark they
+overruled by taking the round is not a defect here, one they upheld is. Before a high remark, check whether such a fact
+is about the same file or pattern; a remark a human overruled is not high again unless this change differs from what
+the fact describes (say how). Cite the facts you relied on.
+
 ## Severity
 
 - **high**: must be fixed before the change can go on. A bug, missing required behaviour, a broken contract, a

@@ -83,6 +83,7 @@ public static class FactoryApi
         api.MapMemoryEndpoints();
         api.MapEvalEndpoints();
         api.MapReadinessEndpoints();
+        api.MapReviewEndpoints();
         // Server mode (T-025): a connection ends with its sign-in, so live events do not outlast the session.
         app.MapHub<LiveHub>(LiveHub.Path, options => options.CloseOnAuthenticationExpiration = true);
         return app;

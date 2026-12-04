@@ -98,6 +98,10 @@
             "model": { "$ref": "#/$defs/model" },
             "effort": { "$ref": "#/$defs/effort" },
             "timeout": { "$ref": "#/$defs/duration" },
+            "replan_before_stop": {
+              "description": "Before a STOP over rejected rounds, an undecided judge or exhausted fixes, go back to Planning once with the rounds and remarks (T-038). Default off.",
+              "type": "boolean"
+            },
             "second_plan": {
               "description": "A second plan, written independently and at the same time as the first by another model (ADR-0005).",
               "type": "object",

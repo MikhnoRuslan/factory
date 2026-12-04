@@ -20,7 +20,7 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         id, project_id, source, external_ref, title, description, status, next_step, waiting_kind, waiting::text,
         waiting_since, pause_requested, critic_round, fix_count, in_fix, profile_version, branch, base_commit,
         outcome, stop_reason, pr_url, created_at, updated_at, finished_at, stop_code, chosen_round, reset_to,
-        branch_request, pushed_commit
+        branch_request, pushed_commit, replanned
         """;
 
     /// <summary>
@@ -414,7 +414,7 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         return ReadEvent(reader);
     }
 
-    private static TaskEvent ReadEvent(NpgsqlDataReader reader) => new(
+    internal static TaskEvent ReadEvent(NpgsqlDataReader reader) => new(
         reader.GetInt64(0),
         reader.GetInt64(1),
         reader.GetFieldValue<DateTimeOffset>(2),
@@ -454,5 +454,6 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         ResetTo = reader.IsDBNull(26) ? null : reader.GetString(26),
         BranchRequest = reader.IsDBNull(27) ? null : reader.GetString(27),
         PushedCommit = reader.IsDBNull(28) ? null : reader.GetString(28),
+        Replanned = reader.GetBoolean(29),
     };
 }

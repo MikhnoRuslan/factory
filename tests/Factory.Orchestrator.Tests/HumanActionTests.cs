@@ -262,6 +262,42 @@ public sealed class HumanActionTests(PostgresFixture postgres) : OrchestratorTes
         Assert.Equal(["paused", "resumed", "cancelled"], kinds);
     }
 
+    [Fact]
+    public async Task With_replan_before_stop_an_undecided_judge_sends_the_task_back_to_planning_once()
+    {
+        var project = await ProjectAsync($"p{Guid.NewGuid():N}"[..12], "steps:\n  planning:\n    replan_before_stop: true\n");
+        var id = await TaskAsync(project, TaskSource.Jira);
+        await Engine.AdmitAllAsync(Ct);
+
+        var path = await RunUntilIdleAsync(id, (s, _) => s.Kind switch
+        {
+            StepKind.Critic => StepVerdict.Reject,
+            StepKind.Judge => StepVerdict.Undecided,
+            _ => RouteSimulator.Success(s),
+        });
+
+        Assert.Equal(2, path.Count(s => s == Planning));
+        var task = await GetTaskAsync(id);
+        Assert.Equal((StopCode.JudgeUndecided, true), (task.StopCode, task.Replanned));
+        var runs = await StepRunsAsync(id);
+        var firstJudge = runs.First(r => r.Step == Judge);
+        var replanned = Assert.Single(await Tasks.ListEventsAsync(id, Ct), e => e.Kind == "replanned");
+        var detail = JsonNode.Parse(replanned.DetailJson!)!;
+        Assert.Equal(("judge_undecided", firstJudge.Id), ((string?)detail["code"], (long)detail["after_step_run"]!));
+
+        // The rounds of the new attempt are the ones a human takes: round 1 ends with the new plan's first tests.
+        Assert.Equal(HumanActionResult.Applied, (await ApplyAsync(id, HumanActionKind.ResolveStop, new JsonObject
+        {
+            ["action"] = "take_round",
+            ["round"] = 1,
+            ["reason"] = "Guest orders have no customer.",
+        })).Result);
+        var newRound = runs.Last(r => r.Step == WriteTests && r.Id > firstJudge.Id && r.Round == 1);
+        Assert.Equal(newRound.Id.ToString("x40", System.Globalization.CultureInfo.InvariantCulture), (await GetTaskAsync(id)).ResetTo);
+        var decided = JsonNode.Parse((await Tasks.ListEventsAsync(id, Ct)).Last(e => e.Kind == "resolve_stop").DetailJson!)!;
+        Assert.Equal(("judge_undecided", "Guest orders have no customer."), ((string?)decided["stop"], (string?)decided["reason"]));
+    }
+
     private async Task<long> StartedTaskAsync(TaskSource source)
     {
         var project = await ProjectAsync($"p{Guid.NewGuid():N}"[..12]);

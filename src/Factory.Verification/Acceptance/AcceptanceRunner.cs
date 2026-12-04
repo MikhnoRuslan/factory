@@ -180,11 +180,7 @@ public sealed partial class AcceptanceRunner(
 
         // The tests and the checks themselves must be left alone (T-043): after the test gates, which list the tests.
         // Only the current attempt's declarations: a restart resets the branch, and what an earlier attempt declared is gone with it.
-        var attemptStart = (await tasks.ListEventsAsync(task.Id, cancellationToken))
-            .Where(e => e.Kind == "resolve_stop" && e.DetailJson is not null)
-            .Select(e => JsonNode.Parse(e.DetailJson!)?["after_step_run"] is JsonValue value && value.TryGetValue<long>(out var id) ? id : 0)
-            .DefaultIfEmpty(0)
-            .Max();
+        var attemptStart = TaskAttempts.Start(await tasks.ListEventsAsync(task.Id, cancellationToken));
         var declared = RemovedTest.FromResults(runs
             .Where(r => r.Id > attemptStart && r.Step == StepRef.Implement && r.Status == StepRunStatus.Succeeded && r.ResultJson is not null)
             .Select(r => r.ResultJson!));

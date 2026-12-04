@@ -25,3 +25,9 @@ to judge each round on its own; this skill is about choosing.
   cannot tell. A human decides; your rationale is what they read first, so make it short and concrete.
 
 A later round is not better because it is later: rounds can drift away from the task while chasing remarks.
+
+## Project memory
+
+Facts of area `Review` in project memory come from humans who decided such STOPs before: a remark of the kind they
+overruled is wrong here unless this change differs from what the fact describes, and one of the kind they upheld is
+right. Check that the fact is about the same file or pattern; when you rely on one, cite it.

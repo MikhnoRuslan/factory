@@ -75,8 +75,19 @@ public sealed record CommentInput(string? Comment, string? StepId = null);
 /// <summary>The step whose result the human decided on (<c>WaitingInfo.stepId</c>); optional.</summary>
 public sealed record SeenStepInput(string? StepId);
 
-/// <summary><c>take_round</c> with <c>round</c>, <c>restart</c> with <c>hint</c>, or <c>cancel</c>.</summary>
-public sealed record StopActionInput(string Action, int? Round = null, string? Hint = null);
+/// <summary>
+/// <c>take_round</c> with <c>round</c>, <c>restart</c> with <c>hint</c>, or <c>cancel</c>. <c>reason</c> is why a round
+/// was taken over the reviewer, optional and one line (T-038): project memory learns from it.
+/// </summary>
+public sealed record StopActionInput(string Action, int? Round = null, string? Hint = null, string? Reason = null);
+
+/// <summary>
+/// The reviewer over the last <c>Days</c> (T-038, UI: <c>ReviewMetrics</c>): tasks the critic reviewed, those that stopped
+/// or went back to Planning over rounds, high remarks humans decided on in STOPs over rounds and how many of them they
+/// overruled, critic rounds per task and until the first accept (null without data).
+/// </summary>
+public sealed record ReviewMetricsDto(
+    int Days, int Tasks, int RoundStops, int Replanned, int HighDecided, int HighOverruled, double? RoundsPerTask, double? RoundsToAccept);
 
 public sealed record ValidationErrorDto(string Path, string Code, IReadOnlyDictionary<string, object>? Params = null);
 

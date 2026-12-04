@@ -179,7 +179,7 @@ public sealed partial class StepContracts(
         var allDone = all.Where(r => r.Status == StepRunStatus.Succeeded && r.ResultJson is not null).ToList();
 
         // A restart begins a new attempt: its rounds, reviews and reports are the only ones that count.
-        var attemptStart = RestartBoundary(events);
+        var attemptStart = TaskAttempts.Start(events);
         var history = all.Where(r => r.Id > attemptStart).ToList();
         var done = allDone.Where(r => r.Id > attemptStart).ToList();
         var files = new List<ContextFile> { new("task.md", TaskText(context.Task, allDone, events), "the task, with a human's answers to earlier questions") };
@@ -201,6 +201,7 @@ public sealed partial class StepContracts(
                 }
 
                 AddHint(files, events, history, attemptStart);
+                await AddReplanAsync(files, context, events, allDone, attemptStart, cancellationToken);
                 break;
 
             case StepKind.Implement:
@@ -734,14 +735,10 @@ public sealed partial class StepContracts(
         return comments.Count == 0 ? null : "# Requested changes to the plan\n\n" + string.Join("\n", comments.Select(c => Untrusted(HumanAnswerTag, c!)));
     }
 
-    /// <summary>The step run after which the latest restart's attempt begins (0 when the task never restarted).</summary>
-    private static long RestartBoundary(IReadOnlyList<TaskEvent> events) =>
-        events.Where(e => e.Kind == "resolve_stop" && e.DetailJson is not null)
-            .Select(e => JsonNode.Parse(e.DetailJson!)?["after_step_run"] is JsonValue value && value.TryGetValue<long>(out var id) ? id : 0)
-            .DefaultIfEmpty(0)
-            .Max();
-
-    /// <summary>The hint of the latest restart, until the first implementation of the restarted attempt has finished.</summary>
+    /// <summary>
+    /// The hint of the restart that began the current attempt, until the first implementation of the attempt has
+    /// finished. An attempt a return to Planning began (T-038) has no hint.
+    /// </summary>
     private static string? RestartHint(IReadOnlyList<TaskEvent> events, IReadOnlyList<StepRun> attempt, long attemptStart)
     {
         if (attemptStart == 0 || attempt.Any(r => r.Step == StepRef.Implement && r.Status == StepRunStatus.Succeeded))
@@ -749,7 +746,8 @@ public sealed partial class StepContracts(
             return null;
         }
 
-        var restart = events.LastOrDefault(e => e.Kind == "resolve_stop" && e.DetailJson is not null && Str(JsonNode.Parse(e.DetailJson!)?["action"]) == "restart");
+        var restart = events.LastOrDefault(e => e.Kind == "resolve_stop" && TaskAttempts.After(e) == attemptStart
+            && Str(JsonNode.Parse(e.DetailJson!)?["action"]) == "restart");
         var hint = restart is null ? null : Str(JsonNode.Parse(restart.DetailJson!)?["hint"]);
         return hint is null ? null : "# Hint from a human\n\n" + Untrusted(HumanAnswerTag, hint);
     }
@@ -878,6 +876,54 @@ public sealed partial class StepContracts(
             files.Add(new("replies.json", replies.ToJsonString(Indented),
                 "the implementer's answer to each of your last remarks: fixed, or disputed with a reason to check in the code"));
         }
+    }
+
+    /// <summary>
+    /// What the attempt that a return to Planning ended (T-038) leaves the new plan: the plan it worked from, why it
+    /// would have stopped, the reviewer's verdicts on its rounds and fixes, the judge's opinion and the last acceptance
+    /// report. Planning answers what in the earlier plan was wrong; the change itself is gone (the work starts again
+    /// from the base commit).
+    /// </summary>
+    private async Task AddReplanAsync(
+        List<ContextFile> files, StepContext context, IReadOnlyList<TaskEvent> events, IReadOnlyList<StepRun> allDone, long attemptStart,
+        CancellationToken cancellationToken)
+    {
+        var replan = attemptStart == 0 ? null : events.LastOrDefault(e => e.Kind == "replanned" && TaskAttempts.After(e) == attemptStart);
+        if (replan is null)
+        {
+            return;
+        }
+
+        var earlierStart = events.Select(TaskAttempts.After).OfType<long>().Where(a => a < attemptStart).DefaultIfEmpty(0).Max();
+        var earlier = allDone.Where(r => r.Id > earlierStart && r.Id <= attemptStart).ToList();
+        var detail = JsonNode.Parse(replan.DetailJson!) as JsonObject;
+        var attempt = new JsonObject
+        {
+            ["stopped"] = new JsonObject { ["code"] = Str(detail?["code"]), ["message"] = Str(detail?["message"]) },
+            // A human's restart keeps the plan: the earlier attempt may have worked from one written before it.
+            ["plan"] = allDone.LastOrDefault(r => r.Step == StepRef.Planning && r.Id <= attemptStart) is { } plan ? Internal(plan.ResultJson!, "drafts") : null,
+            ["reviews"] = EarlierReviews(earlier.Where(r => r.Step == StepRef.Critic)),
+            ["judge"] = earlier.LastOrDefault(r => r.Step == StepRef.Judge) is { } judge ? Internal(judge.ResultJson!) : null,
+        };
+        files.Add(new("replan.json", attempt.ToJsonString(Indented),
+            "the earlier attempt of this task, which would have stopped: its plan, why, the reviewer's verdicts on its rounds and fixes, the judge's opinion"));
+
+        if (await runs.LatestAcceptanceReportAsync(context.Task.Id, earlierStart, cancellationToken) is { } report)
+        {
+            files.Add(new("replan-acceptance.json", Pretty(report), "the last acceptance report of the earlier attempt: failing gates"));
+        }
+    }
+
+    /// <summary>A step's result without what is for the factory only (learnings, cited memory) and the named fields.</summary>
+    private static JsonObject Internal(string resultJson, params string[] without)
+    {
+        var result = JsonNode.Parse(resultJson)!.AsObject();
+        foreach (var name in without.Append("learnings").Append("memory_cited"))
+        {
+            result.Remove(name);
+        }
+
+        return result;
     }
 
     /// <summary>The critic's earlier verdicts, oldest first, with the round or fix each was about.</summary>

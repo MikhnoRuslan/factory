@@ -64,6 +64,9 @@ public sealed record FactoryTask
     public int CriticRound { get; init; }
     public int FixCount { get; init; }
     public bool InFix { get; init; }
+
+    /// <summary>The task went back to Planning once instead of a STOP (T-038); the next such STOP waits for a human.</summary>
+    public bool Replanned { get; init; }
     public int? ProfileVersion { get; init; }
     /// <summary>The task's branch, chosen with its base commit (T-047); null before the first step.</summary>
     public string? Branch { get; init; }

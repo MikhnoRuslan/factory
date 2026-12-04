@@ -287,8 +287,10 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
                 return "invalid_state";
         }
 
-        // The journal keeps what the human chose, so the task's history can show the decision.
+        // The journal keeps what the human chose and over which STOP, so the task's history can show the decision and
+        // project memory can learn from it (T-038).
         detail["action"] = resolution is StopResolution.TakeRound ? "take_round" : "restart";
+        detail["stop"] = DbValues.StopCode.ToDb(task.StopCode!.Value);
         if (resolution is StopResolution.TakeRound chosen)
         {
             detail["round"] = chosen.Round;
@@ -298,7 +300,7 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
         Decision decision;
         try
         {
-            decision = profile.Pipeline.ResolveStop(task.StopCode!.Value, resolution, new RouteState(task.Source, task.CriticRound, task.FixCount, task.InFix));
+            decision = profile.Pipeline.ResolveStop(task.StopCode!.Value, resolution, new RouteState(task.Source, task.CriticRound, task.FixCount, task.InFix, task.Replanned));
         }
         catch (ArgumentException)
         {

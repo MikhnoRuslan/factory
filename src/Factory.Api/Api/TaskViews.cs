@@ -142,10 +142,7 @@ public sealed class TaskViews(TaskRepository tasks, HumanActionRepository steps,
     private async Task<DecisionContextDto> DecisionAsync(
         FactoryTask task, IReadOnlyList<StepRun> runs, IReadOnlyList<TaskEvent> events, CancellationToken cancellationToken)
     {
-        var restart = events.Where(e => e.Kind == "resolve_stop" && e.DetailJson is not null)
-            .Select(e => JsonNode.Parse(e.DetailJson!)?["after_step_run"] is JsonValue after && after.TryGetValue<long>(out var id) ? id : 0)
-            .DefaultIfEmpty(0)
-            .Max();
+        var restart = TaskAttempts.Start(events);
         var done = runs.Where(r => r.Id > restart && r.Status == StepRunStatus.Succeeded && r.ResultJson is not null).ToList();
         var worktree = git.WorktreePath(task.ProjectId, task.Id);
         var rounds = new List<RoundSummaryDto>();

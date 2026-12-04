@@ -65,7 +65,86 @@ public sealed class MemoryHarvestTests
         Assert.All(candidates, c => Assert.Equal((FactSourceKind.Acceptance, EvidenceKind.Log), (c.Source.Kind, c.Evidence[0].Kind)));
     }
 
-    private static TaskEvent Event(string kind, string detail) => new(1, Task.Id, At.AddHours(1), kind, EventActor.Human, null, detail);
+    [Fact]
+    public void Taking_a_round_turns_its_high_remarks_into_narrow_pitfalls_for_the_reviewer()
+    {
+        var review = Critic(5, 2, """
+            {"verdict":"reject","remarks":[
+              {"id":"r2-1","severity":"high","text":"A null customer crashes the total","file":"src/Orders/Totals.cs","line":12},
+              {"id":"r2-2","severity":"high","text":"The old parser leaks","file":"src/Parser.cs","pre_existing":true},
+              {"id":"r2-3","severity":"medium","text":"Name the constant"}]}
+            """);
+        var taken = Event("resolve_stop", """{"action":"take_round","round":2,"stop":"judge_undecided","reason":"Guest orders have no customer."}""");
+
+        var candidate = Assert.Single(MemoryHarvest.Candidates(Task, [taken], [review], []));
+
+        Assert.Equal((FactType.Pitfall, MemoryHarvest.ReviewArea, StepKind.Critic), (candidate.Type!.Value, candidate.Area, candidate.Source.Step!.Value));
+        Assert.Equal(["src/Orders/Totals.cs"], candidate.Scope);
+        Assert.Contains("A null customer crashes the total", candidate.Text, StringComparison.Ordinal);
+        Assert.Contains("`src/Orders/Totals.cs:12`", candidate.Text, StringComparison.Ordinal);
+        Assert.EndsWith("The human's reason: Guest orders have no customer.", candidate.Text, StringComparison.Ordinal);
+        Assert.Equal(new Evidence(EvidenceKind.Human, "STOP decision in task 7: took round 2", "Guest orders have no customer."), Assert.Single(candidate.Evidence));
+    }
+
+    [Fact]
+    public void Rejecting_every_round_upholds_the_high_remarks_of_the_last_round()
+    {
+        var runs = new[]
+        {
+            Critic(4, 1, """{"remarks":[{"severity":"high","text":"Round one misses paging"}]}"""),
+            Critic(6, 2, """{"remarks":[{"severity":"high","text":"Page size is not bounded","file":"src/Api/Paging.cs"}]}"""),
+        };
+        var restart = Event("resolve_stop", """{"action":"restart","stop":"critic_rejected","hint":"Bound the page size at 100."}""");
+
+        var candidates = MemoryHarvest.Candidates(Task, [restart], runs, []);
+
+        Assert.Equal([FactType.Decision, FactType.Convention], candidates.Select(c => c.Type!.Value));
+        var upheld = candidates[1];
+        Assert.Contains("Page size is not bounded", upheld.Text, StringComparison.Ordinal);
+        Assert.Equal(["src/Api/Paging.cs"], upheld.Scope);
+        Assert.Equal("Bound the page size at 100.", upheld.Evidence[0].Quote);
+    }
+
+    [Fact]
+    public void A_restart_after_failed_fixes_or_from_an_older_event_says_nothing_about_the_remarks()
+    {
+        var runs = new[] { Critic(4, 1, """{"remarks":[{"severity":"high","text":"Wrong total"}]}""") };
+
+        Assert.Single(MemoryHarvest.Candidates(Task, [Event("resolve_stop", """{"action":"restart","stop":"fixes_exhausted","hint":"h"}""")], runs, []));
+        Assert.Single(MemoryHarvest.Candidates(Task, [Event("resolve_stop", """{"action":"restart","hint":"h"}""")], runs, []));
+    }
+
+    [Fact]
+    public void A_restart_recorded_before_the_stop_was_named_takes_it_from_the_stopped_event()
+    {
+        var runs = new[] { Critic(4, 1, """{"remarks":[{"severity":"high","text":"Wrong total","file":"a.cs"},{"severity":"high","text":"Wrong total","file":"b.cs"}]}""") };
+        var events = new[]
+        {
+            Event("stopped", """{"code":"critic_rejected"}""", id: 1),
+            Event("resolve_stop", """{"action":"restart","hint":"h"}""", id: 2),
+        };
+
+        var candidates = MemoryHarvest.Candidates(Task, events, runs, []);
+
+        Assert.Equal([["a.cs"], ["b.cs"]], candidates.Where(c => c.Type == FactType.Convention).Select(c => c.Scope));
+    }
+
+    [Fact]
+    public void Rounds_of_an_attempt_before_a_return_to_planning_are_not_the_ones_decided()
+    {
+        var runs = new[] { Critic(5, 2, """{"remarks":[{"severity":"high","text":"Wrong total"}]}""") };
+        var events = new[]
+        {
+            Event("replanned", """{"code":"judge_undecided","after_step_run":5}""", id: 1),
+            Event("resolve_stop", """{"action":"take_round","round":2,"stop":"judge_undecided"}""", id: 2),
+        };
+
+        Assert.Empty(MemoryHarvest.Candidates(Task, events, runs, []));
+    }
+
+    private static TaskEvent Event(string kind, string detail, long id = 1) => new(id, Task.Id, At.AddHours(1), kind, EventActor.Human, null, detail);
+
+    private static StepRun Critic(long id, int round, string result) => Run(id, StepRef.Critic, result) with { Round = round };
 
     private static StepRun Run(long id, StepRef step, string result) => new()
     {

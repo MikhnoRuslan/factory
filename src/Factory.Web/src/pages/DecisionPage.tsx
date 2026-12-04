@@ -14,6 +14,9 @@ import { taskKey } from '../domain/task'
 
 const SEVERITY: Record<string, string> = { high: 'high', medium: 'medium', low: 'low' }
 
+/** The API keeps at most this much of the reason for a taken round. */
+const REASON_MAX = 300
+
 /** STOP screen: three rounds side by side, the judge's reasoning and the human decision. */
 export function DecisionPage() {
   const { t } = useTranslation()
@@ -24,6 +27,7 @@ export function DecisionPage() {
   const taskQ = useQuery((a) => a.getTask(id), [id])
   const [round, setRound] = useState<number | null>(null)
   const [hint, setHint] = useState('')
+  const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [expanded, setExpanded] = useState<number | null>(null)
   const task = taskQ.data
@@ -109,10 +113,14 @@ export function DecisionPage() {
         <div className="card-head">{t('decision.yourDecision')}</div>
         <div className="card-body stack">
           <div className="row wrap">
-            <button className="btn primary" disabled={busy || round === null} onClick={() => round !== null && run({ action: 'take_round', round }, t('decision.tookRound', { n: round }))}>
+            <button className="btn primary" disabled={busy || round === null} onClick={() => round !== null && run({ action: 'take_round', round, ...(reason.trim() ? { reason: reason.trim() } : {}) }, t('decision.tookRound', { n: round }))}>
               {round === null ? t('decision.chooseRound') : t('decision.takeRound', { n: round })}
             </button>
             <span className="faint">{t('decision.takeRoundHint')}</span>
+          </div>
+          <div className="field">
+            <label htmlFor="reason">{t('decision.reason')}</label>
+            <input id="reason" className="input" maxLength={REASON_MAX} placeholder={t('decision.reasonPlaceholder')} value={reason} onChange={(e) => setReason(e.target.value)} />
           </div>
           <div className="field">
             <label htmlFor="hint">{t('decision.hint')}</label>

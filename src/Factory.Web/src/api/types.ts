@@ -707,9 +707,28 @@ export interface DailyStat {
 }
 
 export type StopAction =
-  | { action: 'take_round'; round: number }
+  /** `reason`: why the round goes on over the reviewer, optional and one line (T-038); project memory learns from it. */
+  | { action: 'take_round'; round: number; reason?: string }
   | { action: 'restart'; hint: string }
   | { action: 'cancel' }
+
+/**
+ * How the reviewer did over the last `days` (T-038). `roundStops`: tasks that stopped, or went back to Planning,
+ * because the critic rejected every round or the judge could not choose. `highDecided`: high remarks on the rounds
+ * humans decided on in such STOPs; `highOverruled`: those on a round the human took anyway. Averages are null
+ * without data.
+ */
+export interface ReviewMetrics {
+  days: number
+  /** Tasks the critic reviewed. */
+  tasks: number
+  roundStops: number
+  replanned: number
+  highDecided: number
+  highOverruled: number
+  roundsPerTask: number | null
+  roundsToAccept: number | null
+}
 
 export interface NewTaskInput {
   projectId: ProjectId
@@ -1111,6 +1130,8 @@ export interface FactoryApi {
   /** The story of one case of a run: its task's steps and what the measurement saw. */
   getEvalCaseStory(runId: string, caseId: string): Promise<EvalCaseStory>
   getDailyStats(days: number): Promise<DailyStat[]>
+  /** The reviewer's metrics over the last `days`, of one project or all (T-038). */
+  getReviewMetrics(days: number, projectId?: ProjectId): Promise<ReviewMetrics>
 
   subscribe(listener: (event: LiveEvent) => void): () => void
 }

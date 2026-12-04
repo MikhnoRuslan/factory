@@ -47,6 +47,7 @@ public sealed record FactoryProfile
         Publish = Steps.Publish.Enabled,
         MaxRounds = Steps.Critic.MaxRounds,
         MaxFixes = Acceptance.MaxFixes,
+        ReplanBeforeStop = Steps.Planning.ReplanBeforeStop,
         CustomSteps = [.. CustomSteps.Select(c => new CustomStepDefinition(
             c.Name,
             c.Name,
@@ -193,6 +194,12 @@ public sealed record PlanningSettings : StepSettings
 {
     public SecondPlanSettings? SecondPlan { get; init; }
     public ModelSettings? Synthesis { get; init; }
+
+    /// <summary>
+    /// Before a STOP over rejected rounds, an undecided judge or exhausted fixes, the task goes back to Planning once
+    /// with the earlier plan, rounds and remarks (T-038). Off by default until evals measure it.
+    /// </summary>
+    public bool ReplanBeforeStop { get; init; }
 
     /// <summary>Two plans and a synthesis: the second plan is on and has a model.</summary>
     [JsonIgnore]

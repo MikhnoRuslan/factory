@@ -40,6 +40,12 @@ public sealed record PipelineOptions
     /// <summary>Fix attempts after failed acceptance, counted apart from critic rounds (ADR-0008).</summary>
     public int MaxFixes { get; init; } = 3;
 
+    /// <summary>
+    /// Before a STOP for rejected rounds, an undecided judge or exhausted fixes, go back to Planning once with the
+    /// rounds and remarks (T-038); a second time the task stops for a human.
+    /// </summary>
+    public bool ReplanBeforeStop { get; init; }
+
     /// <summary>In profile order; steps with the same anchor run in this order.</summary>
     public IReadOnlyList<CustomStepDefinition> CustomSteps { get; init; } = [];
 
