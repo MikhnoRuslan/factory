@@ -12,7 +12,7 @@ public sealed class TestResultsTests : IDisposable
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
     [Fact]
-    public void Trx_gives_passed_and_failed_tests_and_leaves_out_skipped_ones()
+    public void Trx_gives_passed_failed_and_skipped_tests()
     {
         var outcomes = Parse("""
             <?xml version="1.0" encoding="utf-8"?>
@@ -25,7 +25,68 @@ public sealed class TestResultsTests : IDisposable
             </TestRun>
             """);
 
-        Assert.Equal([new TestOutcome("Orders.Tests.Export.Writes_csv", true), new TestOutcome("Orders.Tests.Export.Rounds(value: 1.5)", false)], outcomes);
+        Assert.Equal(
+            [
+                new TestOutcome("Orders.Tests.Export.Writes_csv", true),
+                new TestOutcome("Orders.Tests.Export.Rounds(value: 1.5)", false),
+                new TestOutcome("Orders.Tests.Export.Later", false, Skipped: true),
+            ],
+            outcomes);
+        Assert.Equal([false, true, false], outcomes!.Select(o => o.Failed));
+    }
+
+    /// <summary>A TRX file as <c>dotnet test --logger trx</c> writes it for xUnit: a test with <c>Skip</c> is NotExecuted.</summary>
+    [Fact]
+    public void Trx_of_xunit_lists_a_skipped_fact_under_its_method()
+    {
+        var outcomes = Parse("""
+            <?xml version="1.0" encoding="utf-8"?>
+            <TestRun id="5f0c" name="dev@HOST 2026-12-04 10:12:01" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+              <Results>
+                <UnitTestResult executionId="e1" testId="9a1" testName="Orders.Tests.TotalsTests.Rounds_half_up" computerName="HOST" duration="00:00:00.0030000" outcome="Passed" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" />
+                <UnitTestResult executionId="e2" testId="9a2" testName="Orders.Tests.TotalsTests.Applies_discount" computerName="HOST" duration="00:00:00" outcome="NotExecuted" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b">
+                  <Output><StdOut>Flaky on CI</StdOut></Output>
+                </UnitTestResult>
+              </Results>
+              <TestDefinitions>
+                <UnitTest name="Orders.Tests.TotalsTests.Rounds_half_up" id="9a1"><TestMethod codeBase="Orders.Tests.dll" className="Orders.Tests.TotalsTests" name="Rounds_half_up" /></UnitTest>
+                <UnitTest name="Orders.Tests.TotalsTests.Applies_discount" id="9a2"><TestMethod codeBase="Orders.Tests.dll" className="Orders.Tests.TotalsTests" name="Applies_discount" /></UnitTest>
+              </TestDefinitions>
+              <ResultSummary outcome="Completed"><Counters total="2" executed="1" passed="1" failed="0" notExecuted="1" /></ResultSummary>
+            </TestRun>
+            """);
+
+        Assert.Equal(
+            [new TestOutcome("Orders.Tests.TotalsTests.Rounds_half_up", true), new TestOutcome("Orders.Tests.TotalsTests.Applies_discount", false, Skipped: true)],
+            outcomes);
+    }
+
+    /// <summary>JUnit XML as Vitest's junit reporter and pytest's --junitxml write it: a skipped test has a skipped child.</summary>
+    [Fact]
+    public void Junit_of_vitest_and_pytest_lists_skipped_tests()
+    {
+        var vitest = Parse("""
+            <?xml version="1.0" encoding="UTF-8" ?>
+            <testsuites name="vitest tests" tests="2" failures="0" errors="0" time="0.41">
+                <testsuite name="src/totals.test.ts" timestamp="2026-12-04T10:12:01.000Z" hostname="host" tests="2" failures="0" errors="0" skipped="1" time="0.01">
+                    <testcase classname="src/totals.test.ts" name="totals &gt; rounds half up" time="0.002">
+                    </testcase>
+                    <testcase classname="src/totals.test.ts" name="totals &gt; applies a discount" time="0">
+                        <skipped/>
+                    </testcase>
+                </testsuite>
+            </testsuites>
+            """);
+        var pytest = Parse("""
+            <?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" errors="0" failures="0" skipped="1" tests="2" time="0.05"><testcase classname="tests.test_totals" name="test_rounds_half_up" time="0.001" /><testcase classname="tests.test_totals" name="test_discount" time="0.000"><skipped type="pytest.skip" message="flaky">tests/test_totals.py:12: flaky</skipped></testcase></testsuite></testsuites>
+            """);
+
+        Assert.Equal(
+            [new TestOutcome("src/totals.test.ts.totals > rounds half up", true), new TestOutcome("src/totals.test.ts.totals > applies a discount", false, Skipped: true)],
+            vitest);
+        Assert.Equal(
+            [new TestOutcome("tests.test_totals.test_rounds_half_up", true), new TestOutcome("tests.test_totals.test_discount", false, Skipped: true)],
+            pytest);
     }
 
     [Fact]
@@ -48,7 +109,7 @@ public sealed class TestResultsTests : IDisposable
     }
 
     [Fact]
-    public void Junit_gives_class_and_name_counts_failures_and_errors_and_leaves_out_skipped_tests()
+    public void Junit_gives_class_and_name_counts_failures_and_errors_and_skipped_tests()
     {
         var outcomes = Parse("""
             <testsuites>
@@ -62,7 +123,7 @@ public sealed class TestResultsTests : IDisposable
             """);
 
         Assert.Equal(
-            [new TestOutcome("export.writes csv", true), new TestOutcome("export.rounds", false), new TestOutcome("export.crashes", false)],
+            [new TestOutcome("export.writes csv", true), new TestOutcome("export.rounds", false), new TestOutcome("export.crashes", false), new TestOutcome("export.later", false, Skipped: true)],
             outcomes);
     }
 
@@ -85,6 +146,18 @@ public sealed class TestResultsTests : IDisposable
         Assert.Equal([new TestOutcome("T.A", false), new TestOutcome("T.B", true)], outcomes.OrderBy(o => o.Name));
         Assert.Null(TestResults.Read(Path.Combine(_directory, "missing")));
     }
+
+    [Fact]
+    public void A_test_skipped_in_one_file_and_run_in_another_counts_as_run()
+    {
+        Write("a/run1.trx", """<TestRun><Results><UnitTestResult testName="T.A" outcome="NotExecuted" /><UnitTestResult testName="T.B" outcome="NotExecuted" /></Results></TestRun>""");
+        Write("b/run2.xml", """<testsuite><testcase classname="T" name="A" /></testsuite>""");
+
+        var outcomes = TestResults.Read(_directory)!;
+
+        Assert.Equal([new TestOutcome("T.A", true), new TestOutcome("T.B", false, Skipped: true)], outcomes.OrderBy(o => o.Name));
+    }
+
 
     private void Write(string path, string content)
     {

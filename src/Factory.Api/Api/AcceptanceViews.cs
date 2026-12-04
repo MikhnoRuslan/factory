@@ -20,6 +20,8 @@ public static class AcceptanceViews
         ["lint"] = "Lint",
         ["coverage"] = "New-line coverage",
         ["mutation"] = "Mutation score",
+        ["integrity"] = "Test integrity",
+        ["regression"] = "Bug reproduced by a test",
         ["sast"] = "SAST",
         ["sca"] = "Dependencies (SCA)",
         ["secrets"] = "Secrets",

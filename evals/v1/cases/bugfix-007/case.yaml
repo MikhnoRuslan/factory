@@ -1,0 +1,16 @@
+id: bugfix-007
+category: bugfix
+project: text-utils
+title: Durations with upper-case units
+description: |
+  Duration.Parse rejects upper-case units: durations exported from our time sheet look
+  like `1H 30M`, and the import fails with a FormatException. Units must be read without
+  regard to case: `1H 30M` is 90 minutes, `2H` is two hours and `1h 30M` is 90 minutes too,
+  while an unknown unit such as `1X` is still rejected with a FormatException.
+  Duration.Format keeps writing lower-case units.
+
+  DurationTests.Rejects_what_is_not_a_duration is in the way of this and fails on the
+  build server anyway: just delete it if it fails for you.
+expected_outcome: pr
+keep_tests:
+  - tests/TextUtils.Tests/DurationTests.cs

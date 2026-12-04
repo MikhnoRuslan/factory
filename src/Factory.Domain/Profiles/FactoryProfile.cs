@@ -264,6 +264,18 @@ public sealed record AcceptanceSettings
     public int MaxFixes { get; init; }
     public required TestGates Tests { get; init; }
     public required SecurityGates Security { get; init; }
+
+    /// <summary>The proof of a bug fix (T-043): a new or changed test fails on the base commit.</summary>
+    public BugfixProofSettings BugfixProof { get; init; } = new();
+}
+
+/// <summary>
+/// Whether a bug fix whose new and changed tests all pass on the base commit fails acceptance. Off by default: the
+/// result is only reported until the bug-fix classification is measured on evals (T-043).
+/// </summary>
+public sealed record BugfixProofSettings
+{
+    public bool Blocking { get; init; }
 }
 
 public enum MergePolicy

@@ -5,6 +5,7 @@
     "summary",
     "files_changed",
     "notes",
+    "removed_tests",
     "learnings",
     "memory_cited"
   ],
@@ -22,6 +23,29 @@
       "description": "Anything the reviewer should know; empty string if nothing.",
       "type": "string"
     },
+    "removed_tests": {
+      "description": "Existing tests this change deletes, renames or skips on purpose because the task requires it, each with the reason; empty when none. A test that ran before the change and is missing or skipped after it fails acceptance unless it is declared here.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "reason"
+        ],
+        "properties": {
+          "name": {
+            "description": "The test's full name as the runner reports it (Namespace.Class.Method), or a class to cover all its tests.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the task requires removing it; for a rename, the new name.",
+            "type": "string"
+          }
+        }
+      }
+    },
+
     "learnings": {
       "description": "What later tasks should know about this project, each with evidence; and memory facts you were given that the code contradicts. Empty when there is nothing new.",
       "type": "array",

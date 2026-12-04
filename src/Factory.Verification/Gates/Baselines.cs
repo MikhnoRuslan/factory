@@ -65,7 +65,9 @@ public sealed class Baselines(
             else
             {
                 var results = await gates.RunAsync(workspace, prepared, profile.Acceptance.Tests, new GateRun(GatePurpose.Baseline, commit), cancellationToken);
-                run = new BaselineRun(new Baseline(commit, AcceptanceGates.Failures(results)), prepared.Status, null, results);
+                run = new BaselineRun(
+                    new Baseline(commit, AcceptanceGates.Failures(results), Tests: AcceptanceGates.TestsRan(results), Skipped: AcceptanceGates.TestsSkipped(results)),
+                    prepared.Status, null, results);
             }
 
             // A baseline without results (the engine was down, a restore hit the network) is not kept: the next
@@ -83,6 +85,66 @@ public sealed class Baselines(
         }
     }
 
+    /// <summary>
+    /// The proof of a bug fix (T-043): the test files the change adds or changes are copied into a clean worktree of the
+    /// base commit, which is built and tested like a baseline (never cached); <see cref="BugfixProof"/> decides.
+    /// </summary>
+    /// <param name="head">The change's worktree.</param>
+    /// <param name="headGates">The test gates of the change, which say what passes with it.</param>
+    public async Task<GateResult> ProveFixAsync(
+        Project project, long taskId, FactoryProfile profile, TaskWorkspace head, string baseCommit, Baseline? baseline, IReadOnlyList<GateResult> headGates,
+        CancellationToken cancellationToken = default)
+    {
+        var started = DateTime.UtcNow;
+        var blocking = profile.Acceptance.BugfixProof.Blocking;
+        var testFiles = (await workspaces.ChangedFilesAsync(head, baseCommit, cancellationToken)).Where(BugfixProof.IsTestFile).ToList();
+        if (testFiles.Count == 0)
+        {
+            return BugfixProof.Judge(headGates, null, baseline, 0, null, blocking, DateTime.UtcNow - started);
+        }
+
+        await using var baseLock = await workspaces.LockBaseAsync(project.Id, baseCommit, options.BaselineLockTimeout, cancellationToken);
+        try
+        {
+            var workspace = await workspaces.EnsureBaseAsync(project.Id, project.RepoUrl, baseCommit, cancellationToken) with { TaskId = taskId };
+            foreach (var file in testFiles)
+            {
+                var from = Path.Combine(head.Path, file.Replace('/', Path.DirectorySeparatorChar));
+                // A link could bring a file from outside the worktree: only regular files are copied.
+                if (!File.Exists(from) || File.GetAttributes(from).HasFlag(FileAttributes.ReparsePoint))
+                {
+                    continue;
+                }
+
+                var to = Path.Combine(workspace.Path, file.Replace('/', Path.DirectorySeparatorChar));
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                    File.Copy(from, to, overwrite: true);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // A file where the change has a folder (or the other way round): the base cannot take the change's tests.
+                    return BugfixProof.Judge(headGates, null, baseline, testFiles.Count, $"{file} could not be copied: {e.Message}", blocking, DateTime.UtcNow - started);
+                }
+            }
+
+            await using var prepared = await environment.PrepareAsync(workspace, profile.Environment, services.ProjectName(taskId, "bugfix"), cancellationToken);
+            if (prepared.Status != PreparationStatus.Ready)
+            {
+                return BugfixProof.Judge(headGates, null, baseline, testFiles.Count, prepared.Error ?? prepared.Status.ToString(), blocking, DateTime.UtcNow - started);
+            }
+
+            var results = await gates.RunAsync(workspace, prepared, profile.Acceptance.Tests,
+                new GateRun(GatePurpose.Baseline, baseCommit, Only: [GateKind.Unit, GateKind.Integration, GateKind.Property]), cancellationToken);
+            return BugfixProof.Judge(headGates, results, baseline, testFiles.Count, null, blocking, DateTime.UtcNow - started);
+        }
+        finally
+        {
+            await workspaces.RemoveBaseAsync(project.Id, baseCommit, CancellationToken.None);
+        }
+    }
+
     private async Task<Baseline?> ReadAsync(long projectId, string commit, FactoryProfile profile, CancellationToken cancellationToken)
     {
         var path = CachePath(projectId, commit, profile, await VariablesAsync(projectId, cancellationToken));
@@ -95,10 +157,13 @@ public sealed class Baselines(
         {
             await using var stream = File.OpenRead(path);
             var stored = await JsonSerializer.DeserializeAsync<StoredBaseline>(stream, Json, cancellationToken);
-            return stored is null ? null : new Baseline(
+            // An entry from before the integrity gate (T-043) does not list the tests: it is computed again.
+            return stored?.Tests is null || stored.Skipped is null ? null : new Baseline(
                 stored.Commit,
-                stored.Failures.ToDictionary(f => Enum.Parse<GateKind>(f.Key, ignoreCase: true), f => (IReadOnlyList<string>)f.Value),
-                stored.Error);
+                Lists(stored.Failures),
+                stored.Error,
+                Lists(stored.Tests),
+                Lists(stored.Skipped));
         }
         catch (Exception e) when (e is JsonException or ArgumentException or IOException)
         {
@@ -116,7 +181,7 @@ public sealed class Baselines(
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var stored = new StoredBaseline(baseline.Commit, baseline.Failures.ToDictionary(f => AcceptanceGates.Name(f.Key), f => f.Value.ToList()), baseline.Error);
+        var stored = new StoredBaseline(baseline.Commit, Stored(baseline.Failures), baseline.Error, Stored(baseline.Tests), Stored(baseline.Skipped));
         var temporary = path + ".tmp";
         await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(stored, Json), cancellationToken);
         File.Move(temporary, path, overwrite: true);
@@ -142,5 +207,13 @@ public sealed class Baselines(
     private async Task<IReadOnlyList<ProjectVariable>> VariablesAsync(long projectId, CancellationToken cancellationToken) =>
         projectVariables is null ? [] : await projectVariables.ValuesAsync(projectId, cancellationToken);
 
-    private sealed record StoredBaseline(string Commit, Dictionary<string, List<string>> Failures, string? Error);
+    private static Dictionary<GateKind, IReadOnlyList<string>> Lists(Dictionary<string, List<string>> stored) =>
+        stored.ToDictionary(f => Enum.Parse<GateKind>(f.Key, ignoreCase: true), f => (IReadOnlyList<string>)f.Value);
+
+    private static Dictionary<string, List<string>> Stored(IReadOnlyDictionary<GateKind, IReadOnlyList<string>>? lists) =>
+        (lists ?? new Dictionary<GateKind, IReadOnlyList<string>>()).ToDictionary(f => AcceptanceGates.Name(f.Key), f => f.Value.ToList());
+
+    private sealed record StoredBaseline(
+        string Commit, Dictionary<string, List<string>> Failures, string? Error,
+        Dictionary<string, List<string>>? Tests = null, Dictionary<string, List<string>>? Skipped = null);
 }

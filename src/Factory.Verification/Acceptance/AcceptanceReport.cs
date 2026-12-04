@@ -108,6 +108,17 @@ public sealed record AcceptanceReport(
             }
         }
 
+        // Removals Implement declared (T-043): they pass the integrity gate, and a human sees why each was made.
+        var removed = Gates.SelectMany(g => g.Findings ?? []).Where(f => f.Rule == TestIntegrity.RemovedRule).ToList();
+        if (removed.Count > 0)
+        {
+            text.Append("\n**Tests removed as declared**\n\n");
+            foreach (var finding in removed.Take(20))
+            {
+                text.Append(CultureInfo.InvariantCulture, $"- {finding.Message}\n");
+            }
+        }
+
         if (Baseline?.Error is { } baselineError)
         {
             text.Append(CultureInfo.InvariantCulture, $"\nNo baseline: {baselineError} Every failure counts as new.\n");
@@ -133,6 +144,12 @@ public sealed record AcceptanceReport(
         if (gate.Failed.Count > MaxListed)
         {
             json["failed_total"] = gate.Failed.Count;
+        }
+
+        // The tests that prove a bug fix, for the Testing section of the pull request: they fail before the change.
+        if (gate.Kind == GateKind.Regression && gate.Tests is { } proving)
+        {
+            json["proving_tests"] = List(proving);
         }
 
         if (gate.Score is { } score)

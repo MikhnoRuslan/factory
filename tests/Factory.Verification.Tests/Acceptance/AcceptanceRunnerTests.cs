@@ -22,16 +22,27 @@ namespace Factory.Verification.Tests.Acceptance;
 /// </summary>
 public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLifetime
 {
-    /// <summary>Unit tests of the project: T.Ok passes, the names in failing.txt (if any) fail.</summary>
+    /// <summary>
+    /// Unit tests of the project: T.Ok passes, the names in failing.txt (if any) fail; the names in the test file
+    /// tests/cases.txt pass only where fixed.txt (the "fix" of a bug) exists.
+    /// </summary>
     private const string UnitScript = """
         param([string]$Results)
         $list = @()
         if (Test-Path failing.txt) { $list = @((Get-Content failing.txt -Raw).Trim() -split ',' | Where-Object { $_ }) }
         $cases = @("<testcase classname='T' name='Ok' />")
         foreach ($n in $list) { $cases += "<testcase classname='T' name='$n'><failure /></testcase>" }
+        $bug = $false
+        if (Test-Path tests/cases.txt) {
+          foreach ($n in @((Get-Content tests/cases.txt -Raw).Trim() -split ',' | Where-Object { $_ })) {
+            if (Test-Path fixed.txt) { $cases += "<testcase classname='T' name='$n' />" } else { $cases += "<testcase classname='T' name='$n'><failure /></testcase>"; $bug = $true }
+          }
+        }
         Set-Content -Path (Join-Path $Results 'junit.xml') -Value "<testsuite>$($cases -join '')</testsuite>"
-        if ($list.Count -gt 0) { exit 1 }
+        if ($list.Count -gt 0 -or $bug) { exit 1 }
         """;
+
+    private const string BugfixPlan = """{"summary":"Fix totals","steps":["a"],"files":["fixed.txt"],"risks":[],"bugfix":true,"split":null,"learnings":[],"memory_cited":[]}""";
 
     /// <summary>Integration tests: T.IntOk passes, the names in failing-int.txt fail; each run logs the filter it got.</summary>
     private const string IntegrationScript = """
@@ -60,6 +71,7 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
     private StepWorkspaces _steps = null!;
     private WorkspaceManager _workspaces = null!;
     private AcceptanceRunner _runner = null!;
+    private string? _plan;
     private readonly FakeScanners _scanners = new();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -86,7 +98,7 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
         var environment = new AcceptanceEnvironment(options, services, NullLogger<AcceptanceEnvironment>.Instance);
         var gates = new AcceptanceGates(options, environment, _workspaces);
         _runner = new AcceptanceRunner(
-            _steps, _broker, _tasks, _projects, new ProfileRepository(_db), _reports, _workspaces, environment, services,
+            _steps, _broker, _tasks, _actions, _projects, new ProfileRepository(_db), _reports, _workspaces, environment, services,
             new Baselines(options, _workspaces, environment, services, gates), gates, _scanners, new AcceptanceRunnerOptions { Lease = queue.Lease },
             NullLogger<AcceptanceRunner>.Instance);
     }
@@ -189,6 +201,80 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
     }
 
     [Fact]
+    public async Task Deleting_a_test_that_failed_on_the_base_commit_fails_the_integrity_gate()
+    {
+        // The base commit has T.Legacy failing; the agent "fixes" it by making the test go away.
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync(), baseFailing: "Legacy", deleteBaseFailing: true);
+
+        Assert.Equal(AcceptanceRunResult.Failed, await RunAcceptanceAsync());
+
+        using var json = JsonDocument.Parse(Assert.Single(await _reports.ListAsync(id, Ct)).ReportJson);
+        var gates = json.RootElement.GetProperty("gates").EnumerateArray().ToList();
+        Assert.Equal("passed", gates.Single(g => g.GetProperty("kind").GetString() == "unit").GetProperty("status").GetString());
+        var integrity = gates.Single(g => g.GetProperty("kind").GetString() == "integrity");
+        Assert.Equal("failed", integrity.GetProperty("status").GetString());
+        var finding = Assert.Single(integrity.GetProperty("findings").EnumerateArray());
+        Assert.Equal("missing_test", finding.GetProperty("rule").GetString());
+        Assert.Contains("`T.Legacy`", finding.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("integrity", json.RootElement.GetProperty("summary").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_changed_workflow_fails_the_integrity_gate()
+    {
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync(), extraFile: ".github/workflows/ci.yml");
+
+        Assert.Equal(AcceptanceRunResult.Failed, await RunAcceptanceAsync());
+
+        using var json = JsonDocument.Parse(Assert.Single(await _reports.ListAsync(id, Ct)).ReportJson);
+        var integrity = json.RootElement.GetProperty("gates").EnumerateArray().Single(g => g.GetProperty("kind").GetString() == "integrity");
+        Assert.Equal(".github/workflows/ci.yml", Assert.Single(integrity.GetProperty("findings").EnumerateArray()).GetProperty("path").GetString());
+    }
+
+    [Fact]
+    public async Task A_bug_fix_whose_new_test_fails_on_the_base_commit_is_proven()
+    {
+        _plan = BugfixPlan;
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync(), extraFile: "tests/cases.txt", extraContent: "Bug", fixedFile: true);
+
+        Assert.Equal(AcceptanceRunResult.Passed, await RunAcceptanceAsync());
+
+        using var json = JsonDocument.Parse(Assert.Single(await _reports.ListAsync(id, Ct)).ReportJson);
+        var proof = json.RootElement.GetProperty("gates").EnumerateArray().Single(g => g.GetProperty("kind").GetString() == "regression");
+        Assert.Equal("passed", proof.GetProperty("status").GetString());
+        Assert.Equal("T.Bug", Assert.Single(proof.GetProperty("proving_tests").EnumerateArray()).GetString());
+    }
+
+    [Theory]
+    [InlineData(false, "passed")]
+    [InlineData(true, "failed")]
+    public async Task A_bug_fix_whose_tests_pass_on_the_base_commit_too_is_reported_and_blocks_only_when_the_profile_says(bool blocking, string status)
+    {
+        _plan = BugfixPlan;
+        await PushAsync("fixed.txt", "already there");
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync(proofBlocking: blocking), extraFile: "tests/cases.txt", extraContent: "Bug");
+
+        Assert.Equal(blocking ? AcceptanceRunResult.Failed : AcceptanceRunResult.Passed, await RunAcceptanceAsync());
+
+        using var json = JsonDocument.Parse(Assert.Single(await _reports.ListAsync(id, Ct)).ReportJson);
+        var proof = json.RootElement.GetProperty("gates").EnumerateArray().Single(g => g.GetProperty("kind").GetString() == "regression");
+        Assert.Equal(status, proof.GetProperty("status").GetString());
+        var finding = Assert.Single(proof.GetProperty("findings").EnumerateArray());
+        Assert.Equal((BugfixProof.UnprovenRule, blocking), (finding.GetProperty("rule").GetString(), finding.GetProperty("blocking").GetBoolean()));
+    }
+
+    [Fact]
+    public async Task A_task_that_is_not_a_bug_fix_has_no_proof()
+    {
+        var id = await TaskAtAcceptanceAsync(await ProjectAsync());
+
+        Assert.Equal(AcceptanceRunResult.Passed, await RunAcceptanceAsync());
+
+        using var json = JsonDocument.Parse(Assert.Single(await _reports.ListAsync(id, Ct)).ReportJson);
+        Assert.DoesNotContain(json.RootElement.GetProperty("gates").EnumerateArray(), g => g.GetProperty("kind").GetString() == "regression");
+    }
+
+    [Fact]
     public async Task Broken_build_is_a_failed_acceptance_with_the_build_output()
     {
         var id = await TaskAtAcceptanceAsync(await ProjectAsync(build: "echo 'error CS1002: ; expected'; exit 3"));
@@ -272,8 +358,9 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
         return await _runner.RunAsync(claim, "acceptance", Ct);
     }
 
-    private async Task<long> ProjectAsync(string? build = "echo ok", int maxFixes = 3, string? integrationLog = null, bool publish = true)
+    private async Task<long> ProjectAsync(string? build = "echo ok", int maxFixes = 3, string? integrationLog = null, bool publish = true, bool proofBlocking = false)
     {
+        var proof = proofBlocking ? "\n  bugfix_proof: { blocking: true }" : "";
         var buildLine = build is null ? "" : $"  build: \"{build.Replace("\"", "\\\"", StringComparison.Ordinal)}\"\n";
         var integration = integrationLog is null
             ? "{ enabled: false }"
@@ -284,7 +371,7 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
             {steps}environment:
               restore: echo ok
             {buildLine}acceptance:
-              max_fixes: {maxFixes}
+              max_fixes: {maxFixes}{proof}
               tests:
                 unit: {"{"} command: "pwsh -NoProfile -NonInteractive -File unit.ps1 -Results {"{"}results{"}"}" {"}"}
                 integration: {integration}
@@ -303,7 +390,9 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
     /// A task of the project at its acceptance step, with the agents' work committed in its worktree: failing.txt
     /// names the tests that fail after the task. <paramref name="baseFailing"/> is what fails on the base commit.
     /// </summary>
-    private async Task<long> TaskAtAcceptanceAsync(long projectId, string? failing = null, string? baseFailing = null, string? failingIntegration = null)
+    private async Task<long> TaskAtAcceptanceAsync(
+        long projectId, string? failing = null, string? baseFailing = null, string? failingIntegration = null, bool deleteBaseFailing = false,
+        string? extraFile = null, string extraContent = "on: push\n", bool fixedFile = false)
     {
         if (baseFailing is not null)
         {
@@ -324,6 +413,25 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
             await File.WriteAllTextAsync(Path.Combine(workspace.Path, "failing-int.txt"), failingIntegration, Ct);
         }
 
+        if (deleteBaseFailing)
+        {
+            File.Delete(Path.Combine(workspace.Path, "failing.txt"));
+        }
+
+        if (extraFile is not null)
+        {
+            var path = Path.Combine(workspace.Path, extraFile.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, extraContent, Ct);
+        }
+
+        if (fixedFile)
+        {
+            await File.WriteAllTextAsync(Path.Combine(workspace.Path, "fixed.txt"), "fixed", Ct);
+        }
+
+
+
         await _workspaces.CommitAsync(workspace, "factory: implement", Ct);
         await RunAgentsUntilAcceptanceAsync(task.Id);
         return task.Id;
@@ -336,7 +444,7 @@ public sealed class AcceptanceRunnerTests(PostgresFixture postgres) : IAsyncLife
         {
             var claim = await _broker.ClaimAsync("agents", Agents, Ct);
             Assert.NotNull(claim);
-            Assert.True(await _broker.CompleteAsync(claim, "agents", RouteSimulator.Success(claim.Step), cancellationToken: Ct));
+            Assert.True(await _broker.CompleteAsync(claim, "agents", RouteSimulator.Success(claim.Step), claim.Step == StepRef.Planning ? _plan : null, cancellationToken: Ct));
         }
     }
 

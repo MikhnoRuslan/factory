@@ -8,6 +8,7 @@ using Factory.Domain.Profiles;
 using Factory.Verification.Gates;
 using Factory.Workspace;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -47,6 +48,7 @@ public sealed partial class AcceptanceRunner(
     StepWorkspaces stepWorkspaces,
     StepBroker broker,
     TaskRepository tasks,
+    HumanActionRepository steps,
     ProjectRepository projects,
     ProfileRepository profiles,
     AcceptanceReportRepository reports,
@@ -143,34 +145,67 @@ public sealed partial class AcceptanceRunner(
         // the scanners must see what will be pushed. They report after the test gates.
         var security = await scanners.RunAsync(workspace, baseCommit, profile.Acceptance.Security, cancellationToken);
 
-        await using var prepared = await environment.PrepareAsync(workspace, profile.Environment, services.ProjectName(task.Id), cancellationToken);
-        if (prepared.Status != PreparationStatus.Ready)
+        var runs = await steps.ListStepRunsAsync(task.Id, cancellationToken);
+        List<GateResult> results;
+        PreparedEnvironment preparation;
+        await using (var prepared = await environment.PrepareAsync(workspace, profile.Environment, services.ProjectName(task.Id), cancellationToken))
         {
-            return new AcceptanceReport(iteration, head, baseCommit, prepared, baseline, security);
-        }
-
-        // The route leaves the fix before acceptance; the task's fix count says this acceptance checks a fix.
-        var fix = task.FixCount > 0;
-        var failedIntegration = fix ? await PreviousIntegrationFailuresAsync(task.Id, stepRunId, cancellationToken) : null;
-        var tests = profile.Acceptance.Tests;
-        var results = (await gates.RunAsync(workspace, prepared, tests,
-            new GateRun(fix ? GatePurpose.Fix : GatePurpose.Acceptance, baseCommit, baseline, failedIntegration), cancellationToken)).ToList();
-
-        // A fix ran only some integration tests; before release they all run once (ADR-0011).
-        var integration = results.FindIndex(r => r.Kind == GateKind.Integration);
-        if (fix && integration >= 0 && results[integration].Status is GateStatus.Passed or GateStatus.Skipped
-            && tests.Integration.Enabled && results.All(r => r.Status != GateStatus.Failed))
-        {
-            var full = await gates.RunAsync(workspace, prepared, tests, new GateRun(GatePurpose.Release, baseCommit, baseline, Only: [GateKind.Integration]), cancellationToken);
-            if (full.Count == 1)
+            preparation = prepared;
+            if (prepared.Status != PreparationStatus.Ready)
             {
-                results[integration] = full[0];
+                return new AcceptanceReport(iteration, head, baseCommit, prepared, baseline, security);
+            }
+
+            // The route leaves the fix before acceptance; the task's fix count says this acceptance checks a fix.
+            var fix = task.FixCount > 0;
+            var failedIntegration = fix ? await PreviousIntegrationFailuresAsync(task.Id, stepRunId, cancellationToken) : null;
+            var tests = profile.Acceptance.Tests;
+            results = (await gates.RunAsync(workspace, prepared, tests,
+                new GateRun(fix ? GatePurpose.Fix : GatePurpose.Acceptance, baseCommit, baseline, failedIntegration), cancellationToken)).ToList();
+
+            // A fix ran only some integration tests; before release they all run once (ADR-0011).
+            var integration = results.FindIndex(r => r.Kind == GateKind.Integration);
+            if (fix && integration >= 0 && results[integration].Status is GateStatus.Passed or GateStatus.Skipped
+                && tests.Integration.Enabled && results.All(r => r.Status != GateStatus.Failed))
+            {
+                var full = await gates.RunAsync(workspace, prepared, tests, new GateRun(GatePurpose.Release, baseCommit, baseline, Only: [GateKind.Integration]), cancellationToken);
+                if (full.Count == 1)
+                {
+                    results[integration] = full[0];
+                }
             }
         }
 
+        // The tests and the checks themselves must be left alone (T-043): after the test gates, which list the tests.
+        // Only the current attempt's declarations: a restart resets the branch, and what an earlier attempt declared is gone with it.
+        var attemptStart = (await tasks.ListEventsAsync(task.Id, cancellationToken))
+            .Where(e => e.Kind == "resolve_stop" && e.DetailJson is not null)
+            .Select(e => JsonNode.Parse(e.DetailJson!)?["after_step_run"] is JsonValue value && value.TryGetValue<long>(out var id) ? id : 0)
+            .DefaultIfEmpty(0)
+            .Max();
+        var declared = RemovedTest.FromResults(runs
+            .Where(r => r.Id > attemptStart && r.Step == StepRef.Implement && r.Status == StepRunStatus.Succeeded && r.ResultJson is not null)
+            .Select(r => r.ResultJson!));
+        results.Add(await TestIntegrity.RunAsync(workspaces, workspace, baseCommit, baseline, results, declared, cancellationToken));
+
+        // A bug fix proves itself with a test that fails before it (T-043), on the base commit with the change's tests,
+        // after the task's own services are down. Only when the test gates passed: a failing change goes to a fix anyway.
+        if (IsBugfix(runs))
+        {
+            results.Add(results.Any(r => r.Kind is GateKind.Unit or GateKind.Integration or GateKind.Property && r.Status == GateStatus.Failed)
+                ? new GateResult(GateKind.Regression, GateStatus.Skipped, null, TimeSpan.Zero, "Not run: the test gates failed.", [], [], [], [])
+                : await baselines.ProveFixAsync(project, task.Id, profile, workspace, baseCommit, baseline, results, cancellationToken));
+        }
+
         results.AddRange(security);
-        return new AcceptanceReport(iteration, head, baseCommit, prepared, baseline, results);
+        return new AcceptanceReport(iteration, head, baseCommit, preparation, baseline, results);
     }
+
+    /// <summary>Whether the approved plan says the task fixes a bug (<c>bugfix</c>, T-043).</summary>
+    public static bool IsBugfix(IEnumerable<StepRun> runs) =>
+        runs.LastOrDefault(r => r.Step == StepRef.Planning && r.Status == StepRunStatus.Succeeded && r.ResultJson is not null) is { } plan
+        && JsonNode.Parse(plan.ResultJson!)?["bugfix"] is JsonValue flag && flag.TryGetValue<bool>(out var bugfix) && bugfix;
+
 
     /// <summary>The integration tests the previous acceptance run of the task reported failing.</summary>
     private async Task<IReadOnlyCollection<string>> PreviousIntegrationFailuresAsync(long taskId, long stepRunId, CancellationToken cancellationToken)
@@ -307,6 +342,8 @@ public static class AcceptanceServiceCollectionExtensions
         services.AddSingleton(worker ?? new AcceptanceWorkerOptions());
         services.AddSingleton<ProfileRepository>();
         services.AddSingleton<AcceptanceReportRepository>();
+        services.TryAddSingleton<HumanActionRepository>();
+
         services.AddSingleton<AcceptanceRunner>();
         services.AddHostedService<AcceptanceWorker>();
         return services;

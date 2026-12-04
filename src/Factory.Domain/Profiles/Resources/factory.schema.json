@@ -155,6 +155,14 @@
       "additionalProperties": false,
       "properties": {
         "max_fixes": { "description": "Fix attempts after failed acceptance, 0-5 (ADR-0008).", "type": "integer" },
+        "bugfix_proof": {
+          "description": "A bug fix's new or changed tests run on the base commit; one must fail (T-043).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "blocking": { "description": "Fail acceptance when none fails on the base commit; off: only reported.", "type": "boolean" }
+          }
+        },
         "tests": {
           "description": "Test gates; each can be turned off (ADR-0011).",
           "type": "object",
