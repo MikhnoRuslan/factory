@@ -771,7 +771,7 @@ export type LiveEvent =
 // ---------- readiness check (T-035) ----------
 
 export type ReadinessStatus = 'ok' | 'warning' | 'failed' | 'off'
-export type ReadinessGroup = 'profile' | 'access' | 'agents' | 'build' | 'gates' | 'security'
+export type ReadinessGroup = 'profile' | 'access' | 'agents' | 'build' | 'gates' | 'security' | 'notifications'
 
 /** A change of the profile that fixes an item: `value` written at `path` of the profile document (factory.yaml shape). */
 export interface ReadinessFix {
@@ -820,6 +820,50 @@ export interface VariableInput {
   secret: boolean
   forAgents: boolean
   previous?: string
+}
+
+/** Where a mail about a waiting task is (T-014). */
+export type NotificationStatus = 'pending' | 'sent' | 'failed' | 'skipped'
+
+/** Why a mail was not sent: e-mail is off, the human answered first, or nobody is on the list. */
+export type NotificationSkip = 'not_configured' | 'no_longer_waiting' | 'no_recipients'
+
+export interface NotificationRecipient {
+  address: string
+  updatedAt: number
+  updatedBy: string
+}
+
+/** A mail about a task of the project waiting for a human. The API leaves out empty fields. */
+export interface NotificationRecord {
+  id: string
+  taskId: TaskId
+  taskTitle: string
+  kind: WaitingKind
+  status: NotificationStatus
+  reason?: NotificationSkip | null
+  /** Send attempts made. */
+  attempts: number
+  recipients: string[]
+  /** The error of the last failed attempt. */
+  error?: string | null
+  createdAt: number
+  finishedAt?: number | null
+}
+
+/**
+ * Mail when a task of the project waits for a human (T-014). `enabled`: the factory has its Microsoft Graph settings
+ * and sends mail at all; `sender` is the mailbox it sends from. The project's own `recipients` get the mail; without
+ * them the factory's `fallback` list does. With `notifyTaskAuthor` the person who created a manual task gets it too.
+ */
+export interface ProjectNotifications {
+  enabled: boolean
+  sender?: string | null
+  recipients: NotificationRecipient[]
+  fallback: string[]
+  notifyTaskAuthor: boolean
+  /** The latest mails, newest first. */
+  recent: NotificationRecord[]
 }
 
 /** A project's latest readiness check; `stale` once the profile changed after it ran. The API leaves out empty fields. */
@@ -920,6 +964,11 @@ export interface FactoryApi {
   getProjectVariables(projectId: ProjectId): Promise<ProjectVariable[]>
   /** Replaces the project's variables with these and returns them as stored. */
   saveProjectVariables(projectId: ProjectId, variables: VariableInput[]): Promise<ProjectVariable[]>
+
+  /** Who gets the project's mail about waiting tasks, and the latest mails (T-014). */
+  getProjectNotifications(projectId: ProjectId): Promise<ProjectNotifications>
+  /** Replaces the project's recipients with these addresses. */
+  saveNotificationRecipients(projectId: ProjectId, recipients: string[]): Promise<ProjectNotifications>
 
   /** The latest readiness check of the project (T-035). */
   getProjectCheck(projectId: ProjectId): Promise<ProjectCheck>

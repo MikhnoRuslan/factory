@@ -521,6 +521,29 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal("variable_name_reserved", (await reserved.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("code").GetString());
     }
 
+    [Fact]
+    public async Task Notification_recipients_are_saved_and_a_bad_address_is_a_code()
+    {
+        var id = (await CreateProjectAsync()).GetProperty("id").GetString();
+        var path = $"/api/projects/{id}/notifications";
+
+        var empty = await GetJsonAsync(path);
+        Assert.False(empty.GetProperty("enabled").GetBoolean());
+        Assert.Equal(0, empty.GetProperty("recipients").GetArrayLength());
+
+        var saved = await _client.PutAsJsonAsync(path, new { recipients = new List<string> { "lead@acme.example", " LEAD@acme.example ", "qa@acme.example" } }, Ct);
+        Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync(Ct));
+        var listed = (await GetJsonAsync(path)).GetProperty("recipients").EnumerateArray().Select(r => r.GetProperty("address").GetString());
+        Assert.Equal(["lead@acme.example", "qa@acme.example"], listed);
+
+        var invalid = await _client.PutAsJsonAsync(path, new { recipients = new List<string> { "Lead <lead@acme.example>" } }, Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        var problem = await invalid.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.Equal("recipient_invalid", problem.GetProperty("code").GetString());
+        var missing = await _client.PutAsJsonAsync(path, new { }, Ct);
+        Assert.Equal("recipients_invalid", (await missing.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("code").GetString());
+    }
+
     private async Task<string> CommitRoundAsync(TaskWorkspace workspace, int round)
     {
         var git = Service<WorkspaceManager>();

@@ -60,6 +60,9 @@ export type ApiErrorCode =
   | 'variable_duplicate'
   | 'variable_value_invalid'
   | 'variable_value_missing'
+  | 'recipients_invalid'
+  | 'recipients_too_many'
+  | 'recipient_invalid'
 
 
 export type ErrorParams = Record<string, string | number>

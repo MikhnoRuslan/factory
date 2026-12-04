@@ -167,6 +167,6 @@ public sealed class NotificationSenderTests(PostgresFixture postgres) : IAsyncLi
 
         Assert.Equal([(ReadinessStatus.Off, "mail_not_configured")], off.Select(i => (i.Status, i.Code)));
         Assert.Equal([(ReadinessStatus.Ok, "mail_can_send"), (ReadinessStatus.Warning, "recipients_none")], on.Select(i => (i.Status, i.Code)));
-        Assert.Equal([(ReadinessStatus.Failed, "mail_cannot_send"), (ReadinessStatus.Ok, "recipients_project")], refused.Select(i => (i.Status, i.Code)));
+        Assert.Equal([(ReadinessStatus.Warning, "mail_send_not_in_token"), (ReadinessStatus.Ok, "recipients_project")], refused.Select(i => (i.Status, i.Code)));
     }
 }

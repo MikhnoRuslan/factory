@@ -32,6 +32,7 @@ export const readiness: Messages<typeof en> = {
     build: 'Сборка и сервисы',
     gates: 'Тестовые гейты',
     security: 'Безопасность',
+    notifications: 'Уведомления',
   },
   status: { ok: 'пройдено', warning: 'предупреждение', failed: 'ошибка', off: 'выключено' },
   keys: {
@@ -70,6 +71,8 @@ export const readiness: Messages<typeof en> = {
     lint_editorconfig: '.editorconfig',
     tests_projects: 'Тестовые проекты',
     check: 'Проверка',
+    notifications_email: 'Почта',
+    notifications_recipients: 'Получатели',
   },
   codes: {
     off: 'Выключено в профиле',
@@ -123,6 +126,14 @@ export const readiness: Messages<typeof en> = {
     paths_match: 'Каждый запрещённый путь совпадает с файлом ({{count}})',
     paths_match_nothing: 'Не совпадают ни с одним файлом: {{paths}}',
     check_crashed: 'Проверка упала: {{error}}',
+    mail_not_configured: 'Почта выключена: у фабрики нет настроек Microsoft Graph (Factory:Notifications:Graph)',
+    mail_can_send: 'Фабрика может отправлять письма от {{sender}}',
+    mail_send_not_in_token: 'В токене нет роли Mail.Send: письма от {{sender}} уйдут, только если её выдаёт Exchange (RBAC for Applications)',
+    mail_access_unknown: 'Entra ID выдал токен, но по нему не видно, можно ли отправлять письма от {{sender}}',
+    mail_failed: 'Entra ID не выдал токен для отправки писем от {{sender}}',
+    recipients_project: 'В списке проекта: {{count}}',
+    recipients_fallback: 'В проекте никого нет: письма получит список фабрики ({{count}})',
+    recipients_none: 'Письма никто не получит: добавьте получателей в разделе «Уведомления» настроек проекта',
   },
   banner: {
     failed: 'Проверка готовности нашла то, что не будет работать: задачи могут упасть или впустую потратить лимиты.',

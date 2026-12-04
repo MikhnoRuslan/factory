@@ -13,6 +13,7 @@ import { StepsByStage } from './settings/StepsByStage'
 import { MemorySettingsCard } from './settings/MemorySettingsCard'
 import { ProjectFilesTab } from './settings/ProjectFilesTab'
 import { VariablesTab } from './settings/VariablesTab'
+import { NotificationsCard } from './settings/NotificationsCard'
 import { currentSearchParams } from '../hooks/usePagination'
 
 const TABS = ['profile', 'files', 'variables'] as const
@@ -162,6 +163,8 @@ export function ProjectSettingsPage() {
             </div>
           </div>
           <MemorySettingsCard projectId={id} settings={current.memory} budgetError={errorFor('memory.budgetTokens')} update={update} />
+          {/* Keyed: a draft of one project's recipients never reaches another's save. */}
+          <NotificationsCard key={id} projectId={id} />
         </div>
       </div>}
 

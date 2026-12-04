@@ -1,7 +1,7 @@
 import type { ProjectCheck, ReadinessGroup, ReadinessItem } from '../api/types'
 
 /** The order of the groups on the check list. */
-export const READINESS_GROUPS: readonly ReadinessGroup[] = ['profile', 'access', 'agents', 'build', 'gates', 'security']
+export const READINESS_GROUPS: readonly ReadinessGroup[] = ['profile', 'access', 'agents', 'build', 'gates', 'security', 'notifications']
 
 /** The worst status of the items, what is off aside: what the screen warns with. */
 export function readinessVerdict(items: readonly ReadinessItem[]): 'ok' | 'warning' | 'failed' {

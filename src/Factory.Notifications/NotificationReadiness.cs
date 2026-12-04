@@ -30,7 +30,8 @@ public sealed class NotificationReadiness(IMailSender mail, NotificationReposito
             email = (await mail.CheckAsync(cancellationToken)).CanSend switch
             {
                 true => new ReadinessItem(ReadinessGroup.Notifications, "notifications.email", ReadinessStatus.Ok, "mail_can_send", sender),
-                false => new ReadinessItem(ReadinessGroup.Notifications, "notifications.email", ReadinessStatus.Failed, "mail_cannot_send", sender),
+                // Exchange's RBAC for Applications grants Mail.Send outside the token: only a warning.
+                false => new ReadinessItem(ReadinessGroup.Notifications, "notifications.email", ReadinessStatus.Warning, "mail_send_not_in_token", sender),
                 null => new ReadinessItem(ReadinessGroup.Notifications, "notifications.email", ReadinessStatus.Warning, "mail_access_unknown", sender),
             };
         }

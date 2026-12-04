@@ -185,6 +185,9 @@ export const common: Messages<typeof en> = {
     variable_duplicate: '{{name}} задана дважды (регистр в именах не различается)',
     variable_value_invalid: 'Значение {{name}} слишком длинное или содержит нулевой символ',
     variable_value_missing: 'Введите значение {{name}}: секрет не показывается, а чтобы сделать его видимым, нужно ввести значение заново',
+    recipients_invalid: 'Получатели пришли не списком адресов',
+    recipients_too_many: 'В проекте может быть не больше 50 получателей',
+    recipient_invalid: '«{{address}}» — не адрес почты: нужен простой адрес вида name@company.example',
 
   },
   validation: {

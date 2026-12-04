@@ -5,7 +5,7 @@ import type { Profile, ReadinessItem } from '../types'
  * the mock words its outcome from the profile, so turning a step off turns its item off. `orders-api` has no unit
  * command until its fix is applied, and `billing-service` misses the intake label.
  */
-export function readinessItems(profile: Profile, fixed: ReadonlySet<string>): ReadinessItem[] {
+export function readinessItems(profile: Profile, fixed: ReadonlySet<string>, recipients = 0): ReadinessItem[] {
   const id = profile.projectId
   const step = (kind: string) => profile.steps.find((s) => s.kind === kind)
   const codex = profile.steps.some((s) => s.enabled && !!s.model?.startsWith('gpt-'))
@@ -51,6 +51,11 @@ export function readinessItems(profile: Profile, fixed: ReadonlySet<string>): Re
     { group: 'security', key: 'gate.secrets', status: 'ok', code: 'image_found', params: { image: 'zricethezav/gitleaks' } },
     { group: 'security', key: 'gate.sca', status: 'warning', code: 'image_missing', params: { image: 'ghcr.io/google/osv-scanner' } },
     { group: 'security', key: 'gate.policies', status: 'ok', code: 'paths_match', params: { count: '2' } },
+    // The mock sends mail (T-014); a project without recipients is warned about.
+    { group: 'notifications', key: 'notifications.email', status: 'ok', code: 'mail_can_send', params: { sender: 'factory@acme.example' } },
+    recipients > 0
+      ? { group: 'notifications', key: 'notifications.recipients', status: 'ok', code: 'recipients_project', params: { count: String(recipients) } }
+      : { group: 'notifications', key: 'notifications.recipients', status: 'warning', code: 'recipients_none' },
   )
   return items
 }

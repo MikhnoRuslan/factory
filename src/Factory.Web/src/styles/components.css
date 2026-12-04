@@ -466,3 +466,9 @@ fieldset.release-grid:disabled { opacity: .55; }
 .readiness-text { min-width: 0; overflow-wrap: anywhere; }
 .readiness-actions { display: flex; gap: 6px; }
 .readiness-output { margin: 2px 0 6px 26px; padding: 8px; background: var(--surface-2); border-radius: 6px; font-size: 12px; max-height: 240px; overflow: auto; white-space: pre-wrap; }
+
+/* E-mail notifications card (T-014) */
+.notification-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.notification-row { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.notification-row .faint, .notification-row .field-error { overflow-wrap: anywhere; }
+.notification-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
