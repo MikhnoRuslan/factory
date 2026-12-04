@@ -53,6 +53,12 @@ public static class ProfileErrorCodes
     public const string BranchTemplateInvalid = "branch_template_invalid";
     public const string LabelInvalid = "label_invalid";
     public const string LabelDuplicate = "label_duplicate";
+
+    /// <summary>
+    /// A blank forbidden path from the settings screen: the schema's <c>empty</c> as the screen words it. Blank and
+    /// repeated paths are not a rule of the loader, so stored profiles that have them still load (they match nothing).
+    /// </summary>
+    public const string ForbiddenPathEmpty = "forbidden_path_empty";
     public const string NameRequired = "name_required";
     public const string NameFormat = "name_format";
     public const string NameUnique = "name_unique";

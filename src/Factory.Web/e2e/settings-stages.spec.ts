@@ -92,6 +92,44 @@ test('acceptance shows the gates of the diagram: tests can be disabled, security
   await expect(security.getByLabel('Model: Security review')).toHaveValue('gpt-6.2-sol')
 })
 
+test('security gates explain themselves and show their last check (T-039)', async ({ page }) => {
+  await page.goto('/projects/orders-api/settings')
+  const security = stage(page, 'Acceptance').getByRole('group', { name: '2 · Security' })
+  const sast = security.getByRole('group', { name: 'SAST', exact: true })
+  await expect(sast).toContainText('Semgrep: vulnerable code patterns')
+  await expect(sast).toContainText('High-severity findings on lines the task added')
+  await expect(sast.locator('.gate-check.ok')).toContainText('semgrep/semgrep is pulled')
+  await expect(security.getByRole('group', { name: 'Dependency scan (SCA)' }).locator('.gate-check.warning')).toBeVisible()
+  await expect(security.getByRole('group', { name: 'Security review' })).toContainText('not part of the readiness check')
+})
+
+test('forbidden paths are edited in the policies gate; none at all is warned about', async ({ page }) => {
+  await page.goto('/projects/docs-portal/settings')
+  const policies = stage(page, 'Acceptance').getByRole('group', { name: 'Project policies' })
+  const save = page.getByRole('button', { name: 'Save' })
+  const warning = policies.getByText(/No forbidden paths: the policies gate guards no path/)
+  await expect(warning).toBeVisible()
+  await expect(policies).toContainText('No forbidden paths in the profile')
+
+  await policies.getByRole('button', { name: 'Add path' }).click()
+  const first = policies.getByLabel('Forbidden path 1')
+  await expect(first).toBeFocused()
+  await expect(policies.getByText('enter a path or remove the line')).toBeVisible()
+  await expect(save).toBeDisabled()
+  await first.fill('infra/prod/**')
+  await policies.getByRole('button', { name: 'Add path' }).click()
+  await policies.getByLabel('Forbidden path 2').fill('infra/prod/**')
+  await expect(policies.getByText('“infra/prod/**” is already in the list')).toBeVisible()
+  await policies.getByRole('button', { name: 'Remove forbidden path 2' }).click()
+  await expect(policies.getByRole('button', { name: 'Add path' })).toBeFocused()
+  await expect(warning).toHaveCount(0)
+  await expect(policies).toContainText('1 forbidden path')
+
+  await save.click()
+  await expect(page.getByText('Profile saved')).toBeVisible()
+  await expect(policies.getByLabel('Forbidden path 1')).toHaveValue('infra/prod/**')
+})
+
 test('release holds the merge policy and reviewers', async ({ page }) => {
   await page.goto('/projects/docs-portal/settings')
   const release = stage(page, 'Release')

@@ -56,7 +56,10 @@ export function readinessItems(profile: Profile, fixed: ReadonlySet<string>, rec
           group: 'security', key: 'gate.sca.dotnet', status: 'warning', code: 'sca_dotnet_vulnerable', params: { count: '1', high: '0', projects: '6', seconds: '9' },
           output: 'medium Acme.Text.Encoding 4.0.1 (transitive) https://github.com/advisories/GHSA-0000-0000-0000',
         },
-    { group: 'security', key: 'gate.policies', status: 'ok', code: 'paths_match', params: { count: '2' } },
+    // As the real check: no forbidden paths passes; the mock takes every path as matching a file.
+    (profile.forbiddenPaths ?? []).length === 0
+      ? { group: 'security', key: 'gate.policies', status: 'ok', code: 'paths_none' }
+      : { group: 'security', key: 'gate.policies', status: 'ok', code: 'paths_match', params: { count: String(profile.forbiddenPaths!.length) } },
     // The mock sends mail (T-014); a project without recipients is warned about.
     { group: 'notifications', key: 'notifications.email', status: 'ok', code: 'mail_can_send', params: { sender: 'factory@acme.example' } },
     recipients > 0

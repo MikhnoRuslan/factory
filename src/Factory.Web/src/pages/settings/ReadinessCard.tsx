@@ -2,34 +2,15 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation } from 'react-router-dom'
 import { useApi, useQuery } from '../../api/context'
-import type { ProjectCheck, ReadinessItem, ReadinessStatus } from '../../api/types'
+import type { ProjectCheck, ReadinessItem } from '../../api/types'
 import { useToast } from '../../components/toast-context'
 import { Hint } from '../../components/Tooltip'
 import { ErrorBox, Loading } from '../../components/ui'
-import { checkGroups, splitKey } from '../../domain/readiness'
+import { checkGroups } from '../../domain/readiness'
 import { formatAgoPhrase } from '../../domain/format'
 import { useNow } from '../../hooks/useNow'
 import i18n, { errorText } from '../../i18n'
-import { readiness as enReadiness } from '../../i18n/locales/en/readiness'
-
-type KeyLabel = keyof typeof enReadiness.keys
-type Code = keyof typeof enReadiness.codes
-
-const MARK: Record<ReadinessStatus, string> = { ok: '✓', warning: '⚠', failed: '✗', off: '–' }
-
-/** What was checked: `gate.unit` → "Unit"; an unknown key is shown as it is. */
-function itemLabel(key: string): { label: string; subject?: string } {
-  const { kind, subject } = splitKey(key)
-  const name = kind.replaceAll('.', '_')
-  return { label: name in enReadiness.keys ? i18n.t(`readiness.keys.${name as KeyLabel}`) : kind, subject }
-}
-
-/** How it came out, worded from the code and its parameters; an unknown code is shown as it is. */
-function itemText(item: ReadinessItem): string {
-  // The parameters differ per code: the typed overloads cannot follow a key picked at run time.
-  const translate = i18n.t as unknown as (key: string, params: Record<string, string>) => string
-  return item.code in enReadiness.codes ? translate(`readiness.codes.${item.code as Code}`, { ...item.params }) : item.code
-}
+import { READINESS_MARK, readinessLabel, readinessText } from './readinessText'
 
 /**
  * The readiness check on the settings screen (T-035): what the factory needs for this project, item by item, with the
@@ -139,12 +120,12 @@ function GroupState({ state }: { state: ReturnType<typeof checkGroups>[number]['
 function Row({ item, busy, onFix }: { item: ReadinessItem; busy: boolean; onFix: () => void }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const { label, subject } = itemLabel(item.key)
-  const text = item.status === 'off' ? t('readiness.status.off') : itemText(item)
+  const { label, subject } = readinessLabel(item.key)
+  const text = readinessText(item)
   return (
     <>
       <div className={`readiness-row ${item.status}`}>
-        <span className="readiness-mark" aria-label={t(`readiness.status.${item.status}`)}>{MARK[item.status]}</span>
+        <span className="readiness-mark" aria-label={t(`readiness.status.${item.status}`)}>{READINESS_MARK[item.status]}</span>
         <span className="readiness-name">
           {label}
           {/* A command the text already names (restore, build) is not repeated next to the label. */}

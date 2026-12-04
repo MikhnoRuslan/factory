@@ -37,6 +37,15 @@ export function validateProfile(profile: Profile): ProfileValidationError[] {
   })
   const branchError = branchTemplateError(profile.release.branch ?? DEFAULT_BRANCH_TEMPLATE)
   if (branchError) errors.push({ path: 'release.branch', code: branchError, params: { template: profile.release.branch ?? '' } })
+  // As the gate reads them: trimmed; a blank line matches nothing and a repeated one is a slip. The API refuses only a
+  // blank one (the schema), so a stored profile that has either still loads and can be fixed here.
+  const forbidden = new Set<string>()
+  for (const [i, raw] of (profile.forbiddenPaths ?? []).entries()) {
+    const path = raw.trim()
+    if (!path) errors.push({ path: `forbiddenPaths[${i}]`, code: 'forbidden_path_empty' })
+    else if (forbidden.has(path)) errors.push({ path: `forbiddenPaths[${i}]`, code: 'forbidden_path_duplicate', params: { path } })
+    forbidden.add(path)
+  }
   const names = new Set<string>()
   profile.customSteps.forEach((c: CustomStep, i) => {
     const at = `customSteps[${i}]`

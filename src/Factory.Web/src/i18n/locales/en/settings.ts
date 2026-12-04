@@ -56,7 +56,7 @@ export const settings = {
   },
   gates: {
     tests: { title: '1 · Tests', hint: 'can be disabled in the profile' },
-    security: { title: '2 · Security', hint: 'mandatory' },
+    security: { title: '2 · Security', hint: 'mandatory · only what the task brings in blocks' },
     verdict: {
       title: '3 · Verdict',
       failed: 'Failed: fix from the report, up to {{fixes}} times',
@@ -99,6 +99,47 @@ export const settings = {
       policies: 'Project policies',
       integrity: 'Test integrity',
       regression: 'Bug reproduced by a test',
+    },
+    // What a gate looks for and when it blocks, keyed by gate id; a gate without its own text gets `fallback`.
+    checks: {
+      sast: 'Semgrep: vulnerable code patterns (injection, unsafe deserialization, weak crypto) in the changed files.',
+      sca: 'In a .NET repository, dotnet list package --vulnerable after restore, transitive packages included; OSV-Scanner for the lock files and manifests of other ecosystems the task changed.',
+      secrets: 'gitleaks: keys, tokens and passwords in the changed files.',
+      security_review: 'An agent reviews the diff for security problems, as its own step right after acceptance.',
+      policies: 'The forbidden paths below; with allowed licenses in the profile, the licenses of the packages in changed dependency files too.',
+    },
+    blocks: {
+      sast: 'High-severity findings on lines the task added; findings on other lines of the changed files are only counted.',
+      sca: 'High and critical vulnerabilities the base commit does not have, only when the task changed a dependency file (for .NET: a project file, Directory.Packages.props, packages.lock.json, nuget.config); one published since the base is only reported. A changed dependency file the scanner cannot read blocks too.',
+      secrets: 'Secrets on lines the task added; ones already in the changed files are listed as known.',
+      security_review: 'Findings the change introduced, of high or critical severity (block_on in the profile changes the levels).',
+      policies: 'Any change under a forbidden path, and a package license the profile does not allow unless the base commit already had it.',
+    },
+    fallback: {
+      checks: 'What the gate looks for is in its report on the task page.',
+      blocks: 'Blocks on what its report marks as blocking.',
+    },
+    checksLabel: 'Looks for',
+    blocksLabel: 'Blocks',
+    lastCheck: {
+      label: 'Last check',
+      none: 'not checked yet: run the readiness check above',
+      running: 'the readiness check is running',
+      failed: 'the readiness check could not run',
+      absent: 'not part of the readiness check',
+      ago: 'checked {{ago}}',
+      stale: 'the profile changed since',
+    },
+    forbidden: {
+      title: 'Forbidden paths',
+      hint: 'Read like .gitignore lines: * within a folder, ** across folders, a trailing / for a whole folder, a leading / from the root only.',
+      label: 'Forbidden path {{n}}',
+      placeholder: 'infra/prod/**',
+      add: 'Add path',
+      remove: 'Remove forbidden path {{n}}',
+      empty: 'No forbidden paths: the policies gate guards no path, so the factory may change any file. Add what the factory must never change, such as production infrastructure, CI workflows or applied migrations.',
+      count_one: '{{count}} forbidden path',
+      count_other: '{{count}} forbidden paths',
     },
   },
   release: {

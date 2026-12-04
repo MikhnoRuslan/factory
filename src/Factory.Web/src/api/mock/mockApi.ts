@@ -493,6 +493,8 @@ export class MockFactoryApi implements FactoryApi {
     if (!current) return [{ path: 'projectId', code: 'project_unknown' }]
     // Skills are not editable: the factory's ship with it, the project's come from the repository (ADR-0014).
     const saved = clone(profile)
+    // Like the API: left out, the forbidden paths stay; sent, they are stored trimmed.
+    saved.forbiddenPaths = profile.forbiddenPaths?.map((p) => p.trim()) ?? current.forbiddenPaths
     for (const step of saved.steps) step.skills = current.steps.find((s) => s.kind === step.kind)?.skills
     this.bindCustomSteps(profile.projectId, current.customSteps, saved.customSteps)
     // The bindings live in `skillBindings`, as the real profile keeps them in `skills[]`; the screen's copy is derived.
@@ -1722,7 +1724,7 @@ acceptance:
   tests:
 ${p.gates.filter((g) => g.group === 'tests').map((g) => `    ${g.kind}: { enabled: ${g.enabled}${g.kind === 'mutation' ? `, min_score: ${p.thresholds.mutation}` : ''}${g.kind === 'coverage' ? `, min_new_lines: ${p.thresholds.coverage}` : ''} }`).join('\n')}
   security:
-${p.gates.filter((g) => g.group === 'security').map((g) => `    ${g.kind}: { enabled: ${g.enabled}${g.model ? `, model: ${q(g.model)}` : ''} }`).join('\n')}
+${p.gates.filter((g) => g.group === 'security').map((g) => `    ${g.kind}: { enabled: ${g.enabled}${g.model ? `, model: ${q(g.model)}` : ''}${g.kind === 'policies' ? `, forbidden_paths: [${(p.forbiddenPaths ?? []).map(q).join(', ')}]` : ''} }`).join('\n')}
 memory:
   budget_tokens: ${p.memory.budgetTokens}
   lint: ${p.memory.lint}

@@ -210,6 +210,8 @@ export const common: Messages<typeof en> = {
     branch_template_invalid: '«{{template}}» не даёт допустимого имени ветки',
     label_invalid: '«{{label}}»: одна метка до 50 символов, без пробелов и запятых',
     label_duplicate: '«{{label}}» уже занята другой меткой',
+    forbidden_path_empty: 'укажите путь или удалите строку',
+    forbidden_path_duplicate: '«{{path}}» уже есть в списке',
     name_required: 'имя обязательно',
     name_format: 'только строчные латинские буквы, цифры и дефис',
     name_unique: 'имя должно быть уникальным',
