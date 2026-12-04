@@ -89,6 +89,36 @@ public sealed class ProfileViewsTests
         Assert.Equal("steps[3].enabled", ProfileViews.ToDto(new ProfileError("steps.implement.enabled", "fundamental_step")).Path);
         Assert.Equal("gates[7].enabled", ProfileViews.ToDto(new ProfileError("acceptance.security.sast.enabled", "gate_mandatory")).Path);
         Assert.Equal("customSteps[1].after", ProfileViews.ToDto(new ProfileError("custom_steps[1].after", "after_outside_stage")).Path);
+        Assert.Equal(
+            ("forbiddenPaths[2]", ProfileErrorCodes.ForbiddenPathEmpty),
+            ProfileViews.ToDto(new ProfileError("acceptance.security.policies.forbidden_paths[2]", ProfileErrorCodes.Empty)) is var e ? (e.Path, e.Code) : default);
+    }
+
+    [Fact]
+    public void Forbidden_paths_are_shown_saved_trimmed_and_checked()
+    {
+        var loaded = ProfileLoader.FromYaml("""
+            version: 2
+            acceptance:
+              security:
+                policies: { forbidden_paths: ["infra/prod/**"], allowed_licenses: [MIT] }
+            """);
+        Assert.True(loaded.IsValid, string.Join("; ", loaded.Errors));
+        var dto = ProfileViews.ToDto(1, 1, loaded.Profile!, null);
+        Assert.Equal(["infra/prod/**"], dto.ForbiddenPaths);
+
+        var saved = ProfileLoader.FromJson(ProfileViews.Apply(loaded.Document!, dto with { ForbiddenPaths = [" .github/workflows/ ", "/secrets.json"] }).ToJsonString());
+        Assert.True(saved.IsValid, string.Join("; ", saved.Errors));
+        Assert.Equal([".github/workflows/", "/secrets.json"], saved.Profile!.Acceptance.Security.Policies.ForbiddenPaths);
+        Assert.Equal(["MIT"], saved.Profile.Acceptance.Security.Policies.AllowedLicenses);
+
+        // Left out, the paths stay as they are.
+        var kept = ProfileLoader.FromJson(ProfileViews.Apply(loaded.Document!, dto with { ForbiddenPaths = null }).ToJsonString());
+        Assert.Equal(["infra/prod/**"], kept.Profile!.Acceptance.Security.Policies.ForbiddenPaths);
+
+        // A blank line is trimmed to an empty one, which the schema refuses at the line's index.
+        var blank = ProfileLoader.FromJson(ProfileViews.Apply(loaded.Document!, dto with { ForbiddenPaths = ["infra/**", "  "] }).ToJsonString());
+        Assert.Equal([("forbiddenPaths[1]", ProfileErrorCodes.ForbiddenPathEmpty)], blank.Errors.Select(ProfileViews.ToDto).Select(x => (x.Path, x.Code)));
     }
 
     [Fact]

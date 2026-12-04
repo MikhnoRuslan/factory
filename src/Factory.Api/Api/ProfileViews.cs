@@ -44,11 +44,14 @@ public sealed record MemorySettingsDto(int BudgetTokens, string Lint);
 
 public sealed record RepoChangeDto(long DetectedAt, string Diff);
 
-/// <summary>The settings screen's profile. <c>SkillOptions</c> is read-only: the skills a custom step can be bound to.</summary>
+/// <summary>
+/// The settings screen's profile. <c>SkillOptions</c> is read-only: the skills a custom step can be bound to.
+/// <c>ForbiddenPaths</c> are the policies gate's <c>forbidden_paths</c> (T-039); null on a save leaves them as they are.
+/// </summary>
 public sealed record ProfileDto(
     string ProjectId, int Version, IReadOnlyList<StepSettingDto> Steps, IReadOnlyList<CustomStepDto> CustomSteps, ThresholdsDto Thresholds,
     IReadOnlyList<GateSettingDto> Gates, ReleaseDto Release, int MaxParallel, MemorySettingsDto Memory, RepoChangeDto? RepoChange = null,
-    IReadOnlyList<SkillOptionDto>? SkillOptions = null);
+    IReadOnlyList<SkillOptionDto>? SkillOptions = null, IReadOnlyList<string>? ForbiddenPaths = null);
 
 public static class ProfileViews
 {
@@ -104,7 +107,8 @@ public static class ProfileViews
             profile.Tasks.MaxParallel,
             new MemorySettingsDto(profile.Memory.BudgetTokens, Snake(profile.Memory.Lint)),
             change is { CanImport: true } ? new RepoChangeDto(change.DetectedAt.ToUnixTimeMilliseconds(), change.Diff ?? "") : null,
-            skillOptions);
+            skillOptions,
+            security.Policies.ForbiddenPaths);
     }
 
     /// <summary>
@@ -237,6 +241,13 @@ public static class ProfileViews
             {
                 node["model"] = gate.Model;
             }
+        }
+
+        if (edited.ForbiddenPaths is { } forbidden)
+        {
+            // Trimmed as the gate reads them; a blank one stays so the loader reports it at its index.
+            Child(Child(acceptance, "security"), "policies")["forbidden_paths"] =
+                new JsonArray([.. forbidden.Select(p => (JsonNode)(p ?? "").Trim())]);
         }
 
         Child(Child(acceptance, "tests"), "mutation")["min_score"] = edited.Thresholds.Mutation;
@@ -403,6 +414,14 @@ public static class ProfileViews
     /// <summary>A loader error with the settings screen's path (<c>steps[3].enabled</c>, <c>thresholds.maxRounds</c>).</summary>
     public static ValidationErrorDto ToDto(ProfileError error)
     {
+        const string forbidden = "acceptance.security.policies.forbidden_paths";
+        if (error.Path.StartsWith(forbidden, StringComparison.Ordinal))
+        {
+            // The schema reports an empty line as `empty`; the screen words it as the rule does a blank one.
+            var code = error.Code == ProfileErrorCodes.Empty ? ProfileErrorCodes.ForbiddenPathEmpty : error.Code;
+            return new ValidationErrorDto("forbiddenPaths" + error.Path[forbidden.Length..], code, error.Params);
+        }
+
         var path = error.Path switch
         {
             "steps.critic.max_rounds" => "thresholds.maxRounds",

@@ -190,6 +190,8 @@ export const common = {
     branch_template_invalid: '“{{template}}” does not give a valid branch name',
     label_invalid: '“{{label}}”: one label of up to 50 characters, without spaces or commas',
     label_duplicate: '“{{label}}” is already used for another label',
+    forbidden_path_empty: 'enter a path or remove the line',
+    forbidden_path_duplicate: '“{{path}}” is already in the list',
     name_required: 'a name is required',
     name_format: 'lowercase Latin letters, digits and hyphens only',
     name_unique: 'the name must be unique',

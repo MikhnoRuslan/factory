@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import type { Profile } from '../types'
 import { MockFactoryApi, toYaml } from './mockApi'
+import { readinessItems } from './readinessSeed'
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
 /** Lets a chain of zero-delay timers run out: an eval run goes case by case. */
@@ -148,6 +150,33 @@ describe('MockFactoryApi: profile validation', () => {
     p.thresholds.coverage = -1
     expect((await a.saveProfile(p)).length).toBeGreaterThan(0)
     expect((await a.getProfile('docs-portal')).thresholds.coverage).toBe(85)
+  })
+
+  it('forbidden paths are checked, saved trimmed and kept when left out (T-039)', async () => {
+    const a = api()
+    const p = await a.getProfile('orders-api')
+    expect(p.forbiddenPaths).toEqual(['infra/prod/**', '.github/workflows/'])
+    p.forbiddenPaths = ['infra/**', ' ', 'infra/** ']
+    expect(a.validateProfile(p)).toEqual([
+      { path: 'forbiddenPaths[1]', code: 'forbidden_path_empty' },
+      { path: 'forbiddenPaths[2]', code: 'forbidden_path_duplicate', params: { path: 'infra/**' } },
+    ])
+    expect((await a.saveProfile(p)).length).toBe(2)
+    p.forbiddenPaths = [' db/migrations/ ']
+    expect(await a.saveProfile(p)).toEqual([])
+    expect((await a.getProfile('orders-api')).forbiddenPaths).toEqual(['db/migrations/'])
+    expect(await a.exportProfileYaml('orders-api')).toContain('policies: { enabled: true, forbidden_paths: ["db/migrations/"] }')
+    const left = await a.getProfile('orders-api')
+    delete left.forbiddenPaths
+    expect(await a.saveProfile(left)).toEqual([])
+    expect((await a.getProfile('orders-api')).forbiddenPaths).toEqual(['db/migrations/'])
+  })
+
+  it('the readiness check words the policies gate from the forbidden paths', async () => {
+    const a = api()
+    const policies = (p: Profile) => readinessItems(p, new Set()).find((i) => i.key === 'gate.policies')
+    expect(policies(await a.getProfile('docs-portal'))).toMatchObject({ status: 'ok', code: 'paths_none' })
+    expect(policies(await a.getProfile('orders-api'))).toMatchObject({ code: 'paths_match', params: { count: '2' } })
   })
 
   it('exports YAML with thresholds and custom steps', async () => {

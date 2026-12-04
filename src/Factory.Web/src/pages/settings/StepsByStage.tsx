@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { useApi } from '../../api/context'
+import { useApi, useQuery } from '../../api/context'
 import type { CustomStep, GateSetting, Profile, SkillOption, Stage, StepKind } from '../../api/types'
 import { useToast } from '../../components/toast-context'
 import { ExecutorChip, Switch } from '../../components/ui'
@@ -9,7 +9,10 @@ import { anchorsOf, STAGES, stageRows } from '../../domain/profile'
 import { stepDescription, stepName } from '../../domain/task'
 import { Hint, TipRow } from '../../components/Tooltip'
 import { DEFAULT_BRANCH_TEMPLATE } from '../../domain/branch'
+import { useNow } from '../../hooks/useNow'
 import i18n, { validationText } from '../../i18n'
+import { GateDetails } from './GateDetails'
+import { gateText } from './gateText'
 
 const MODELS = ['fable-5.2', 'opus-5.5', 'sonnet-5.5', 'haiku-5.5', 'gpt-6.2-sol', 'gpt-6.2-astra']
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const
@@ -436,9 +439,19 @@ function AddStepForm({ profile, onAdd, onCancel }: { profile: Profile; onAdd: (s
   )
 }
 
-/** Acceptance gates: test gates can be switched off, security gates are mandatory; thresholds sit next to their gate. */
+/**
+ * Acceptance gates: test gates can be switched off, security gates are mandatory; thresholds sit next to their gate.
+ * A security gate says what it looks for, when it blocks and how the latest readiness check found it (T-039).
+ */
 function AcceptanceGates({ profile, errorFor, update }: { profile: Profile; errorFor: ErrorFor; update: Update }) {
   const { t } = useTranslation()
+  const checkQ = useQuery((a) => a.getProjectCheck(profile.projectId), [profile.projectId])
+  const check = checkQ.data?.projectId === profile.projectId ? checkQ.data : undefined
+  const now = useNow(30_000)
+  const details: Details = {
+    check, now, forbiddenPaths: profile.forbiddenPaths ?? [], errorFor,
+    onPathsChange: (fn) => update((p) => { const list = [...(p.forbiddenPaths ?? [])]; fn(list); p.forbiddenPaths = list }),
+  }
   return (
     <div className="gates">
       <div className="gates-note">{t('settings.gates.evidence')}</div>
@@ -449,7 +462,8 @@ function AcceptanceGates({ profile, errorFor, update }: { profile: Profile; erro
             <span className="faint">{t(`settings.gates.${group}.hint`)}</span>
           </div>
           {profile.gates.map((gate, index) => gate.group === group && (
-            <GateRow key={gate.kind} gate={gate} index={index} profile={profile} errorFor={errorFor} update={update} />
+            <GateRow key={gate.kind} gate={gate} index={index} profile={profile} errorFor={errorFor} update={update}
+              details={group === 'security' ? details : undefined} />
           ))}
         </div>
       ))}
@@ -465,13 +479,18 @@ function AcceptanceGates({ profile, errorFor, update }: { profile: Profile; erro
   )
 }
 
-function GateRow({ gate, index, profile, errorFor, update }: { gate: GateSetting; index: number; profile: Profile; errorFor: ErrorFor; update: Update }) {
+/** What a gate row shows under itself: the readiness check and the forbidden paths of the profile. */
+type Details = Omit<Parameters<typeof GateDetails>[0], 'gate'>
+
+function GateRow({ gate, index, profile, errorFor, update, details }: {
+  gate: GateSetting; index: number; profile: Profile; errorFor: ErrorFor; update: Update; details?: Details
+}) {
   const { t } = useTranslation()
-  const name = t(`settings.gates.kind.${gate.kind}`)
+  const name = gateText(gate.kind, 'kind')
   const threshold = gate.kind === 'mutation' ? 'mutation' : gate.kind === 'coverage' ? 'coverage' : null
   const thresholdError = threshold ? errorFor(`thresholds.${threshold}`) : undefined
-  return (
-    <TipRow className="gate-row" text={t(`settings.gates.info.${gate.kind}`)}>
+  const cells = (
+    <>
       <div className="row">
         <span className={gate.model ? 'chip codex' : 'chip tool'}><span className="dot" />{name}</span>
         {gate.mandatory && <span className="lock">{t('settings.gates.mandatory')}</span>}
@@ -488,10 +507,24 @@ function GateRow({ gate, index, profile, errorFor, update }: { gate: GateSetting
         <select className="select sm" aria-label={t('settings.gates.model', { gate: name })} value={gate.model} onChange={(e) => update((p) => { p.gates[index]!.model = e.target.value })}>
           {MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
         </select>
+      ) : gate.kind === 'policies' && details ? (
+        <span className={details.forbiddenPaths.length === 0 ? 'gate-count warn' : 'gate-count faint'}>
+          {t('settings.gates.forbidden.count', { count: details.forbiddenPaths.length })}
+        </span>
       ) : <span />}
       <Switch label={t('settings.gates.enable', { gate: name })} checked={gate.enabled} disabled={gate.mandatory} onChange={(v) => update((p) => { p.gates[index]!.enabled = v })} />
-    </TipRow>
+    </>
   )
+  // A security gate explains itself in full under the row, so it needs no tooltip.
+  if (details) {
+    return (
+      <div className="gate-item" role="group" aria-label={name}>
+        <div className="gate-row">{cells}</div>
+        <GateDetails gate={gate} {...details} />
+      </div>
+    )
+  }
+  return <TipRow className="gate-row" text={gateText(gate.kind, 'info')}>{cells}</TipRow>
 }
 
 /** Release: publish the PR, then merge it automatically or leave it for a human, per the profile. */

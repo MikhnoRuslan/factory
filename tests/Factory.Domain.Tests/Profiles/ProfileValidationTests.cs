@@ -224,6 +224,15 @@ public sealed class ProfileValidationTests
     }
 
     [Fact]
+    public void Stored_forbidden_paths_with_a_blank_or_repeated_line_still_load()
+    {
+        // The settings screen refuses these (T-039); a profile that already has them must stay readable to be fixed.
+        var result = LoadWith("acceptance: { security: { policies: { forbidden_paths: [\"infra/**\", \" \", \"infra/**\"] } } }");
+
+        Assert.True(result.IsValid, string.Join("; ", result.Errors));
+    }
+
+    [Fact]
     public void Custom_step_after_a_step_of_another_stage_is_rejected()
     {
         var error = Single(LoadWith("custom_steps:\n  - { name: notify, stage: release, after: implement, kind: command, run: ./notify.sh }"));

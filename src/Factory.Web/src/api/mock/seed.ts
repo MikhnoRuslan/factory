@@ -71,7 +71,14 @@ export function defaultProfile(projectId: string, merge: MergePolicy, maxParalle
     release: { merge, reviewers: [], branch: DEFAULT_BRANCH_TEMPLATE },
     maxParallel,
     memory: defaultMemorySettings(),
+    forbiddenPaths: [],
   }
+}
+
+/** Seeded forbidden paths: docs-portal has none, so its Security section warns. */
+const SEED_FORBIDDEN_PATHS: Record<string, string[]> = {
+  'orders-api': ['infra/prod/**', '.github/workflows/'],
+  'billing-service': ['db/migrations/'],
 }
 
 export function seed(now: number) {
@@ -391,6 +398,7 @@ export function seed(now: number) {
         release: { merge: p.mergePolicy, reviewers: ['team-lead'], branch: DEFAULT_BRANCH_TEMPLATE },
         maxParallel: p.maxParallel,
         memory: defaultMemorySettings(),
+        forbiddenPaths: [...(SEED_FORBIDDEN_PATHS[p.id] ?? [])],
         repoChange: p.id === 'orders-api'
           ? { detectedAt: ago(30), diff: `@@ acceptance.tests.mutation @@\n-    mutation:    { enabled: true, min_score: 50 }\n+    mutation:    { enabled: true, min_score: 55 }\n@@ steps @@\n-  judge:       { enabled: true, model: gpt-6.2-astra, effort: xhigh }\n+  judge:       { enabled: true, model: gpt-6.2-astra, effort: high }` }
           : undefined,

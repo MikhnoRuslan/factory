@@ -336,6 +336,11 @@ export interface Profile {
   repoChange?: { detectedAt: number; diff: string }
   /** Read-only: the skills a custom agent step can be bound to (T-046). */
   skillOptions?: SkillOption[]
+  /**
+   * The policies gate's forbidden paths (`acceptance.security.policies.forbidden_paths`, T-039), read like `.gitignore`
+   * lines. Left out on a save, they stay as they are.
+   */
+  forbiddenPaths?: string[]
 }
 
 // ---------- project memory (ADR-0018) ----------
@@ -904,6 +909,8 @@ export type ValidationCode =
   | 'branch_template_invalid'
   | 'label_invalid'
   | 'label_duplicate'
+  | 'forbidden_path_empty'
+  | 'forbidden_path_duplicate'
   | 'name_required'
   | 'name_format'
   | 'name_unique'

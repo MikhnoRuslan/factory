@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { useApi, useQuery } from '../api/context'
+import { useApi, useLatest, useQuery } from '../api/context'
 import type { Profile, ProfileValidationError } from '../api/types'
 import { DiffView } from '../components/DiffView'
 import { useProjectName } from '../hooks/useProjectName'
@@ -28,6 +28,8 @@ export function ProjectSettingsPage() {
   const profileQ = useQuery((a) => a.getProfile(id), [id])
   const projectName = useProjectName(id)
   const [draft, setDraft] = useState<Profile | null>(null)
+  // The draft as it is now, for a save that answers after more edits were made.
+  const draftRef = useLatest(draft)
   const [errors, setErrors] = useState<ProfileValidationError[]>([])
   const [showDiff, setShowDiff] = useState(false)
   const [params, setParams] = useSearchParams()
@@ -73,7 +75,9 @@ export function ProjectSettingsPage() {
       return
     }
 
-    setErrors(result)
+    // Edits made while the save was in flight are checked on their own: the answer is about the submitted copy.
+    const latest = draftRef.current
+    setErrors(latest === submitted || !latest ? result : api.validateProfile(latest))
     if (result.length === 0) {
       toast.success(t('settings.saved'))
       // Edits made while the save was in flight are not in it: they stay as the draft.

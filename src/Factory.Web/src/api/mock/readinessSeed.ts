@@ -50,7 +50,10 @@ export function readinessItems(profile: Profile, fixed: ReadonlySet<string>, rec
     { group: 'security', key: 'gate.sast', status: 'ok', code: 'image_found', params: { image: 'semgrep/semgrep' } },
     { group: 'security', key: 'gate.secrets', status: 'ok', code: 'image_found', params: { image: 'zricethezav/gitleaks' } },
     { group: 'security', key: 'gate.sca', status: 'warning', code: 'image_missing', params: { image: 'ghcr.io/google/osv-scanner' } },
-    { group: 'security', key: 'gate.policies', status: 'ok', code: 'paths_match', params: { count: '2' } },
+    // As the real check: no forbidden paths passes; the mock takes every path as matching a file.
+    (profile.forbiddenPaths ?? []).length === 0
+      ? { group: 'security', key: 'gate.policies', status: 'ok', code: 'paths_none' }
+      : { group: 'security', key: 'gate.policies', status: 'ok', code: 'paths_match', params: { count: String(profile.forbiddenPaths!.length) } },
     // The mock sends mail (T-014); a project without recipients is warned about.
     { group: 'notifications', key: 'notifications.email', status: 'ok', code: 'mail_can_send', params: { sender: 'factory@acme.example' } },
     recipients > 0
