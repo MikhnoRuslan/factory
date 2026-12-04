@@ -264,16 +264,21 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
 
     /// <summary>
     /// The step could not be executed (the CLI crashed, a timeout, an infrastructure error). The step goes back to
-    /// the queue, or fails the task after <see cref="OrchestrationOptions.MaxAttempts"/>. Returns false when the worker
-    /// no longer owns the step.
+    /// the queue, or fails the task after <see cref="OrchestrationOptions.MaxAttempts"/>. A failure that a retry cannot
+    /// fix (<paramref name="stop"/>, e.g. <see cref="StopCode.BranchConflict"/>) stops the task at once with that code.
+    /// Returns false when the worker no longer owns the step.
     /// </summary>
-    public async Task<bool> FailAsync(ClaimedStep claim, string worker, string error, CancellationToken cancellationToken = default)
+    public async Task<bool> FailAsync(ClaimedStep claim, string worker, string error, CancellationToken cancellationToken = default) =>
+        await FailAsync(claim, worker, error, null, cancellationToken);
+
+    /// <inheritdoc cref="FailAsync(ClaimedStep, string, string, CancellationToken)"/>
+    public async Task<bool> FailAsync(ClaimedStep claim, string worker, string error, StopCode? stop, CancellationToken cancellationToken = default)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         await Transitions.LockProjectAsync(connection, transaction, claim.ProjectId, cancellationToken);
 
-        var exhausted = IsLastAttempt(claim);
+        var exhausted = stop is not null || IsLastAttempt(claim);
         await using (var release = new NpgsqlCommand(
             """
             UPDATE step_runs
@@ -304,7 +309,9 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
             claim.StepRunId, new JsonObject { ["attempt"] = claim.Attempt, ["error"] = error }, cancellationToken);
         if (exhausted)
         {
-            var reason = new StopReason(StopCode.StepFailed, $"{claim.Step.ToKey()} failed {claim.Attempt} times: {error}");
+            var reason = stop is { } code
+                ? new StopReason(code, $"{claim.Step.ToKey()}: {error}")
+                : new StopReason(StopCode.StepFailed, $"{claim.Step.ToKey()} failed {claim.Attempt} times: {error}");
             await Transitions.FinishAsync(connection, transaction, task, FactoryTaskStatus.Stopped, reason, EventActor.Orchestrator, cancellationToken);
             await Transitions.AdmitAsync(connection, transaction, task.ProjectId, profiles, cancellationToken);
         }

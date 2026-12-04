@@ -4,7 +4,7 @@
 export type ProjectId = string
 export type TaskId = string
 
-/** `local`: a repository on the factory's machine (local mode); its tasks end with a `factory/<task>` branch pushed into it. */
+/** `local`: a repository on the factory's machine (local mode); its tasks end with their branch pushed into it. */
 export type Scm = 'github' | 'bitbucket' | 'local'
 export type MergePolicy = 'pr_only' | 'auto_merge'
 export type TaskSource = 'manual' | 'jira' | 'github'
@@ -138,7 +138,8 @@ export interface RoundSummary {
 
 /** Why a task stopped (ADR-0008): every round rejected with the judge off, the judge undecided, fixes used up, a custom step
  * failed, or a step kept failing technically. */
-export type StopCode = 'critic_rejected' | 'judge_undecided' | 'fixes_exhausted' | 'custom_step_failed' | 'step_failed'
+/** `branch_conflict`: the remote refused the push, someone else created or moved a branch of that name (T-047). */
+export type StopCode = 'critic_rejected' | 'judge_undecided' | 'fixes_exhausted' | 'custom_step_failed' | 'step_failed' | 'branch_conflict'
 
 export interface DecisionContext {
   reason: string
@@ -182,6 +183,11 @@ export interface Task {
   prUrl?: string
   /** The ticket or issue the task came from (`ABC-123`, `acme/orders-api#12`); none for a task entered by hand. */
   externalRef?: string
+  /**
+   * The task's branch (T-047): chosen at the first step (`feature/ABC-123`, a name given by hand, `factory/<task>`); before
+   * that, the name a manual task asked for.
+   */
+  branch?: string
 }
 
 export interface LogLine {
@@ -323,7 +329,8 @@ export interface Profile {
   customSteps: CustomStep[]
   thresholds: { mutation: number; coverage: number; maxRounds: number; maxFixes: number }
   gates: GateSetting[]
-  release: { merge: MergePolicy; reviewers: string[] }
+  /** `branch`: the branch template of ticket tasks with `{key}` (T-047), `feature/{key}` by default. */
+  release: { merge: MergePolicy; reviewers: string[]; branch?: string }
   maxParallel: number
   memory: MemorySettings
   repoChange?: { detectedAt: number; diff: string }
@@ -622,6 +629,8 @@ export interface NewTaskInput {
   projectId: ProjectId
   title: string
   description: string
+  /** A new branch for the task from the default one; none gives it `factory/<task>`. */
+  branch?: string
 }
 
 // ---------- files the factory stores for a project (T-036) ----------
@@ -847,6 +856,8 @@ export type ValidationCode =
   | 'range'
   | 'fundamental_step'
   | 'reviewer_login'
+  | 'branch_template_key'
+  | 'branch_template_invalid'
   | 'name_required'
   | 'name_format'
   | 'name_unique'

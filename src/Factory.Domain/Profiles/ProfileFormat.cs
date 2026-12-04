@@ -12,7 +12,7 @@ public sealed record ProfileMigration(int From, string Description, Action<JsonO
 /// </summary>
 public sealed class ProfileFormat
 {
-    public const int LatestVersion = 2;
+    public const int LatestVersion = 3;
 
     private readonly Dictionary<int, ProfileMigration> _migrations;
 
@@ -43,6 +43,8 @@ public sealed class ProfileFormat
                 planning["second_plan"] = alt;
             }
         }),
+        // Nothing to rewrite: a document without release.branch gets the factory's default template.
+        new ProfileMigration(2, "release.branch names the branch of a ticket task (T-047), feature/{key} by default", _ => { }),
     ]);
 
     public int CurrentVersion { get; }

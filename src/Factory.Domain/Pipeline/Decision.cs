@@ -25,6 +25,12 @@ public enum StopCode
     /// ends, since there is no agent output to decide on.
     /// </summary>
     StepFailed,
+
+    /// <summary>
+    /// Not a route decision: the remote refused the push of the task branch because someone else created or moved a
+    /// branch of that name since the factory chose it (T-047). The branch is not renamed silently: a PR may be open.
+    /// </summary>
+    BranchConflict,
 }
 
 /// <summary>Why a task stopped; the UI renders it from the code, the message is for logs.</summary>

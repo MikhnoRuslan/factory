@@ -16,6 +16,16 @@ public sealed class GitException(string command, int exitCode, string error)
 }
 
 /// <summary>
+/// The remote refused the push of a task branch: someone else created or moved a branch of that name since the factory
+/// chose it or last pushed it (T-047). Retrying does not help; the task stops for a human.
+/// </summary>
+public sealed class BranchConflictException(string branch, string? expected, string? found)
+    : Exception($"The branch '{branch}' on the remote is at {found ?? "nothing"}, the factory expected {expected ?? "no branch"}: someone else pushed to it.")
+{
+    public string Branch { get; } = branch;
+}
+
+/// <summary>
 /// Runs the git CLI: arguments as a list (no shell quoting), no prompts, both streams read while waiting, and the
 /// process killed on timeout or cancellation.
 /// </summary>

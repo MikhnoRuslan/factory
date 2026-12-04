@@ -80,7 +80,7 @@ public sealed class TaskViews(TaskRepository tasks, HumanActionRepository steps,
             DbValues.TaskStatus.ToDb(task.Status), Ms(task.CreatedAt)!.Value, Ms(task.UpdatedAt)!.Value, task.CriticRound, task.FixCount,
             ordered, await WaitingAsync(task, runs, events, cancellationToken), task.Status == FactoryTaskStatus.Queued ? queueReason : null,
             task.Outcome is { } outcome ? DbValues.TaskOutcome.ToDb(outcome) : null, task.StopReason, task.PrUrl, task.ExternalRef,
-            task.StopCode is { } stop ? DbValues.StopCode.ToDb(stop) : null);
+            task.StopCode is { } stop ? DbValues.StopCode.ToDb(stop) : null, task.Branch ?? task.BranchRequest);
     }
 
     internal static string State(StepRunStatus status) => status switch

@@ -287,6 +287,21 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
     }
 
     [Fact]
+    public async Task Manual_task_names_a_new_branch_that_is_valid_not_the_default_and_not_in_use()
+    {
+        var projectId = (await CreateProjectAsync()).GetProperty("id").GetString()!;
+        var created = await PostJsonAsync("/api/tasks", new { projectId, title = "Export", description = "", branch = " feature/export " });
+        Assert.Equal("feature/export", created.GetProperty("branch").GetString());
+
+        await AssertProblemAsync(await _client.PostAsJsonAsync("/api/tasks", new { projectId, title = "x", description = "", branch = "feature/export" }, Ct),
+            HttpStatusCode.Conflict, "branch_taken");
+        await AssertProblemAsync(await _client.PostAsJsonAsync("/api/tasks", new { projectId, title = "x", description = "", branch = "main" }, Ct),
+            HttpStatusCode.BadRequest, "branch_is_default");
+        await AssertProblemAsync(await _client.PostAsJsonAsync("/api/tasks", new { projectId, title = "x", description = "", branch = "a..b" }, Ct),
+            HttpStatusCode.BadRequest, "branch_name_invalid");
+    }
+
+    [Fact]
     public async Task Profile_is_edited_in_the_settings_shape_and_saved_through_the_loader()
     {
         var projectId = (await CreateProjectAsync()).GetProperty("id").GetString()!;
@@ -317,7 +332,7 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.False(saved.GetProperty("steps").EnumerateArray().Single(s => s.GetProperty("kind").GetString() == "critic").GetProperty("enabled").GetBoolean());
         var yaml = await _client.GetStringAsync(new Uri($"/api/projects/{projectId}/profile/yaml", UriKind.Relative), Ct);
         Assert.Contains("second_plan: {enabled: false", yaml, StringComparison.Ordinal);
-        Assert.StartsWith("# Exported from Dark Factory\nversion: 2", yaml, StringComparison.Ordinal);
+        Assert.StartsWith("# Exported from Dark Factory\nversion: 3", yaml, StringComparison.Ordinal);
     }
 
     [Fact]

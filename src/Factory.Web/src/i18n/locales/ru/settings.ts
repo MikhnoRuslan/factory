@@ -115,6 +115,8 @@ export const settings: Messages<typeof en> = {
     prOnly: 'Только PR',
     autoMerge: 'Auto-merge',
     reviewers: 'Ревьюеры PR (через запятую)',
+    branch: 'Ветка задачи из тикета',
+    branchHint: '{key} — ключ Jira или номер issue GitHub. Ручная задача — на указанной ветке или factory/<задача>.',
     outcome: 'Итог: смёржено или PR ждёт ревью человека',
   },
   limits: {

@@ -49,6 +49,30 @@ test('creating a task opens it with refinement running', async ({ page }) => {
   await expect(page.getByText('Refinement').first()).toBeVisible()
 })
 
+test('new task names its branch: an invalid or taken name is refused, a valid one shows on the task page', async ({ page }) => {
+  await page.goto('/tasks/new?project=docs-portal')
+  await page.getByLabel('Title').fill('Documentation search')
+  await page.getByLabel('What needs to be done').fill('Full-text search across documentation pages with highlighting.')
+  const branch = page.getByLabel('Branch (optional)')
+  await branch.fill('feature/a..b')
+  await page.getByRole('button', { name: 'Create task' }).click()
+  await expect(page.getByText('“feature/a..b” is not a valid branch name')).toBeVisible()
+
+  await branch.fill('feature/docs-search')
+  await page.getByRole('button', { name: 'Create task' }).click()
+  await expect(page).toHaveURL(/\/tasks\/M-\d+$/)
+  await expect(page.getByText('feature/docs-search', { exact: true })).toBeVisible()
+
+  // The mock is in memory: a second task with the same branch is made inside the app, not after a reload.
+  await page.getByRole('button', { name: /\+ New task/ }).click()
+  await page.getByLabel('Project', { exact: true }).selectOption('docs-portal')
+  await page.getByLabel('Title').fill('Documentation search again')
+  await page.getByLabel('What needs to be done').fill('Full-text search across documentation pages with highlighting.')
+  await page.getByLabel('Branch (optional)').fill('feature/docs-search')
+  await page.getByRole('button', { name: 'Create task' }).click()
+  await expect(page.getByText('Branch “feature/docs-search” already belongs to an unfinished task of this project')).toBeVisible()
+})
+
 test('new task form ignores an unknown project in the URL', async ({ page }) => {
   await page.goto('/tasks/new?project=nope')
   await expect(page.getByLabel('Project', { exact: true })).not.toHaveValue('nope')

@@ -1,5 +1,5 @@
 # Factory defaults: a project profile without .factory/ gets exactly this; a factory.yaml overrides field by field.
-version: 2
+version: 3
 
 tasks:
   sources: [manual]
@@ -41,6 +41,7 @@ acceptance:
 release:
   merge: pr_only
   reviewers: []
+  branch: feature/{key}
 
 custom_steps: []
 skills: []

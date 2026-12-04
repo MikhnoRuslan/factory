@@ -1,5 +1,6 @@
 // Seed data for the mock Factory API. All names are invented.
 import { planOf } from './evalPlan'
+import { DEFAULT_BRANCH_TEMPLATE } from '../../domain/branch'
 import type {
   AcceptanceReport,
   EvalCaseResult,
@@ -67,7 +68,7 @@ export function defaultProfile(projectId: string, merge: MergePolicy, maxParalle
     customSteps: [],
     thresholds: { mutation: 50, coverage: 80, maxRounds: 3, maxFixes: 3 },
     gates: defaultGates(),
-    release: { merge, reviewers: [] },
+    release: { merge, reviewers: [], branch: DEFAULT_BRANCH_TEMPLATE },
     maxParallel,
     memory: defaultMemorySettings(),
   }
@@ -387,7 +388,7 @@ export function seed(now: number) {
           : [],
         thresholds: { mutation: 50, coverage: 80, maxRounds: 3, maxFixes: 3 },
         gates: defaultGates(),
-        release: { merge: p.mergePolicy, reviewers: ['team-lead'] },
+        release: { merge: p.mergePolicy, reviewers: ['team-lead'], branch: DEFAULT_BRANCH_TEMPLATE },
         maxParallel: p.maxParallel,
         memory: defaultMemorySettings(),
         repoChange: p.id === 'orders-api'

@@ -7,6 +7,7 @@ import { useToast } from '../components/toast-context'
 import { Loading } from '../components/ui'
 import { errorText } from '../i18n'
 import { taskKey } from '../domain/task'
+import { isValidBranchName } from '../domain/branch'
 import { ReadinessBanner } from '../components/ReadinessBanner'
 
 /** Manual task: text first; refinement questions and plan approval then happen on the task page. */
@@ -21,6 +22,7 @@ export function NewTaskPage() {
   const [projectId, setProjectId] = useState(params.get('project') ?? '')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
+  const [branch, setBranch] = useState('')
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
 
@@ -30,8 +32,9 @@ export function NewTaskPage() {
   const errors = {
     title: title.trim().length < 5 ? t('newTask.titleError') : undefined,
     description: description.trim().length < 20 ? t('newTask.descriptionError') : undefined,
+    branch: branch.trim() && !isValidBranchName(branch.trim()) ? t('errors.branch_name_invalid', { branch: branch.trim() }) : undefined,
   }
-  const valid = !errors.title && !errors.description && !!project
+  const valid = !errors.title && !errors.description && !errors.branch && !!project
 
   return (
     <main className="main">
@@ -44,7 +47,7 @@ export function NewTaskPage() {
           if (!valid) return
           setBusy(true)
           try {
-            const task = await api.createTask({ projectId: project, title, description })
+            const task = await api.createTask({ projectId: project, title, description, ...(branch.trim() ? { branch: branch.trim() } : {}) })
             toast.success(t('newTask.created', { id: taskKey(task) }))
             navigate(`/tasks/${task.id}`)
           } catch (err) {
@@ -75,6 +78,12 @@ export function NewTaskPage() {
             placeholder={t('newTask.descriptionPlaceholder')} aria-invalid={touched && !!errors.description} />
           {touched && errors.description && <span className="field-error">{errors.description}</span>}
           <span className="hint">{t('newTask.hint')}</span>
+        </div>
+        <div className="field">
+          <label htmlFor="branch">{t('newTask.branch')}</label>
+          <input id="branch" className="input mono" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="factory/<task>"
+            aria-invalid={touched && !!errors.branch} />
+          {touched && errors.branch ? <span className="field-error">{errors.branch}</span> : <span className="hint">{t('newTask.branchHint')}</span>}
         </div>
         <div className="row">
           <button className="btn primary lg" type="submit" disabled={busy}>{t('newTask.create')}</button>

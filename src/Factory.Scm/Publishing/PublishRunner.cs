@@ -79,6 +79,7 @@ public sealed partial class PublishRunner(
 
             var published = await gateway.PublishAsync(
                 new PublishRequest(project, prepared.Workspace, text.Title, text.Body, profile.Release, text.Commit, acceptance?.Commit), lost.Token);
+            await tasks.SetPushedAsync(task.Id, published.Commit, lost.Token);
             var merge = published.Merge is null ? "pr_only" : published.Merge.Outcome.ToString();
             LogPublished(task.Id, published.PullRequest.Url, merge);
 
@@ -153,7 +154,10 @@ public sealed partial class PublishWorker(PublishRunner runner, StepBroker broke
                 {
                     try
                     {
-                        await broker.FailAsync(claim, _id, $"{e.GetType().Name}: {e.Message}", CancellationToken.None);
+                        // A branch someone else moved is not fixed by a retry: the task stops for a human (T-047).
+                        await (e is BranchConflictException
+                            ? broker.FailAsync(claim, _id, e.Message, StopCode.BranchConflict, CancellationToken.None)
+                            : broker.FailAsync(claim, _id, $"{e.GetType().Name}: {e.Message}", CancellationToken.None));
                     }
                     catch (Exception failError)
                     {

@@ -1,6 +1,7 @@
 using Factory.Data;
 using Factory.Data.Queue;
 using Factory.Domain;
+using Factory.Domain.Profiles;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -22,7 +23,8 @@ public sealed class PreparedStep(TaskWorkspace workspace, IAsyncDisposable taskL
 /// The worktree side of running a step (ADR-0013, PoC-3): before a claimed step runs, the task's worktree exists, a
 /// retry is reset to the commit its first attempt started from, and that start commit is recorded.
 /// </summary>
-public sealed class StepWorkspaces(WorkspaceManager workspaces, StepBroker broker, TaskRepository tasks, ProjectRepository projects)
+public sealed class StepWorkspaces(
+    WorkspaceManager workspaces, StepBroker broker, TaskRepository tasks, ProjectRepository projects, ProfileRepository? profiles = null)
 {
     /// <summary>
     /// Takes the task lock and gets the worktree for a claimed step. Returns null when the worker no longer owns the
@@ -71,8 +73,9 @@ public sealed class StepWorkspaces(WorkspaceManager workspaces, StepBroker broke
     }
 
     /// <summary>
-    /// The task's worktree. A new task's base commit is resolved and stored first, then the worktree is created from
-    /// the stored one: whoever creates the worktree, now or after a crash, starts from the same commit.
+    /// The task's worktree. A new task's base commit and branch name are chosen and stored first, then the worktree is
+    /// created from the stored ones: whoever creates the worktree, now or after a crash, starts from the same commit on
+    /// the same branch.
     /// </summary>
     public async Task<TaskWorkspace> EnsureAsync(long taskId, CancellationToken cancellationToken = default)
     {
@@ -81,15 +84,79 @@ public sealed class StepWorkspaces(WorkspaceManager workspaces, StepBroker broke
         var project = await projects.GetAsync(task.ProjectId, cancellationToken)
             ?? throw new InvalidOperationException($"Project {task.ProjectId} does not exist.");
 
-        var baseCommit = task.BaseCommit;
+        var (branch, baseCommit) = (task.Branch, task.BaseCommit);
         if (baseCommit is null)
         {
             var resolved = await workspaces.ResolveBaseAsync(project.Id, project.RepoUrl, project.DefaultBranch, cancellationToken);
-            (_, baseCommit) = await tasks.SetWorkspaceAsync(task.Id, WorkspaceManager.BranchName(task.Id), resolved, cancellationToken);
+            (branch, baseCommit) = await ChooseBranchAsync(task, project, resolved, cancellationToken);
         }
 
-        return await workspaces.EnsureAsync(
-            new WorkspaceRequest(project.Id, task.Id, project.RepoUrl, project.DefaultBranch, baseCommit), cancellationToken);
+        var workspace = await workspaces.EnsureAsync(
+            new WorkspaceRequest(project.Id, task.Id, project.RepoUrl, project.DefaultBranch, baseCommit, branch), cancellationToken);
+        return workspace with { PushedCommit = task.PushedCommit };
+    }
+
+    /// <summary>
+    /// Pushes the task branch (<see cref="WorkspaceManager.PushAsync"/>) and records the pushed commit, which the next
+    /// push expects to find on the remote. Throws <see cref="BranchConflictException"/> when someone else moved the branch.
+    /// </summary>
+    public async Task<string> PushAsync(TaskWorkspace workspace, CancellationToken cancellationToken = default)
+    {
+        var commit = await workspaces.PushAsync(workspace, cancellationToken);
+        await tasks.SetPushedAsync(workspace.TaskId, commit, cancellationToken);
+        return commit;
+    }
+
+    /// <summary>
+    /// The branch name of a new task (T-047): the name it asks for, or the first free one with a suffix when a branch of
+    /// that name exists on the remote, in the factory's clone or at another task of the project. Stored together with
+    /// the base commit; what another worker stored first wins.
+    /// </summary>
+    private async Task<(string Branch, string BaseCommit)> ChooseBranchAsync(
+        FactoryTask task, Project project, string baseCommit, CancellationToken cancellationToken)
+    {
+        var desired = TaskBranches.Desired(task.Source, task.ExternalRef, task.BranchRequest, await TemplateAsync(task, cancellationToken), task.Id);
+        for (var attempt = 1; attempt <= TaskBranches.MaxSuffix; attempt++)
+        {
+            var name = TaskBranches.Candidate(desired, attempt);
+            var use = TaskBranches.Use(name, await tasks.ListBranchesAsync(project.Id, task.Id, cancellationToken)) switch
+            {
+                BranchUse.Free => await workspaces.BranchUseAsync(project.Id, project.RepoUrl, name, cancellationToken),
+                var known => known,
+            };
+            if (use == BranchUse.Blocked && desired != TaskBranches.Default(task.Id))
+            {
+                // A branch the name would be under (feature for feature/ABC-1): no suffix helps, the default name may.
+                desired = TaskBranches.Default(task.Id);
+                attempt = 0;
+                continue;
+            }
+
+            if (use != BranchUse.Free)
+            {
+                continue;
+            }
+
+            // Null: another task took the name between the check and the update.
+            if (await tasks.SetWorkspaceAsync(task.Id, name, baseCommit, cancellationToken) is { } stored)
+            {
+                return stored;
+            }
+        }
+
+        throw new InvalidOperationException($"No free branch name for task {task.Id}: '{desired}' and {TaskBranches.MaxSuffix - 1} suffixed names are taken.");
+    }
+
+    /// <summary>The <c>release.branch</c> template of the profile version the task runs with; the default without one.</summary>
+    private async Task<string> TemplateAsync(FactoryTask task, CancellationToken cancellationToken)
+    {
+        if (task.Source == TaskSource.Manual || profiles is null || task.ProfileVersion is not { } version)
+        {
+            return TaskBranches.DefaultTemplate;
+        }
+
+        var stored = await profiles.GetVersionAsync(task.ProjectId, version, cancellationToken);
+        return (stored is null ? null : ProfileLoader.FromJson(stored.ProfileJson).Profile?.Release.Branch) ?? TaskBranches.DefaultTemplate;
     }
 }
 
@@ -222,6 +289,7 @@ public static class WorkspaceServiceCollectionExtensions
         services.AddSingleton(provider => new WorkspaceManager(provider.GetRequiredService<WorkspaceOptions>(), provider.GetService<IGitCredentials>()));
         services.AddSingleton<TaskRepository>();
         services.AddSingleton<ProjectRepository>();
+        services.AddSingleton<ProfileRepository>();
         services.AddSingleton<StepWorkspaces>();
         services.AddHostedService<WorkspaceJanitor>();
         return services;

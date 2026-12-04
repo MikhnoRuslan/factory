@@ -39,7 +39,7 @@ public sealed class StepWorkspacesTests(PostgresFixture postgres) : IAsyncLifeti
         _engine = new TaskEngine(_db, profiles, options);
         _tasks = new TaskRepository(_db);
         var projects = new ProjectRepository(_db);
-        _steps = new StepWorkspaces(_git.Manager, _broker, _tasks, projects);
+        _steps = new StepWorkspaces(_git.Manager, _broker, _tasks, projects, new ProfileRepository(_db));
         _projectId = (await projects.AddAsync(
             new NewProject("orders-api", "#5e6ad2", Scm.GitHub, _git.Origin, "main"),
             ProfileSource.Default,
@@ -184,9 +184,102 @@ public sealed class StepWorkspacesTests(PostgresFixture postgres) : IAsyncLifeti
         var id = await StartedTaskAsync();
 
         var first = await _tasks.SetWorkspaceAsync(id, $"factory/{id}", "aaa", Ct);
-        var second = await _tasks.SetWorkspaceAsync(id, $"factory/{id}", "bbb", Ct);
+        var second = await _tasks.SetWorkspaceAsync(id, "other", "bbb", Ct);
 
-        Assert.Equal(("aaa", "aaa"), (first.BaseCommit, second.BaseCommit));
+        Assert.Equal(($"factory/{id}", "aaa", $"factory/{id}", "aaa"), (first!.Value.Branch, first.Value.BaseCommit, second!.Value.Branch, second.Value.BaseCommit));
+    }
+
+    [Fact]
+    public async Task Ticket_task_goes_on_the_template_branch_and_a_taken_name_gets_a_suffix()
+    {
+        // Someone started feature/ABC-7 on the remote before the factory took the ticket.
+        await _git.RunAsync(_git.Origin, "branch", "feature/ABC-7", "main");
+        var ticket = await StartedTaskAsync(TaskSource.Jira, "https://acme.atlassian.net/browse/ABC-7");
+        var issue = await StartedTaskAsync(TaskSource.GitHub, "acme/orders-api#12");
+
+        Assert.Equal("feature/ABC-7-2", (await _steps.EnsureAsync(ticket, Ct)).Branch);
+        Assert.Equal("feature/12", (await _steps.EnsureAsync(issue, Ct)).Branch);
+        Assert.Equal("feature/ABC-7-2", (await _tasks.GetAsync(ticket, Ct))!.Branch);
+        Assert.Equal("feature/ABC-7", await _git.RunAsync(_git.Origin, "for-each-ref", "--format=%(refname:short)", "refs/heads/feature/ABC-7"));
+    }
+
+    [Fact]
+    public async Task A_branch_the_name_would_be_under_sends_the_task_to_the_default_name()
+    {
+        // git cannot create feature/ABC-8 next to a branch named feature, whatever the suffix.
+        await _git.RunAsync(_git.Origin, "branch", "feature", "main");
+        var id = await StartedTaskAsync(TaskSource.Jira, "https://acme.atlassian.net/browse/ABC-8");
+
+        Assert.Equal($"factory/{id}", (await _steps.EnsureAsync(id, Ct)).Branch);
+    }
+
+    [Fact]
+    public async Task Manual_task_goes_on_the_branch_it_asked_for_or_the_next_free_one()
+    {
+        var first = await StartedTaskAsync(branch: "fix/login");
+        var second = await StartedTaskAsync(branch: "fix/login");
+        var plain = await StartedTaskAsync();
+
+        Assert.Equal("fix/login", (await _steps.EnsureAsync(first, Ct)).Branch);
+        Assert.Equal("fix/login-2", (await _steps.EnsureAsync(second, Ct)).Branch);
+        Assert.Equal($"factory/{plain}", (await _steps.EnsureAsync(plain, Ct)).Branch);
+    }
+
+    [Fact]
+    public async Task Push_rewrites_the_factorys_own_branch_but_never_one_someone_else_moved()
+    {
+        var id = await StartedTaskAsync(branch: "feature/export");
+        var workspace = await _steps.EnsureAsync(id, Ct);
+        await _git.Manager.CommitAsync(workspace, "round 1", Ct);
+        var pushed = await _steps.PushAsync(workspace, Ct);
+        Assert.Equal(pushed, (await _tasks.GetAsync(id, Ct))!.PushedCommit);
+
+        // A taken round rewrites the branch: the remote still has what the factory pushed, so the push goes through.
+        workspace = await _steps.EnsureAsync(id, Ct);
+        await _git.Manager.ResetAsync(workspace, workspace.BaseCommit, Ct);
+        await _git.Manager.CommitAsync(workspace, "round 2", Ct);
+        var rewritten = await _steps.PushAsync(workspace, Ct);
+        Assert.Equal(rewritten, await _git.RunAsync(_git.Origin, "rev-parse", "refs/heads/feature/export"));
+
+        // Someone moves the branch: the next push refuses to overwrite it.
+        await _git.RunAsync(_git.Origin, "update-ref", "refs/heads/feature/export", workspace.BaseCommit);
+        workspace = await _steps.EnsureAsync(id, Ct);
+        await _git.Manager.CommitAsync(workspace, "fix", Ct);
+        var conflict = await Assert.ThrowsAsync<BranchConflictException>(() => _steps.PushAsync(workspace, Ct));
+        Assert.Equal("feature/export", conflict.Branch);
+        Assert.Equal(workspace.BaseCommit, await _git.RunAsync(_git.Origin, "rev-parse", "refs/heads/feature/export"));
+    }
+
+    [Fact]
+    public async Task A_deleted_task_branch_is_pushed_again()
+    {
+        // The SCM deleted the branch after its PR was merged; a retried publish recreates it instead of stopping.
+        var id = await StartedTaskAsync(branch: "feature/merged");
+        var workspace = await _steps.EnsureAsync(id, Ct);
+        await _git.Manager.CommitAsync(workspace, "work", Ct);
+        var pushed = await _steps.PushAsync(workspace, Ct);
+        await _git.RunAsync(_git.Origin, "branch", "-D", "feature/merged");
+
+        Assert.Equal(pushed, await _steps.PushAsync(await _steps.EnsureAsync(id, Ct), Ct));
+        Assert.Equal(pushed, await _git.RunAsync(_git.Origin, "rev-parse", "refs/heads/feature/merged"));
+    }
+
+    [Fact]
+    public async Task First_push_refuses_a_branch_created_after_the_name_was_chosen_and_accepts_its_own_unrecorded_push()
+    {
+        var id = await StartedTaskAsync(branch: "feature/race");
+        var workspace = await _steps.EnsureAsync(id, Ct);
+        await _git.Manager.CommitAsync(workspace, "work", Ct);
+        await _git.RunAsync(_git.Origin, "branch", "feature/race", "main");
+
+        await Assert.ThrowsAsync<BranchConflictException>(() => _steps.PushAsync(workspace, Ct));
+
+        // A push that went through before a crash kept it from being recorded is not a conflict on the retry.
+        var other = await StartedTaskAsync(branch: "feature/crash");
+        var crashed = await _steps.EnsureAsync(other, Ct);
+        await _git.Manager.CommitAsync(crashed, "work", Ct);
+        var commit = await _git.Manager.PushAsync(crashed, Ct);
+        Assert.Equal(commit, await _steps.PushAsync(await _steps.EnsureAsync(other, Ct), Ct));
     }
 
     [Fact]
@@ -210,9 +303,9 @@ public sealed class StepWorkspacesTests(PostgresFixture postgres) : IAsyncLifeti
         Assert.NotEmpty(await _git.RunAsync(_git.Manager.RepositoryPath(_projectId), "rev-parse", $"factory/{done}"));
     }
 
-    private async Task<long> StartedTaskAsync()
+    private async Task<long> StartedTaskAsync(TaskSource source = TaskSource.Manual, string? reference = null, string? branch = null)
     {
-        var (task, _) = await _tasks.AddAsync(new NewTask(_projectId, TaskSource.Jira, $"REF-{Guid.NewGuid():N}", "task", "d"), Ct);
+        var (task, _) = await _tasks.AddAsync(new NewTask(_projectId, source, reference, "task", "d", Branch: branch), Ct);
         await _engine.AdmitAllAsync(Ct);
         return task.Id;
     }

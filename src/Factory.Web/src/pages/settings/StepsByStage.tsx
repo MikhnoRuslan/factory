@@ -8,6 +8,7 @@ import { ExecutorChip, Switch } from '../../components/ui'
 import { anchorsOf, STAGES, stageRows } from '../../domain/profile'
 import { stepDescription, stepName } from '../../domain/task'
 import { Hint, TipRow } from '../../components/Tooltip'
+import { DEFAULT_BRANCH_TEMPLATE } from '../../domain/branch'
 import i18n, { validationText } from '../../i18n'
 
 const MODELS = ['fable-5.2', 'opus-5.5', 'sonnet-5.5', 'haiku-5.5', 'gpt-6.2-sol', 'gpt-6.2-astra']
@@ -125,7 +126,7 @@ function StageGroup({ stage, profile, errorFor, reviewerErrors, update, collapse
               {/* The acceptance and publish steps carry their own settings, as in the diagram. */}
               {row.step.kind === 'planning' && <PlanningParts step={row.step} index={row.index} update={update} />}
               {row.step.kind === 'acceptance' && <AcceptanceGates profile={profile} errorFor={errorFor} update={update} />}
-              {row.step.kind === 'publish' && <ReleaseSettings profile={profile} reviewerErrors={reviewerErrors} update={update} />}
+              {row.step.kind === 'publish' && <ReleaseSettings profile={profile} reviewerErrors={reviewerErrors} branchError={errorFor('release.branch')} update={update} />}
             </div>
           )
           : <CustomRow key={row.step.id} step={row.step} index={row.index} errorFor={errorFor} skillOptions={profile.skillOptions ?? []}
@@ -494,8 +495,11 @@ function GateRow({ gate, index, profile, errorFor, update }: { gate: GateSetting
 }
 
 /** Release: publish the PR, then merge it automatically or leave it for a human, per the profile. */
-function ReleaseSettings({ profile, reviewerErrors, update }: { profile: Profile; reviewerErrors: string[]; update: Update }) {
+function ReleaseSettings({ profile, reviewerErrors, branchError, update }: {
+  profile: Profile; reviewerErrors: string[]; branchError: string | undefined; update: Update
+}) {
   const { t } = useTranslation()
+  const branchId = useId()
   const merge = profile.release.merge
   const publishOn = profile.steps.find((x) => x.kind === 'publish')?.enabled ?? true
   return (
@@ -515,6 +519,13 @@ function ReleaseSettings({ profile, reviewerErrors, update }: { profile: Profile
         </fieldset>
         <ReviewersField value={profile.release.reviewers} errors={reviewerErrors} onChange={(list) => update((p) => { p.release.reviewers = list })} />
       </fieldset>
+      {/* The task branch is named the same with Publish PR off: the task then ends with that branch pushed. */}
+      <div className="field">
+        <label htmlFor={branchId}>{t('settings.release.branch')}</label>
+        <input id={branchId} className="input sm mono" value={profile.release.branch ?? DEFAULT_BRANCH_TEMPLATE} aria-invalid={!!branchError}
+          onChange={(e) => update((p) => { p.release.branch = e.target.value })} />
+        {branchError ? <span className="field-error">{branchError}</span> : <span className="hint">{t('settings.release.branchHint')}</span>}
+      </div>
       <div className="faint">{t('settings.release.outcome')}</div>
     </div>
   )

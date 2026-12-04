@@ -13,6 +13,7 @@ export const task: Messages<typeof en> = {
   cancelConfirm: 'Отменить задачу {{id}}?',
   cancelled: 'Задача отменена',
   openPr: 'Открыть PR',
+  branch: 'Ветка',
   waitingForYou: 'Ждёт вас: {{kind}}',
   steps: 'Шаги',
   stepsHint: 'клик по шагу фильтрует лог',

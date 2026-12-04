@@ -65,8 +65,15 @@ public sealed record FactoryTask
     public int FixCount { get; init; }
     public bool InFix { get; init; }
     public int? ProfileVersion { get; init; }
+    /// <summary>The task's branch, chosen with its base commit (T-047); null before the first step.</summary>
     public string? Branch { get; init; }
     public string? BaseCommit { get; init; }
+
+    /// <summary>The branch name the author of a manual task asked for; the task gets it, or it with a suffix when taken.</summary>
+    public string? BranchRequest { get; init; }
+
+    /// <summary>The commit the factory last pushed to the task branch: the next push expects the remote to still have it.</summary>
+    public string? PushedCommit { get; init; }
     public TaskOutcome? Outcome { get; init; }
     public StopCode? StopCode { get; init; }
 
@@ -88,7 +95,9 @@ public sealed record FactoryTask
 }
 
 /// <param name="CreatedBy">Who created a manual task (T-025): the signed-in user, or <c>local</c> without sign-in.</param>
-public sealed record NewTask(long ProjectId, TaskSource Source, string? ExternalRef, string Title, string Description, string? CreatedBy = null);
+/// <param name="Branch">The branch a manual task asks for (T-047); null gives it <c>factory/&lt;task&gt;</c>.</param>
+public sealed record NewTask(
+    long ProjectId, TaskSource Source, string? ExternalRef, string Title, string Description, string? CreatedBy = null, string? Branch = null);
 
 public enum EventActor
 {

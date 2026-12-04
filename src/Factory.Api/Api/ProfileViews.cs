@@ -37,7 +37,8 @@ public sealed record ThresholdsDto(int Mutation, int Coverage, int MaxRounds, in
 
 public sealed record GateSettingDto(string Kind, string Group, bool Enabled, bool Mandatory, string? Model = null);
 
-public sealed record ReleaseDto(string Merge, IReadOnlyList<string> Reviewers);
+/// <param name="Branch">The <c>release.branch</c> template of ticket tasks (T-047); null leaves the profile's as it is.</param>
+public sealed record ReleaseDto(string Merge, IReadOnlyList<string> Reviewers, string? Branch = null);
 
 public sealed record MemorySettingsDto(int BudgetTokens, string Lint);
 
@@ -99,7 +100,7 @@ public static class ProfileViews
                 new("security_review", "security", security.SecurityReview.Enabled, true, security.SecurityReview.Model),
                 new("policies", "security", security.Policies.Enabled, true),
             ],
-            new ReleaseDto(Snake(profile.Release.Merge), profile.Release.Reviewers),
+            new ReleaseDto(Snake(profile.Release.Merge), profile.Release.Reviewers, profile.Release.Branch),
             profile.Tasks.MaxParallel,
             new MemorySettingsDto(profile.Memory.BudgetTokens, Snake(profile.Memory.Lint)),
             change is { CanImport: true } ? new RepoChangeDto(change.DetectedAt.ToUnixTimeMilliseconds(), change.Diff ?? "") : null,
@@ -243,6 +244,10 @@ public static class ProfileViews
         var release = Child(document, "release");
         release["merge"] = edited.Release.Merge;
         release["reviewers"] = new JsonArray([.. edited.Release.Reviewers.Select(r => (JsonNode)r)]);
+        if (edited.Release.Branch is { } branch)
+        {
+            release["branch"] = branch.Trim();
+        }
         Child(document, "tasks")["max_parallel"] = edited.MaxParallel;
         var memory = Child(document, "memory");
         memory["budget_tokens"] = edited.Memory.BudgetTokens;

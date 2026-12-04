@@ -11,6 +11,7 @@ export const task = {
   cancelConfirm: 'Cancel task {{id}}?',
   cancelled: 'Task cancelled',
   openPr: 'Open PR',
+  branch: 'Branch',
   waitingForYou: 'Waiting for you: {{kind}}',
   steps: 'Steps',
   stepsHint: 'click a step to filter the log',

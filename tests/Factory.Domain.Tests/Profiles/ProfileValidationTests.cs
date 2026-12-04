@@ -280,7 +280,7 @@ public sealed class ProfileValidationTests
     [Fact]
     public void Whole_number_written_as_decimal_is_an_integer()
     {
-        Assert.Equal(ProfileErrorCodes.VersionUnsupported, Single(Load("version: 3.0")).Code);
+        Assert.Equal(ProfileErrorCodes.VersionUnsupported, Single(Load("version: 4.0")).Code);
         Assert.Equal(2, ProfileLoader.FromJson("""{"version":1,"tasks":{"max_parallel":2.0}}""").Profile!.Tasks.MaxParallel);
     }
 

@@ -44,7 +44,7 @@ public sealed record WaitingInfoDto(
 public sealed record TaskDto(
     string Id, string Title, string Description, string ProjectId, string Source, string Status, long CreatedAt, long UpdatedAt,
     int CriticRound, int FixCount, IReadOnlyList<StepRunDto> Steps, WaitingInfoDto? Waiting, QueueReasonDto? QueueReason,
-    string? Outcome, string? StopReason, string? PrUrl, string? ExternalRef, string? StopCode = null);
+    string? Outcome, string? StopReason, string? PrUrl, string? ExternalRef, string? StopCode = null, string? Branch = null);
 
 public sealed record LogLineDto(long Id, long At, string StepId, string Kind, string Text);
 
@@ -65,7 +65,8 @@ public sealed record CodexLimitsDto(long TokensToday);
 
 public sealed record LimitsDto(ClaudeLimitsDto Claude, CodexLimitsDto Codex);
 
-public sealed record NewTaskInput(string ProjectId, string Title, string Description);
+/// <param name="Branch">The name of a new branch for the task (T-047); none gives it <c>factory/&lt;task&gt;</c>.</param>
+public sealed record NewTaskInput(string ProjectId, string Title, string Description, string? Branch = null);
 
 public sealed record AnswersInput(IReadOnlyDictionary<string, string>? Answers, string? StepId = null);
 

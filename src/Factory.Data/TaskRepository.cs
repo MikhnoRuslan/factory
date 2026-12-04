@@ -19,7 +19,8 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         """
         id, project_id, source, external_ref, title, description, status, next_step, waiting_kind, waiting::text,
         waiting_since, pause_requested, critic_round, fix_count, in_fix, profile_version, branch, base_commit,
-        outcome, stop_reason, pr_url, created_at, updated_at, finished_at, stop_code, chosen_round, reset_to
+        outcome, stop_reason, pr_url, created_at, updated_at, finished_at, stop_code, chosen_round, reset_to,
+        branch_request, pushed_commit
         """;
 
     /// <summary>
@@ -33,14 +34,19 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
             throw new ArgumentException("Manual tasks have no external reference; tracker tasks must have one.", nameof(task));
         }
 
+        if (task.Branch is not null && task.Source != TaskSource.Manual)
+        {
+            throw new ArgumentException("Only a manual task names its branch; a tracker task's comes from the profile.", nameof(task));
+        }
+
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
         FactoryTask? created = null;
         await using (var insert = new NpgsqlCommand(
             $"""
-            INSERT INTO tasks (project_id, source, external_ref, title, description, status)
-            VALUES (@project_id, @source, @external_ref, @title, @description, 'queued')
+            INSERT INTO tasks (project_id, source, external_ref, title, description, status, branch_request)
+            VALUES (@project_id, @source, @external_ref, @title, @description, 'queued', @branch_request)
             ON CONFLICT (project_id, source, external_ref) WHERE external_ref IS NOT NULL DO NOTHING
             RETURNING {Columns}
             """,
@@ -52,6 +58,7 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
             insert.Parameters.AddWithValue("external_ref", (object?)task.ExternalRef ?? DBNull.Value);
             insert.Parameters.AddWithValue("title", task.Title);
             insert.Parameters.AddWithValue("description", task.Description);
+            insert.Parameters.AddWithValue("branch_request", (object?)task.Branch ?? DBNull.Value);
 
             await using var reader = await insert.ExecuteReaderAsync(cancellationToken);
             if (await reader.ReadAsync(cancellationToken))
@@ -80,15 +87,17 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
 
     /// <summary>
     /// Stores the task's branch and base commit the first time its worktree is created and returns what is stored:
-    /// the base commit never changes afterwards (Stryker's <c>--since</c> and the PR diff depend on it).
+    /// neither changes afterwards (Stryker's <c>--since</c>, the PR diff and the PR itself depend on them). Returns null
+    /// when another task of the project holds <paramref name="branch"/> already: the caller tries the next name.
     /// </summary>
-    public async Task<(string Branch, string BaseCommit)> SetWorkspaceAsync(
+    public async Task<(string Branch, string BaseCommit)?> SetWorkspaceAsync(
         long taskId, string branch, string baseCommit, CancellationToken cancellationToken = default)
     {
         await using var command = dataSource.CreateCommand(
             """
             UPDATE tasks
-            SET branch = coalesce(branch, @branch), base_commit = coalesce(base_commit, @base_commit),
+            SET branch = CASE WHEN base_commit IS NULL THEN @branch ELSE branch END,
+                base_commit = coalesce(base_commit, @base_commit),
                 updated_at = CASE WHEN base_commit IS NULL THEN now() ELSE updated_at END
             WHERE id = @id
             RETURNING branch, base_commit
@@ -96,10 +105,61 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         command.Parameters.AddWithValue("id", taskId);
         command.Parameters.AddWithValue("branch", branch);
         command.Parameters.AddWithValue("base_commit", baseCommit);
+        try
+        {
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken)
+                ? (reader.GetString(0), reader.GetString(1))
+                : throw new InvalidOperationException($"Task {taskId} does not exist.");
+        }
+        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation && e.ConstraintName == "tasks_branch_key")
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The branches the project's tasks other than <paramref name="exceptTaskId"/> have.</summary>
+    public async Task<IReadOnlyList<string>> ListBranchesAsync(long projectId, long exceptTaskId, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            "SELECT branch FROM tasks WHERE project_id = @project AND branch IS NOT NULL AND id <> @task");
+        command.Parameters.AddWithValue("project", projectId);
+        command.Parameters.AddWithValue("task", exceptTaskId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken)
-            ? (reader.GetString(0), reader.GetString(1))
-            : throw new InvalidOperationException($"Task {taskId} does not exist.");
+        var branches = new List<string>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            branches.Add(reader.GetString(0));
+        }
+
+        return branches;
+    }
+
+    /// <summary>
+    /// Whether an unfinished task of the project has the branch or asked for it: a new manual task cannot ask for it
+    /// then. A finished task's branch can be asked for again; the new task gets it with a suffix.
+    /// </summary>
+    public async Task<bool> BranchInUseAsync(long projectId, string branch, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM tasks
+                WHERE project_id = @project AND (branch = @branch OR branch_request = @branch)
+                  AND status NOT IN ('done', 'stopped', 'cancelled'))
+            """);
+        command.Parameters.AddWithValue("project", projectId);
+        command.Parameters.AddWithValue("branch", branch);
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    /// <summary>Records the commit the factory pushed to the task branch; the next push expects the remote to have it.</summary>
+    public async Task SetPushedAsync(long taskId, string commit, CancellationToken cancellationToken = default)
+    {
+        await using var command = dataSource.CreateCommand("UPDATE tasks SET pushed_commit = @commit WHERE id = @id");
+        command.Parameters.AddWithValue("id", taskId);
+        command.Parameters.AddWithValue("commit", commit);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>The worktree reached the commit it had to move to; a newer request (another one set meanwhile) stays.</summary>
@@ -388,5 +448,7 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         StopCode = reader.IsDBNull(24) ? null : DbValues.StopCode.FromDb(reader.GetString(24)),
         ChosenRound = reader.IsDBNull(25) ? null : reader.GetInt32(25),
         ResetTo = reader.IsDBNull(26) ? null : reader.GetString(26),
+        BranchRequest = reader.IsDBNull(27) ? null : reader.GetString(27),
+        PushedCommit = reader.IsDBNull(28) ? null : reader.GetString(28),
     };
 }
