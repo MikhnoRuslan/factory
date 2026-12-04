@@ -129,11 +129,37 @@ public sealed class JiraIssueIntakeTests(PostgresFixture postgres) : IAsyncLifet
     {
         var id = await WaitingTaskAsync();
         var stepRunId = JsonNode.Parse((await _tasks.GetAsync(id, Ct))!.WaitingJson!)!["step_run_id"]!.GetValue<long>();
-        _jira.Reply("ORD-7", "Stranger", "copied " + JiraComments.QuestionsTag(stepRunId));
-        _jira.Post("ORD-7", "asked before the restart " + JiraComments.QuestionsTag(stepRunId));
+        _jira.Reply("ORD-7", "Stranger", "copied\n`" + JiraComments.QuestionsTag(stepRunId) + "`");
+        _jira.Post("ORD-7", "asked before the restart\n`" + JiraComments.QuestionsTag(stepRunId) + "`");
 
         Assert.Equal(0, (await _intake.PollAsync(Ct)).QuestionsPosted);
         Assert.Equal(2, _jira.Comments("ORD-7").Count);
+    }
+
+    [Fact]
+    public async Task Search_hit_whose_issue_no_longer_has_the_label_is_not_taken()
+    {
+        var project = await ProjectAsync("[jira]");
+        _jira.Add("ORD-7", "Export orders", "", "agent");
+        _jira.StaleSearch = true;
+        _jira.Labels("ORD-7").Clear();
+
+        Assert.Equal(0, (await _intake.PollAsync(Ct)).Created);
+        Assert.Null(await _tasks.FindByExternalRefAsync(project.Id, TaskSource.Jira, Reference, Ct));
+    }
+
+    [Fact]
+    public async Task Reply_that_quotes_the_factorys_comment_still_counts()
+    {
+        var id = await WaitingTaskAsync();
+        await _intake.PollAsync(Ct);
+        var question = _jira.Comments("ORD-7")[^1].Text;
+
+        _jira.Reply("ORD-7", "Dana", string.Join('\n', question.Split('\n').Select(l => "> " + l)) + "\n\n1. REST\n2. CSV");
+        _jira.Label("ORD-7", "agent");
+
+        Assert.Equal(1, (await _intake.PollAsync(Ct)).Answered);
+        Assert.Equal(FactoryTaskStatus.Running, (await _tasks.GetAsync(id, Ct))!.Status);
     }
 
     [Fact]
@@ -264,6 +290,9 @@ public sealed class JiraIssueIntakeTests(PostgresFixture postgres) : IAsyncLifet
 
         public string? LastJql { get; private set; }
 
+        /// <summary>The search answers from the issues as they were when added, like an index that has not caught up.</summary>
+        public bool StaleSearch { get; set; }
+
         public List<string> Transitions { get; } = [];
 
         public void Add(string key, string summary, string description, params string[] labels) =>
@@ -288,8 +317,12 @@ public sealed class JiraIssueIntakeTests(PostgresFixture postgres) : IAsyncLifet
         {
             LastJql = jql;
             return Task.FromResult<IReadOnlyList<JiraIssue>>(
-                [.. _issues.Values.Where(i => i.Labels.Contains("agent")).Select(i => i.Issue with { Labels = [.. i.Labels] })]);
+                [.. _issues.Values.Where(i => StaleSearch ? i.Issue.Labels.Contains("agent") : i.Labels.Contains("agent"))
+                    .Select(i => i.Issue with { Labels = [.. i.Labels] })]);
         }
+
+        public Task<JiraIssue?> GetIssueAsync(string key, CancellationToken cancellationToken = default) =>
+            Task.FromResult(_issues.TryGetValue(key, out var i) ? i.Issue with { Labels = [.. i.Labels] } : null);
 
         public Task<IReadOnlyList<JiraComment>> ListCommentsAsync(string key, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<JiraComment>>([.. _issues[key].Comments]);

@@ -148,8 +148,14 @@ public sealed partial class JiraIssueIntake(
     }
 
     /// <summary>The trigger label is on the issue: a new task, or the issue's task goes on.</summary>
-    private async Task<IntakePass> TakeAsync(Project project, JiraIntakeNames names, Uri site, JiraIssue issue, CancellationToken cancellationToken)
+    private async Task<IntakePass> TakeAsync(Project project, JiraIntakeNames names, Uri site, JiraIssue found, CancellationToken cancellationToken)
     {
+        // The search index may lag behind the label edit of the last pass: only the issue itself says the label is back.
+        if (await jira.GetIssueAsync(found.Key, cancellationToken) is not { } issue || !issue.Labels.Contains(names.Trigger, StringComparer.Ordinal))
+        {
+            return new IntakePass(0, 0, 0);
+        }
+
         var reference = JiraReference.BrowseUrl(site, issue.Key);
         var task = await tasks.FindByExternalRefAsync(project.Id, TaskSource.Jira, reference, cancellationToken);
         if (task is null || task.Status is FactoryTaskStatus.Stopped or FactoryTaskStatus.Cancelled)
@@ -263,7 +269,12 @@ public sealed partial class JiraIssueIntake(
     private async Task<JsonObject?> RestartAsync(
         FactoryTask task, JiraIssue issue, JiraIssueState? shown, JiraIntakeNames names, CancellationToken cancellationToken)
     {
-        var replies = shown?.CommentId is { } stopped ? await RepliesAsync(issue.Key, stopped, cancellationToken) : [];
+        if (shown?.State != Desired(task, names).State)
+        {
+            return null; // the STOP is not on the issue yet: the person handed back something older
+        }
+
+        var replies = shown.CommentId is { } stopped ? await RepliesAsync(issue.Key, stopped, cancellationToken) : [];
         var rewritten = await issues.UpdateTaskTextAsync(task.Id, Title(issue), issue.Description, cancellationToken);
         var hint = string.Join("\n\n", replies.Select(r => r.Text.Trim()).Where(t => t.Length > 0));
         if (hint.Length == 0 && rewritten)
@@ -284,7 +295,7 @@ public sealed partial class JiraIssueIntake(
     /// <summary>People's comments after the factory's comment <paramref name="after"/>, oldest first.</summary>
     private async Task<List<JiraComment>> RepliesAsync(string key, long after, CancellationToken cancellationToken) =>
         [.. (await jira.ListCommentsAsync(key, cancellationToken))
-            .Where(c => c.Id > after && !c.IsApp && !c.Text.Contains(JiraComments.TagPrefix, StringComparison.Ordinal))];
+            .Where(c => c.Id > after && !c.IsApp && !JiraComments.IsFactoryComment(c.Text))];
 
     /// <summary>Records the action and applies it now, as the API does, so the next pass does not find the task waiting.</summary>
     private async Task ActAsync(long taskId, HumanActionKind kind, JsonObject payload, string actor, CancellationToken cancellationToken)
@@ -298,7 +309,7 @@ public sealed partial class JiraIssueIntake(
     {
         var key = JiraReference.KeyOf(task.ExternalRef);
         var shown = Desired(task, names);
-        if (key is null || before?.State == shown.State)
+        if (key is null || (before?.State == shown.State && before.Label == shown.Label))
         {
             await issues.SaveAsync(task.Id, (before ?? new JiraIssueState(shown.State, shown.Label, null, task.UpdatedAt)) with { TaskUpdatedAt = task.UpdatedAt },
                 cancellationToken);
@@ -307,7 +318,26 @@ public sealed partial class JiraIssueIntake(
 
         if (before is null || before.Label != shown.Label)
         {
-            await jira.UpdateLabelsAsync(key, shown.Label is null ? [] : [shown.Label], names.ResultLabels, cancellationToken);
+            // The label the issue got last time comes off too, should the profile have renamed it since.
+            string[] remove = before?.Label is { } old ? [.. names.ResultLabels, old] : [.. names.ResultLabels];
+            await jira.UpdateLabelsAsync(key, shown.Label is null ? [] : [shown.Label], remove, cancellationToken);
+        }
+
+        // Before the comment: a move that failed is retried next pass, and a comment is not posted twice for it.
+        if (shown.Transition)
+        {
+            try
+            {
+                if (!await jira.TransitionToAsync(key, names.ReviewStatus, cancellationToken))
+                {
+                    LogNoTransition(key, names.ReviewStatus);
+                }
+            }
+            catch (JiraException e) when (e.Status is not null)
+            {
+                // A workflow that wants fields on the transition refuses it every time: the label and comment still go.
+                LogTransitionFailed(e, key, names.ReviewStatus);
+            }
         }
 
         long? commentId = null;
@@ -320,11 +350,6 @@ public sealed partial class JiraIssueIntake(
         else if (shown.Comment is not null)
         {
             commentId = (await jira.AddCommentAsync(key, shown.Comment(), cancellationToken)).Id;
-        }
-
-        if (shown.Transition && !await jira.TransitionToAsync(key, names.ReviewStatus, cancellationToken))
-        {
-            LogNoTransition(key, names.ReviewStatus);
         }
 
         await issues.SaveAsync(task.Id, new JiraIssueState(shown.State, shown.Label, commentId, task.UpdatedAt), cancellationToken);
@@ -343,7 +368,7 @@ public sealed partial class JiraIssueIntake(
         var tag = JiraComments.QuestionsTag(stepRunId);
         var myself = await jira.MyselfAsync(cancellationToken);
         var comment = (await jira.ListCommentsAsync(key, cancellationToken))
-            .FirstOrDefault(c => c.AuthorAccountId == myself && c.Text.Contains(tag, StringComparison.Ordinal));
+            .FirstOrDefault(c => c.AuthorAccountId == myself && JiraComments.HasTag(c.Text, tag));
         var posted = comment is null;
         comment ??= await jira.AddCommentAsync(key, JiraComments.Questions(stepRunId, questions, names, TaskUrl(task)), cancellationToken);
         if (posted)
@@ -380,7 +405,7 @@ public sealed partial class JiraIssueIntake(
             { Status: FactoryTaskStatus.WaitingHuman, WaitingKind: WaitingKind.Stop } =>
                 new Shown("failed:" + since, names.Failed, () => JiraComments.Stopped(task.StopCode, false, names, url), false),
             { Status: FactoryTaskStatus.Done } or { Status: FactoryTaskStatus.WaitingHuman, WaitingKind: WaitingKind.PrReview } =>
-                new Shown("done", names.Done, () => JiraComments.Done(task.PrUrl, task.Branch, url), true),
+                new Shown("done", names.Done, () => JiraComments.Done(task.PrUrl, task.Branch, task.Outcome == TaskOutcome.Merged, url), true),
             { Status: FactoryTaskStatus.Stopped } =>
                 new Shown("ended", names.Failed, () => JiraComments.Ended(task.StopCode, false, names, url), false),
             { Status: FactoryTaskStatus.Cancelled } =>
@@ -424,6 +449,9 @@ public sealed partial class JiraIssueIntake(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Issue {Issue} has no transition to status {Status}; it stays where it is")]
     private partial void LogNoTransition(string issue, string status);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Jira refused to move issue {Issue} to status {Status}; it stays where it is")]
+    private partial void LogTransitionFailed(Exception exception, string issue, string status);
 
     [LoggerMessage(Level = LogLevel.Warning,
         Message = "Project {Project} lists jira in tasks.sources but is not polled: it needs Factory:Jira (Site, Email, Token), a valid tasks.jira.project_key and distinct label names without spaces")]

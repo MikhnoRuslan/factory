@@ -63,13 +63,26 @@ public sealed partial class JiraCloudClient(IOptions<JiraOptions> options, IHttp
         return issues;
     }
 
+    public async Task<JiraIssue?> GetIssueAsync(string key, CancellationToken cancellationToken = default)
+    {
+        var response = await TrySendAsync(HttpMethod.Get,
+            $"rest/api/3/issue/{Uri.EscapeDataString(key)}?fields=summary,description,labels,status", null, cancellationToken);
+        return response.Status switch
+        {
+            HttpStatusCode.NotFound => null,
+            _ when (int)response.Status is >= 200 and < 300 && response.Body is JsonObject issue => ReadIssue(issue),
+            _ => throw Failure($"read issue {key}", response),
+        };
+    }
+
+    /// <summary>Newest first, so the replies after the factory's latest comment are read even on a long thread.</summary>
     public async Task<IReadOnlyList<JiraComment>> ListCommentsAsync(string key, CancellationToken cancellationToken = default)
     {
         var comments = new List<JiraComment>();
         for (var page = 0; page < MaxPages; page++)
         {
             var result = await SendAsync(HttpMethod.Get,
-                $"rest/api/3/issue/{Uri.EscapeDataString(key)}/comment?orderBy=created&startAt={comments.Count.ToString(CultureInfo.InvariantCulture)}&maxResults={PageSize.ToString(CultureInfo.InvariantCulture)}",
+                $"rest/api/3/issue/{Uri.EscapeDataString(key)}/comment?orderBy=-created&startAt={comments.Count.ToString(CultureInfo.InvariantCulture)}&maxResults={PageSize.ToString(CultureInfo.InvariantCulture)}",
                 null, cancellationToken);
             if (result?["comments"] is not JsonArray found)
             {

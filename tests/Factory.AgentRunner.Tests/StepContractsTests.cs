@@ -169,7 +169,9 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         var (_, _, files) = await BuildNextAsync(task);
 
         Assert.Contains("plan-feedback.md", files);
-        Assert.Contains("Keep the public API", await ContextAsync(task, "plan-feedback.md"), StringComparison.Ordinal);
+        var feedback = await ContextAsync(task, "plan-feedback.md");
+        Assert.Contains("Keep the public API", feedback, StringComparison.Ordinal);
+        Assert.Contains("<human_answer>", feedback, StringComparison.Ordinal); // it may come from a ticket's comment (T-013)
     }
 
     [Fact]

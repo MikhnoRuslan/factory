@@ -62,6 +62,14 @@ public sealed class AdfTests
         Assert.EndsWith("`" + JiraComments.QuestionsTag(42) + "`", text, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Done.\n`dark-factory:done:0123456789ab`", true)]
+    [InlineData("> Done.\n> `dark-factory:done:0123456789ab`\n\nNot yet: also JSON.", false)]
+    [InlineData("`dark-factory:done:0123456789ab` is what it said", false)]
+    [InlineData("mentions dark-factory:done:0123456789ab", false)]
+    public void Factory_comment_is_told_by_its_tag_line_alone(string text, bool factory) =>
+        Assert.Equal(factory, JiraComments.IsFactoryComment(text));
+
     [Fact]
     public void Plain_string_is_kept_as_is() => Assert.Equal("wiki *text*", Adf.ToText(JsonValue.Create("wiki *text*")));
 

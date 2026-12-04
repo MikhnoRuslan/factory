@@ -39,7 +39,7 @@ public sealed class JiraCloudClientTests : IDisposable
     [Fact]
     public async Task Comments_are_read_with_their_author_and_time()
     {
-        _http.On(HttpMethod.Get, "/rest/api/3/issue/ORD-7/comment?orderBy=created&startAt=0&maxResults=100", HttpStatusCode.OK, """
+        _http.On(HttpMethod.Get, "/rest/api/3/issue/ORD-7/comment?orderBy=-created&startAt=0&maxResults=100", HttpStatusCode.OK, """
             {"total":2,"comments":[
               {"id":"10002","author":{"accountId":"a2","displayName":"Automation","accountType":"app"},"created":"2026-12-04T10:16:00.000+0100",
                "body":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"bot"}]}]}},

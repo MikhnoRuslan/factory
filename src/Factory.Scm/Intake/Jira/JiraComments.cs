@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
 
@@ -12,9 +13,18 @@ namespace Factory.Scm.Intake.Jira;
 /// <c>dark-factory:&lt;kind&gt;:&lt;key&gt;</c>: ADF has no invisible comment like GitHub's HTML one, and the tag is how
 /// the factory tells its own comments from people's replies and finds a question comment again after a restart.
 /// </summary>
-public static class JiraComments
+public static partial class JiraComments
 {
     public const string TagPrefix = "dark-factory:";
+
+    /// <summary>
+    /// A comment the factory wrote: its last line is the tag alone. A person who quotes a factory comment quotes the tag
+    /// after <c>&gt;</c>, or adds text after it, so the reply still counts.
+    /// </summary>
+    public static bool IsFactoryComment(string text) => TagLine().IsMatch(text.TrimEnd());
+
+    /// <summary>The factory's comment with exactly this tag.</summary>
+    public static bool HasTag(string text, string tag) => IsFactoryComment(text) && text.TrimEnd().EndsWith("`" + tag + "`", StringComparison.Ordinal);
 
     /// <summary>The tag of the question comment of one Refinement run: an opaque key, nothing of the factory's records.</summary>
     public static string QuestionsTag(long stepRunId) => Tag("questions", "questions:" + stepRunId.ToString(CultureInfo.InvariantCulture));
@@ -76,9 +86,9 @@ public static class JiraComments
         ],
         taskUrl, Tag(cancelled ? "cancelled" : "failed", "ended"), "Details in the factory: ");
 
-    public static JsonObject Done(string? pullRequestUrl, string? branch, string? taskUrl) => Document(
+    public static JsonObject Done(string? pullRequestUrl, string? branch, bool merged, string? taskUrl) => Document(
         [pullRequestUrl is not null
-            ? Paragraph(Adf.Text("The work on this issue is ready for review: "), Adf.Link(pullRequestUrl, pullRequestUrl))
+            ? Paragraph(Adf.Text(merged ? "The work on this issue is merged: " : "The work on this issue is ready for review: "), Adf.Link(pullRequestUrl, pullRequestUrl))
             : Paragraph(Adf.Text("The work on this issue is ready on the branch "), Adf.Code(branch ?? "(unknown)"), Adf.Text("."))],
         taskUrl, Tag("done", "done"), "Task in the factory: ");
 
@@ -119,6 +129,9 @@ public static class JiraComments
     }
 
     private static JsonObject Paragraph(params JsonObject[] inline) => Adf.Paragraph(inline);
+
+    [GeneratedRegex(@"(?:^|\n)`dark-factory:[a-z]+:[0-9a-f]{12}`$")]
+    private static partial Regex TagLine();
 
     private static string Tag(string kind, string key)
     {

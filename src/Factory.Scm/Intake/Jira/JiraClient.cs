@@ -53,7 +53,13 @@ public interface IJiraClient
     /// <summary>Issues matching <paramref name="jql"/> in its order, at most <paramref name="limit"/>.</summary>
     Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, int limit, CancellationToken cancellationToken = default);
 
-    /// <summary>The issue's comments, oldest first.</summary>
+    /// <summary>
+    /// The issue read directly, not through the search index, which may lag behind a label edit by seconds; null when
+    /// it is gone or hidden.
+    /// </summary>
+    Task<JiraIssue?> GetIssueAsync(string key, CancellationToken cancellationToken = default);
+
+    /// <summary>The issue's newest comments (up to a thousand), oldest first.</summary>
     Task<IReadOnlyList<JiraComment>> ListCommentsAsync(string key, CancellationToken cancellationToken = default);
 
     /// <summary>Adds a comment whose body is an ADF document (<see cref="Adf.Doc"/>).</summary>
