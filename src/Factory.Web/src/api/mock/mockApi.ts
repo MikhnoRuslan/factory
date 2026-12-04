@@ -1628,7 +1628,7 @@ export function toYaml(p: Profile): string {
     ? ''
     : 'skills:\n' + [...bound].map(([path, steps]) => `  - { path: ${q(path)}, steps: [${steps.join(', ')}] }`).join('\n') + '\n'
   // Same layout as the backend's factory.yaml (T-006): critic rounds under steps, parallelism under tasks.
-  return `version: 3
+  return `version: 4
 tasks:
   max_parallel: ${p.maxParallel}
 steps:

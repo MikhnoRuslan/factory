@@ -201,6 +201,8 @@ export const common: Messages<typeof en> = {
     reviewer_login: '«{{login}}»: логин из латинских букв, цифр, «_», «.», «-»',
     branch_template_key: 'в шаблоне нужен {key}: ключ тикета или номер issue',
     branch_template_invalid: '«{{template}}» не даёт допустимого имени ветки',
+    label_invalid: '«{{label}}»: одна метка до 50 символов, без пробелов и запятых',
+    label_duplicate: '«{{label}}» уже занята другой меткой',
     name_required: 'имя обязательно',
     name_format: 'только строчные латинские буквы, цифры и дефис',
     name_unique: 'имя должно быть уникальным',

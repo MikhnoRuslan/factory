@@ -12,7 +12,7 @@ public sealed record ProfileMigration(int From, string Description, Action<JsonO
 /// </summary>
 public sealed class ProfileFormat
 {
-    public const int LatestVersion = 3;
+    public const int LatestVersion = 4;
 
     private readonly Dictionary<int, ProfileMigration> _migrations;
 
@@ -45,7 +45,68 @@ public sealed class ProfileFormat
         }),
         // Nothing to rewrite: a document without release.branch gets the factory's default template.
         new ProfileMigration(2, "release.branch names the branch of a ticket task (T-047), feature/{key} by default", _ => { }),
+        new ProfileMigration(3, "tasks.labels names the labels of Jira and GitHub Issues alike; tasks.github is gone", MoveLabels),
     ]);
+
+    /// <summary>
+    /// The Jira label names move to <c>tasks.labels</c>; GitHub's trigger label moves there only when Jira named none,
+    /// since one set of labels now serves both. A name the new rules would refuse (spaces, a clash with another label,
+    /// say a GitHub trigger <c>agent-done</c>) is dropped for the default rather than making a stored profile invalid.
+    /// </summary>
+    private static void MoveLabels(JsonObject document)
+    {
+        if (document["tasks"] is not JsonObject tasks)
+        {
+            return;
+        }
+
+        string[] keys = ["trigger", "question", "blocked", "failed", "done"];
+        var defaults = IssueLabelNames.Of(null).All.Select(l => l.Name).ToArray();
+        var chosen = (string[])defaults.Clone();
+        var moved = new bool[keys.Length];
+        void Offer(int index, JsonNode? value)
+        {
+            if (!moved[index] && value is JsonValue text && text.TryGetValue<string>(out var name) && IssueLabelNames.IsValid(name.Trim()))
+            {
+                chosen[index] = name.Trim();
+                moved[index] = true;
+            }
+        }
+
+        if (tasks["jira"] is JsonObject jira)
+        {
+            for (var i = 0; i < keys.Length; i++)
+            {
+                Offer(i, jira[keys[i] + "_label"]);
+                jira.Remove(keys[i] + "_label");
+            }
+        }
+
+        if (tasks["github"] is JsonObject github)
+        {
+            Offer(0, github["trigger_label"]);
+        }
+
+        tasks.Remove("github");
+
+        // A moved name that clashes with another label goes back to its default; defaults never clash with each other.
+        for (var changed = true; changed;)
+        {
+            changed = false;
+            for (var i = 0; i < keys.Length; i++)
+            {
+                if (moved[i] && Enumerable.Range(0, keys.Length).Any(j => j != i && string.Equals(chosen[i], chosen[j], StringComparison.OrdinalIgnoreCase)))
+                {
+                    (chosen[i], moved[i], changed) = (defaults[i], false, true);
+                }
+            }
+        }
+
+        if (moved.Any(m => m) && !tasks.ContainsKey("labels"))
+        {
+            tasks["labels"] = new JsonObject([.. keys.Index().Where(k => moved[k.Index]).Select(k => KeyValuePair.Create(k.Item, (JsonNode?)chosen[k.Index]))]);
+        }
+    }
 
     public int CurrentVersion { get; }
 

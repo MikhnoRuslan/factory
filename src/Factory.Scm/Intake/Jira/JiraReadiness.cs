@@ -44,7 +44,7 @@ public sealed class JiraReadiness(IJiraClient jira) : IReadinessCheck
                 return [Item(ReadinessStatus.Failed, "jira_project_missing", at)];
             }
 
-            var names = JiraIntakeNames.Of(context.Profile.Tasks.Jira);
+            var names = IssueLabelNames.Of(context.Profile.Tasks.Labels);
             await jira.SearchAsync(JiraIssueIntake.TriggerJql(projectKey!, names), 1, cancellationToken);
             return [Item(ReadinessStatus.Ok, "jira_project_found", new Dictionary<string, string>(at) { ["label"] = names.Trigger })];
         }

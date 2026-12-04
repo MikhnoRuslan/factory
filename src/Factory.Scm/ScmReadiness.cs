@@ -98,8 +98,10 @@ public sealed class ScmReadiness(ScmGateway gateway, WorkspaceManager workspaces
             items.Add(new ReadinessItem(ReadinessGroup.Access, "scm.push", ReadinessStatus.Failed, "scm_failed", Output: e.Message));
         }
 
-        if (context.Profile.Tasks.Sources.Contains(TaskSourceKind.GitHub) && context.Profile.Tasks.GitHub?.TriggerLabel is { } label)
+        if (context.Profile.Tasks.Sources.Contains(TaskSourceKind.GitHub))
         {
+            // The result labels are created with the first issue that gets one; the trigger must exist for a person to set it.
+            var label = IssueLabelNames.Of(context.Profile.Tasks.Labels).Trigger;
             try
             {
                 var exists = await provider.HasLabelAsync(repository, label, cancellationToken);

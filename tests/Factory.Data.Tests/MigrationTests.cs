@@ -8,9 +8,9 @@ public sealed class MigrationTests(PostgresFixture postgres) : IAsyncLifetime
 {
     private static readonly string[] Tables =
     [
-        "acceptance_reports", "agent_logs", "eval_case_results", "eval_runs", "human_actions", "memory_candidates", "memory_events", "memory_fact_versions", "memory_facts",
-        "memory_harvests", "memory_receipts", "plan_drafts", "profile_repo_changes", "project_checks", "project_file_versions", "project_files", "project_profiles", "projects",
-        "rate_limit_snapshots", "schema_migrations", "step_executions", "step_runs", "task_events", "tasks", "token_usage",
+        "acceptance_reports", "agent_logs", "eval_case_results", "eval_runs", "human_actions", "issue_labels", "memory_candidates", "memory_events", "memory_fact_versions",
+        "memory_facts", "memory_harvests", "memory_receipts", "notifications", "plan_drafts", "profile_repo_changes", "project_checks", "project_file_versions", "project_files",
+        "project_notification_recipients", "project_profiles", "project_variables", "projects", "rate_limit_snapshots", "schema_migrations", "step_executions", "step_runs", "task_events", "tasks", "token_usage",
     ];
 
     private NpgsqlDataSource _db = null!;

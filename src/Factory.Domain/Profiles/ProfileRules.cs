@@ -21,6 +21,7 @@ public static partial class ProfileRules
         CheckSwitches(profile, errors);
         CheckReviewers(profile, errors);
         CheckBranch(profile, errors);
+        CheckLabels(profile, errors);
         var customNames = CheckCustomSteps(profile, errors);
         CheckHooks(profile, customNames, errors);
         CheckSkills(profile, customNames, errors);
@@ -136,6 +137,23 @@ public static partial class ProfileRules
         if (TaskBranches.TemplateError(p.Release.Branch) is { } code)
         {
             errors.Add(new ProfileError("release.branch", code, new Dictionary<string, object> { ["template"] = p.Release.Branch }));
+        }
+    }
+
+    /// <summary>The issue labels: each one label in both trackers, and no two the same (the state would be ambiguous).</summary>
+    private static void CheckLabels(FactoryProfile p, List<ProfileError> errors)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, name) in IssueLabelNames.Of(p.Tasks.Labels).All)
+        {
+            if (!IssueLabelNames.IsValid(name))
+            {
+                errors.Add(new ProfileError(path, ProfileErrorCodes.LabelInvalid, new Dictionary<string, object> { ["label"] = name }));
+            }
+            else if (!seen.Add(name))
+            {
+                errors.Add(new ProfileError(path, ProfileErrorCodes.LabelDuplicate, new Dictionary<string, object> { ["label"] = name }));
+            }
         }
     }
 

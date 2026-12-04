@@ -1,5 +1,5 @@
 # Factory defaults: a project profile without .factory/ gets exactly this; a factory.yaml overrides field by field.
-version: 3
+version: 4
 
 tasks:
   sources: [manual]

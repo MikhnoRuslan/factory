@@ -85,51 +85,70 @@ public enum TaskSourceKind
 public sealed record TasksSettings
 {
     public IReadOnlyList<TaskSourceKind> Sources { get; init; } = [];
-    public JiraIntake? Jira { get; init; }
 
-    [JsonPropertyName("github")]
-    public GitHubIntake? GitHub { get; init; }
+    /// <summary>The labels of Jira issues and GitHub Issues alike; see <see cref="IssueLabelNames"/>.</summary>
+    public IssueLabels? Labels { get; init; }
+    public JiraIntake? Jira { get; init; }
     public int MaxParallel { get; init; }
 }
 
 /// <summary>
-/// Tasks from Jira issues (T-013): the trigger label hands an issue to the factory, which takes the label off and
-/// shows how the task goes with one result label at a time. Every name has a default, see <see cref="JiraIntakeNames"/>.
+/// The labels of the issue trackers (T-012, T-013), the same for Jira and GitHub Issues: the trigger label hands an issue
+/// to the factory, which takes it off and shows how the task goes with one result label at a time. The factory writes
+/// nothing else into an issue: questions, plans and STOPs go to its Inbox and to mail. Every name has a default, see
+/// <see cref="IssueLabelNames"/>.
 /// </summary>
-public sealed record JiraIntake
+public sealed record IssueLabels
 {
-    public string? ProjectKey { get; init; }
-    public string? TriggerLabel { get; init; }
-    public string? QuestionLabel { get; init; }
-    public string? BlockedLabel { get; init; }
-    public string? FailedLabel { get; init; }
-    public string? DoneLabel { get; init; }
-
-    /// <summary>The status a done task's issue moves to, by the transition that leads there.</summary>
-    public string? ReviewStatus { get; init; }
+    public string? Trigger { get; init; }
+    public string? Question { get; init; }
+    public string? Blocked { get; init; }
+    public string? Failed { get; init; }
+    public string? Done { get; init; }
 }
 
-/// <summary>The label and status names of the Jira intake with the defaults filled in.</summary>
-public sealed record JiraIntakeNames(
-    string Trigger, string Question, string Blocked, string Failed, string Done, string ReviewStatus)
+/// <summary>The label names of the issue trackers with the defaults filled in.</summary>
+public sealed record IssueLabelNames(string Trigger, string Question, string Blocked, string Failed, string Done)
 {
-    public static JiraIntakeNames Of(JiraIntake? intake) => new(
-        Name(intake?.TriggerLabel, "agent"),
-        Name(intake?.QuestionLabel, "agent-question"),
-        Name(intake?.BlockedLabel, "agent-blocked"),
-        Name(intake?.FailedLabel, "agent-failed"),
-        Name(intake?.DoneLabel, "agent-done"),
-        Name(intake?.ReviewStatus, "Under Review"));
+    public static IssueLabelNames Of(IssueLabels? labels) => new(
+        Name(labels?.Trigger, "agent"),
+        Name(labels?.Question, "agent-question"),
+        Name(labels?.Blocked, "agent-blocked"),
+        Name(labels?.Failed, "agent-failed"),
+        Name(labels?.Done, "agent-done"));
 
     /// <summary>The labels that tell how a task went: one of them at a time is on the issue.</summary>
     public IReadOnlyList<string> ResultLabels => [Question, Blocked, Failed, Done];
 
-    private static string Name(string? value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
+    /// <summary>All five with the profile path of each, the trigger first.</summary>
+    public IReadOnlyList<(string Path, string Name)> All =>
+    [
+        ("tasks.labels.trigger", Trigger),
+        ("tasks.labels.question", Question),
+        ("tasks.labels.blocked", Blocked),
+        ("tasks.labels.failed", Failed),
+        ("tasks.labels.done", Done),
+    ];
+
+    /// <summary>
+    /// A name both trackers take as one label: Jira splits labels at spaces, and a comma separates labels in GitHub's
+    /// issue filter; <c>.</c> and <c>..</c> would turn into other paths of GitHub's label URLs.
+    /// </summary>
+    public static bool IsValid(string name) =>
+        name.Length is > 0 and <= 50 && name is not ("." or "..") && !name.Any(c => char.IsWhiteSpace(c) || c == ',' || char.IsControl(c));
+
+    internal static string Name(string? value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
 }
 
-public sealed record GitHubIntake
+/// <summary>Tasks from Jira issues (T-013): the Jira project, and where a done task's issue moves.</summary>
+public sealed record JiraIntake
 {
-    public string? TriggerLabel { get; init; }
+    public string? ProjectKey { get; init; }
+
+    /// <summary>The status a done task's issue moves to, by the transition that leads there; default Under Review.</summary>
+    public string? ReviewStatus { get; init; }
+
+    public static string ReviewStatusOf(JiraIntake? intake) => IssueLabelNames.Name(intake?.ReviewStatus, "Under Review");
 }
 
 public sealed record EnvironmentSettings

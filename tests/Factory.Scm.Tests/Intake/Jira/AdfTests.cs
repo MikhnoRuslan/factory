@@ -5,7 +5,7 @@ using Factory.Scm.Intake.Jira;
 
 namespace Factory.Scm.Tests.Intake.Jira;
 
-/// <summary>ADF to text for the agents and the answer reader, text to ADF for the factory's comments (T-013).</summary>
+/// <summary>ADF to text for the agents (T-013).</summary>
 public sealed class AdfTests
 {
     [Fact]
@@ -32,11 +32,11 @@ public sealed class AdfTests
     }
 
     [Fact]
-    public void Reply_typed_as_a_numbered_list_answers_like_a_numbered_reply()
+    public void Numbered_list_reads_as_numbered_lines_with_nested_items_indented()
     {
-        var reply = JsonNode.Parse("""
+        var description = JsonNode.Parse("""
             {"type":"doc","version":1,"content":[
-              {"type":"paragraph","content":[{"type":"text","text":"Here you go:"}]},
+              {"type":"paragraph","content":[{"type":"text","text":"Steps:"}]},
               {"type":"orderedList","attrs":{"order":1},"content":[
                 {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"REST"}]},
                   {"type":"orderedList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"v2 only"}]}]}]}]},
@@ -44,31 +44,8 @@ public sealed class AdfTests
             ]}
             """);
 
-        var answers = IssueQuestions.ReadAnswers(Adf.ToText(reply), [new("q1", "Which API?"), new("q2", "CSV or JSON?")]);
-
-        Assert.Equal("REST\n   1. v2 only", answers!["q1"]);
-        Assert.Equal("CSV", answers["q2"]);
+        Assert.Equal("Steps:\n\n1. REST\n   1. v2 only\n2. CSV", Adf.ToText(description));
     }
-
-    [Fact]
-    public void Questions_comment_round_trips_its_list_and_tag()
-    {
-        var names = Domain.Profiles.JiraIntakeNames.Of(null);
-
-        var text = Adf.ToText(JiraComments.Questions(42, [new("q1", "Which API?"), new("q2", "CSV\nor JSON?")], names, null));
-
-        Assert.Contains("1. Which API?\n2. CSV\n   or JSON?", text, StringComparison.Ordinal);
-        Assert.Contains("`agent`", text, StringComparison.Ordinal);
-        Assert.EndsWith("`" + JiraComments.QuestionsTag(42) + "`", text, StringComparison.Ordinal);
-    }
-
-    [Theory]
-    [InlineData("Done.\n`dark-factory:done:0123456789ab`", true)]
-    [InlineData("> Done.\n> `dark-factory:done:0123456789ab`\n\nNot yet: also JSON.", false)]
-    [InlineData("`dark-factory:done:0123456789ab` is what it said", false)]
-    [InlineData("mentions dark-factory:done:0123456789ab", false)]
-    public void Factory_comment_is_told_by_its_tag_line_alone(string text, bool factory) =>
-        Assert.Equal(factory, JiraComments.IsFactoryComment(text));
 
     [Fact]
     public void Plain_string_is_kept_as_is() => Assert.Equal("wiki *text*", Adf.ToText(JsonValue.Create("wiki *text*")));

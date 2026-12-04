@@ -902,6 +902,8 @@ export type ValidationCode =
   | 'reviewer_login'
   | 'branch_template_key'
   | 'branch_template_invalid'
+  | 'label_invalid'
+  | 'label_duplicate'
   | 'name_required'
   | 'name_format'
   | 'name_unique'

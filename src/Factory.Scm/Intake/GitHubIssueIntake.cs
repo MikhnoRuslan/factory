@@ -20,51 +20,44 @@ public sealed record GitHubIntakeOptions
     public TimeSpan Interval { get; init; } = TimeSpan.FromMinutes(1);
 }
 
-/// <summary>What one pass of the intake did.</summary>
-public sealed record IntakePass(int Created, int QuestionsPosted, int Answered)
-{
-    public static IntakePass operator +(IntakePass a, IntakePass b) =>
-        new(a.Created + b.Created, a.QuestionsPosted + b.QuestionsPosted, a.Answered + b.Answered);
-}
-
 /// <summary>
-/// Tasks from GitHub Issues by polling (T-012, ADR-0012, clarified 2026-12-02): a local factory is not reachable by
-/// webhooks. Every pass reads, for each GitHub project whose profile lists <c>github</c> in <c>tasks.sources</c>, the
-/// open issues with the profile's <c>tasks.github.trigger_label</c>:
+/// Tasks from GitHub Issues by polling (T-012, ADR-0012, clarified 2026-12-04): a local factory is not reachable by
+/// webhooks. Every pass, for each GitHub project whose profile lists <c>github</c> in <c>tasks.sources</c>, with the same
+/// labels as Jira (<c>tasks.labels</c>, <see cref="IssueLabelNames"/>):
 /// <list type="bullet">
-/// <item>an issue without a task becomes a queued task with the external reference <c>owner/repo#N</c> (idempotent);</item>
-/// <item>a task of such an issue that waits for answers gets its Refinement questions as one issue comment, posted once
-/// per Refinement run, and a later reply by the issue's author or a repository owner, member or collaborator that
-/// numbers its answers (<see cref="IssueQuestions"/>) answers them.</item>
+/// <item>
+/// the open issues with the trigger label (default <c>agent</c>) are taken: the factory takes the label off and creates
+/// a task with the reference <c>owner/repo#N</c>. An issue whose last task failed or was cancelled gets a new attempt;
+/// one whose task goes on keeps it (a paused task resumes).
+/// </item>
+/// <item>
+/// the issues of tasks that changed since get one result label at a time (<see cref="IssueShown"/>).
+/// </item>
 /// </list>
-/// An issue that lost the label or was closed is left alone: the label is how a maintainer hands an issue to the factory.
+/// The factory writes nothing else into an issue: questions, plans and STOPs are answered in its Inbox.
 /// </summary>
 public sealed partial class GitHubIssueIntake(
     ProjectRepository projects,
     ProfileRepository profiles,
     TaskRepository tasks,
     HumanActionRepository actions,
+    IssueLabelRepository labels,
     TaskEngine engine,
     IEnumerable<IIssueTracker> trackers,
     ILogger<GitHubIssueIntake> logger)
 {
-    /// <summary>The journal entry that records the question comment of a Refinement run.</summary>
-    public const string QuestionsPostedEvent = "questions_posted";
-
-    private static readonly HashSet<string> TrustedAssociations = new(["OWNER", "MEMBER", "COLLABORATOR"], StringComparer.Ordinal);
-
     private readonly HashSet<long> _warned = [];
 
     public async Task<IntakePass> PollAsync(CancellationToken cancellationToken)
     {
-        var pass = new IntakePass(0, 0, 0);
+        var pass = IntakePass.None;
         foreach (var project in await projects.ListAsync(cancellationToken))
         {
             try
             {
-                if (await TriggerLabelAsync(project, cancellationToken) is { } label)
+                if (await NamesAsync(project, cancellationToken) is { } names)
                 {
-                    pass += await PollProjectAsync(project, label, cancellationToken);
+                    pass += await PollProjectAsync(project, names, cancellationToken);
                 }
             }
             catch (Exception e) when (!cancellationToken.IsCancellationRequested)
@@ -76,8 +69,8 @@ public sealed partial class GitHubIssueIntake(
         return pass;
     }
 
-    /// <summary>The label of a project that takes tasks from GitHub Issues; null when it does not.</summary>
-    private async Task<string?> TriggerLabelAsync(Project project, CancellationToken cancellationToken)
+    /// <summary>The labels of a project that takes tasks from GitHub Issues; null when it does not.</summary>
+    private async Task<IssueLabelNames?> NamesAsync(Project project, CancellationToken cancellationToken)
     {
         var stored = await profiles.GetCurrentAsync(project.Id, cancellationToken);
         var profile = stored is null ? null : ProfileLoader.FromJson(stored.ProfileJson).Profile;
@@ -86,8 +79,7 @@ public sealed partial class GitHubIssueIntake(
             return null;
         }
 
-        var label = profile.Tasks.GitHub?.TriggerLabel?.Trim();
-        if (project.Scm != Domain.Scm.GitHub || string.IsNullOrEmpty(label))
+        if (project.Scm != Domain.Scm.GitHub)
         {
             if (_warned.Add(project.Id))
             {
@@ -98,169 +90,105 @@ public sealed partial class GitHubIssueIntake(
         }
 
         _warned.Remove(project.Id);
-        return label;
+        return IssueLabelNames.Of(profile.Tasks.Labels);
     }
 
-    private async Task<IntakePass> PollProjectAsync(Project project, string label, CancellationToken cancellationToken)
+    private async Task<IntakePass> PollProjectAsync(Project project, IssueLabelNames names, CancellationToken cancellationToken)
     {
         var tracker = trackers.FirstOrDefault(t => t.Kind == project.Scm)
             ?? throw new ScmException($"The factory has no issue tracker for {project.Scm}.");
         var repository = tracker.ParseRepository(project.RepoUrl);
-        var issues = (await tracker.ListOpenIssuesAsync(repository, label, cancellationToken))
-            .DistinctBy(i => i.Number) // a page boundary that shifts between two requests can repeat an issue
-            .ToDictionary(i => Reference(repository, i.Number), StringComparer.Ordinal);
+        var pass = IntakePass.None;
 
-        var created = 0;
-        foreach (var (reference, issue) in issues)
+        // A page boundary that shifts between two requests can repeat an issue.
+        foreach (var issue in (await tracker.ListOpenIssuesAsync(repository, names.Trigger, cancellationToken)).DistinctBy(i => i.Number))
         {
-            var (task, isNew) = await tasks.AddAsync(new NewTask(project.Id, TaskSource.GitHub, reference, issue.Title, issue.Body), cancellationToken);
-            if (isNew)
-            {
-                created++;
-                LogCreated(task.Id, reference);
-            }
-        }
-
-        var posted = 0;
-        var answered = 0;
-        foreach (var task in await WaitingForAnswersAsync(project.Id, cancellationToken))
-        {
-            if (task.ExternalRef is null || !issues.TryGetValue(task.ExternalRef, out var issue))
-            {
-                continue;
-            }
-
             try
             {
-                var (questionsPosted, answersRead) = await ConverseAsync(tracker, repository, task, issue, cancellationToken);
-                posted += questionsPosted ? 1 : 0;
-                answered += answersRead ? 1 : 0;
+                pass += await TakeAsync(project, tracker, repository, names, issue, cancellationToken);
             }
             catch (Exception e) when (!cancellationToken.IsCancellationRequested)
             {
-                LogConversationFailed(e, task.Id, task.ExternalRef);
+                LogIssueFailed(e, Reference(repository, issue.Number));
             }
         }
 
-        return new IntakePass(created, posted, answered);
+        foreach (var (task, before) in await labels.ListChangedAsync(project.Id, TaskSource.GitHub, cancellationToken))
+        {
+            try
+            {
+                pass += await ShowAsync(tracker, repository, task, before, names, cancellationToken);
+            }
+            catch (Exception e) when (!cancellationToken.IsCancellationRequested)
+            {
+                LogShowFailed(e, task.Id, task.ExternalRef);
+            }
+        }
+
+        return pass;
     }
 
-    private async Task<List<FactoryTask>> WaitingForAnswersAsync(long projectId, CancellationToken cancellationToken)
+    /// <summary>The trigger label is on the issue: a new task, or the issue's task goes on.</summary>
+    private async Task<IntakePass> TakeAsync(
+        Project project, IIssueTracker tracker, ScmRepository repository, IssueLabelNames names, Issue issue, CancellationToken cancellationToken)
     {
-        const int page = 200;
-        var waiting = new List<FactoryTask>();
-        for (var offset = 0; ; offset += page)
+        var reference = Reference(repository, issue.Number);
+        var task = await tasks.FindByExternalRefAsync(project.Id, TaskSource.GitHub, reference, cancellationToken);
+
+        // A task that ended before the factory took its label off (T-012 left it on) is not a hand-back: its label just
+        // comes off now, and adding it again starts a new attempt.
+        var earlier = task is null ? null : await labels.GetAsync(task.Id, cancellationToken);
+        if (task is null || (task.Status is FactoryTaskStatus.Stopped or FactoryTaskStatus.Cancelled && earlier is not null))
         {
-            var listed = await tasks.ListAsync(new TaskFilter(projectId, [FactoryTaskStatus.WaitingHuman]), offset, page, cancellationToken);
-            waiting.AddRange(listed.Items.Where(t => t is { Source: TaskSource.GitHub, WaitingKind: WaitingKind.Answers }));
-            if (listed.Items.Count < page)
+            // Off before the task exists: a trigger that stayed on after a failed edit must not start another attempt
+            // once this one ends. A result label of an earlier attempt goes with it: the issue is in work now.
+            string[] off = earlier?.Label is { } old ? [names.Trigger, .. names.ResultLabels, old] : [names.Trigger, .. names.ResultLabels];
+            await tracker.UpdateLabelsAsync(repository, issue.Number, [], off, cancellationToken);
+            var (created, isNew) = await tasks.AddAsync(new NewTask(project.Id, TaskSource.GitHub, reference, issue.Title, issue.Body), cancellationToken);
+            if (!isNew)
             {
-                return waiting;
-            }
-        }
-    }
-
-    /// <summary>Posts the questions of the task's Refinement run once, then looks for a reply that answers them.</summary>
-    private async Task<(bool Posted, bool Answered)> ConverseAsync(
-        IIssueTracker tracker, ScmRepository repository, FactoryTask task, Issue issue, CancellationToken cancellationToken)
-    {
-        var waiting = task.WaitingJson is null ? null : JsonNode.Parse(task.WaitingJson);
-        if (waiting?["step_run_id"] is not JsonValue runValue || !runValue.TryGetValue<long>(out var stepRunId))
-        {
-            return (false, false);
-        }
-
-        var questions = ReadQuestions(waiting["result"]?["questions"]);
-        if (questions.Count == 0)
-        {
-            return (false, false);
-        }
-
-        var posted = false;
-        var question = await PostedQuestionAsync(task.Id, stepRunId, cancellationToken);
-        if (question is null)
-        {
-            // A restart between posting and recording finds the comment by its marker instead of posting it again. Only
-            // a comment by someone with a role in the repository counts (the factory's account has one: it pushes),
-            // so a stranger who copies the marker cannot suppress the questions.
-            var marker = IssueQuestions.Marker(stepRunId);
-            var comment = (await tracker.ListCommentsAsync(repository, issue.Number, null, cancellationToken))
-                .FirstOrDefault(c => c.Body.Contains(marker, StringComparison.Ordinal) && TrustedAssociations.Contains(c.AuthorAssociation));
-            if (comment is null)
-            {
-                comment = await tracker.AddCommentAsync(repository, issue.Number, IssueQuestions.Comment(stepRunId, questions), cancellationToken);
-                posted = true;
-                LogQuestionsPosted(task.Id, comment.Url);
+                return IntakePass.None;
             }
 
-            await tasks.AppendEventAsync(task.Id, QuestionsPostedEvent, EventActor.System, stepRunId, new JsonObject
-            {
-                ["channel"] = "github",
-                ["comment_id"] = comment.Id,
-                ["comment_url"] = comment.Url,
-                ["created_at"] = comment.CreatedAt,
-            }.ToJsonString(), cancellationToken);
-            question = (comment.Id, comment.CreatedAt);
+            await labels.SaveAsync(created.Id, new IssueLabelState(IssueShown.Running, null, created.UpdatedAt), cancellationToken);
+            LogCreated(created.Id, reference);
+            return new IntakePass(1, 0);
         }
 
-        // The newest reply that maps wins: a corrected reply replaces a malformed one. GitHub's since is by update time
-        // and in whole seconds; the id decides what came after the question.
-        var since = question.Value.CreatedAt.AddMinutes(-1);
-        var replies = (await tracker.ListCommentsAsync(repository, issue.Number, since, cancellationToken))
-            .Where(c => c.Id > question.Value.Id && IsTrusted(c, issue) && !c.Body.Contains(IssueQuestions.MarkerPrefix, StringComparison.Ordinal))
-            .OrderByDescending(c => c.Id);
-        foreach (var reply in replies)
+        if (task.Status == FactoryTaskStatus.Paused)
         {
-            if (IssueQuestions.ReadAnswers(reply.Body, questions) is not { } answers)
-            {
-                continue;
-            }
-
-            var payload = new JsonObject
-            {
-                ["answers"] = new JsonObject([.. answers.Select(a => KeyValuePair.Create(a.Key, (JsonNode?)a.Value))]),
-                ["step_run_id"] = stepRunId,
-                ["comment_url"] = reply.Url,
-            };
-            await actions.AddAsync(task.Id, HumanActionKind.AnswerQuestions, payload.ToJsonString(), "github:" + reply.Author, cancellationToken);
-
-            // Applied now, as the API does, so the next pass does not find the task still waiting.
+            await actions.AddAsync(task.Id, HumanActionKind.Resume, new JsonObject().ToJsonString(), "github", cancellationToken);
             await engine.ApplyHumanActionsAsync(cancellationToken: cancellationToken);
-            LogAnswered(task.Id, reply.Url);
-            return (posted, true);
         }
 
-        return (posted, false);
+        await tracker.UpdateLabelsAsync(repository, issue.Number, [], [names.Trigger], cancellationToken);
+        return IntakePass.None;
     }
 
-    /// <summary>The question comment already recorded for this Refinement run.</summary>
-    private async Task<(long Id, DateTimeOffset CreatedAt)?> PostedQuestionAsync(long taskId, long stepRunId, CancellationToken cancellationToken)
+    /// <summary>Brings the issue's result label up to date with its task.</summary>
+    private async Task<IntakePass> ShowAsync(
+        IIssueTracker tracker, ScmRepository repository, FactoryTask task, IssueLabelState? before, IssueLabelNames names, CancellationToken cancellationToken)
     {
-        var recorded = (await tasks.ListEventsAsync(taskId, cancellationToken))
-            .LastOrDefault(e => e.Kind == QuestionsPostedEvent && e.StepRunId == stepRunId && e.DetailJson is not null);
-        var detail = recorded is null ? null : JsonNode.Parse(recorded.DetailJson!);
-        return detail?["comment_id"] is JsonValue id && id.TryGetValue<long>(out var commentId)
-            && detail["created_at"] is JsonValue at && at.TryGetValue<DateTimeOffset>(out var createdAt)
-            ? (commentId, createdAt)
-            : null;
+        var shown = IssueShown.Of(task, names);
+        var number = NumberOf(task.ExternalRef);
+        var edit = number is not null && !shown.IsShownBy(before) && shown.NeedsLabelEdit(before);
+        if (edit)
+        {
+            var (add, remove) = shown.LabelEdit(before, names);
+            await tracker.UpdateLabelsAsync(repository, number!.Value, add, remove, cancellationToken);
+        }
+
+        await labels.SaveAsync(task.Id, number is null && before is not null ? before with { TaskUpdatedAt = task.UpdatedAt } : shown.Record(task),
+            cancellationToken);
+        return new IntakePass(0, edit ? 1 : 0);
     }
 
-    /// <summary>
-    /// Whose reply counts: the issue's author or someone with a role in the repository. Anyone can comment on a public
-    /// issue; only they can answer for it. Bots never answer.
-    /// </summary>
-    private static bool IsTrusted(IssueComment comment, Issue issue) =>
-        !comment.IsBot
-        && (string.Equals(comment.Author, issue.Author, StringComparison.OrdinalIgnoreCase) || TrustedAssociations.Contains(comment.AuthorAssociation));
-
-    internal static List<Question> ReadQuestions(JsonNode? questions) =>
-        questions is not JsonArray items
-            ? []
-            : [.. items.OfType<JsonObject>()
-                .Select(q => (Id: q["id"] is JsonValue id && id.TryGetValue<string>(out var i) ? i : null,
-                    Text: q["text"] is JsonValue text && text.TryGetValue<string>(out var t) ? t : null))
-                .Where(q => !string.IsNullOrWhiteSpace(q.Id) && !string.IsNullOrWhiteSpace(q.Text))
-                .Select(q => new Question(q.Id!, q.Text!))];
+    /// <summary>The issue number of a reference <c>owner/repo#N</c>.</summary>
+    public static int? NumberOf(string? reference) =>
+        reference?.LastIndexOf('#') is int hash and >= 0
+        && int.TryParse(reference.AsSpan(hash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0
+            ? number
+            : null;
 
     /// <summary>The external reference of an issue: <c>owner/repo#N</c>.</summary>
     public static string Reference(ScmRepository repository, int number) =>
@@ -269,21 +197,18 @@ public sealed partial class GitHubIssueIntake(
     [LoggerMessage(Level = LogLevel.Information, Message = "Task {TaskId} created from issue {Issue}")]
     private partial void LogCreated(long taskId, string issue);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Questions of task {TaskId} posted as {Comment}")]
-    private partial void LogQuestionsPosted(long taskId, string comment);
-
-    [LoggerMessage(Level = LogLevel.Information, Message = "Task {TaskId} answered by {Comment}")]
-    private partial void LogAnswered(long taskId, string comment);
-
     [LoggerMessage(Level = LogLevel.Warning,
-        Message = "Project {Project} lists github in tasks.sources but is not polled: it needs a GitHub repository and tasks.github.trigger_label")]
+        Message = "Project {Project} lists github in tasks.sources but is not polled: it needs a GitHub repository")]
     private partial void LogNotPolled(string project);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not read the issues of project {Project}; will retry")]
     private partial void LogProjectFailed(Exception exception, string project);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not ask or read the questions of task {TaskId} on {Issue}; will retry")]
-    private partial void LogConversationFailed(Exception exception, long taskId, string? issue);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not take issue {Issue}; will retry")]
+    private partial void LogIssueFailed(Exception exception, string issue);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not bring the labels of task {TaskId} ({Issue}) up to date; will retry")]
+    private partial void LogShowFailed(Exception exception, long taskId, string? issue);
 }
 
 /// <summary>Runs <see cref="GitHubIssueIntake"/> every <see cref="GitHubIntakeOptions.Interval"/>.</summary>
@@ -302,9 +227,9 @@ public sealed partial class GitHubIssueIntakeWorker(GitHubIssueIntake intake, Gi
             try
             {
                 var pass = await intake.PollAsync(stoppingToken);
-                if (pass.Created + pass.QuestionsPosted + pass.Answered > 0)
+                if (pass.Created + pass.Labelled > 0)
                 {
-                    LogPass(pass.Created, pass.QuestionsPosted, pass.Answered);
+                    LogPass(pass.Created, pass.Labelled);
                 }
             }
             catch (Exception e) when (!stoppingToken.IsCancellationRequested)
@@ -320,8 +245,8 @@ public sealed partial class GitHubIssueIntakeWorker(GitHubIssueIntake intake, Gi
     [LoggerMessage(Level = LogLevel.Information, Message = "GitHub intake started: every {Interval}")]
     private partial void LogStarted(TimeSpan interval);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "GitHub intake: {Created} tasks created, {Posted} question comments posted, {Answered} tasks answered")]
-    private partial void LogPass(int created, int posted, int answered);
+    [LoggerMessage(Level = LogLevel.Information, Message = "GitHub intake: {Created} tasks created, labels of {Labelled} issues changed")]
+    private partial void LogPass(int created, int labelled);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "GitHub intake pass failed; will retry")]
     private partial void LogPassFailed(Exception exception);
@@ -342,6 +267,7 @@ public static class IntakeServiceCollectionExtensions
         services.TryAddSingleton<ProfileRepository>();
         services.TryAddSingleton<TaskRepository>();
         services.TryAddSingleton<HumanActionRepository>();
+        services.TryAddSingleton<IssueLabelRepository>();
         services.AddSingleton<GitHubIssueIntake>();
         services.AddHostedService<GitHubIssueIntakeWorker>();
         return services;

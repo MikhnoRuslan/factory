@@ -39,24 +39,24 @@
           "uniqueItems": true,
           "items": { "enum": ["manual", "jira", "github"] }
         },
+        "labels": {
+          "description": "Labels of Jira issues and GitHub Issues alike; the factory writes nothing else into an issue.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trigger": { "description": "Hands an issue to the factory, which takes it off; default agent.", "$ref": "#/$defs/text" },
+            "question": { "description": "Set while the task waits for an answer or a plan approval in the Inbox; default agent-question.", "$ref": "#/$defs/text" },
+            "blocked": { "description": "Set when the task cannot go on as written; default agent-blocked.", "$ref": "#/$defs/text" },
+            "failed": { "description": "Set when the task failed; default agent-failed.", "$ref": "#/$defs/text" },
+            "done": { "description": "Set when the task released its pull request or branch; default agent-done.", "$ref": "#/$defs/text" }
+          }
+        },
         "jira": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "project_key": { "description": "Key of the Jira project the issues are taken from, e.g. ORD.", "$ref": "#/$defs/text" },
-            "trigger_label": { "description": "Label that hands an issue to the factory; default agent.", "$ref": "#/$defs/text" },
-            "question_label": { "description": "Set while the task waits for a human answer; default agent-question.", "$ref": "#/$defs/text" },
-            "blocked_label": { "description": "Set when the task cannot go on as written; default agent-blocked.", "$ref": "#/$defs/text" },
-            "failed_label": { "description": "Set when the task failed; default agent-failed.", "$ref": "#/$defs/text" },
-            "done_label": { "description": "Set when the task released its pull request or branch; default agent-done.", "$ref": "#/$defs/text" },
             "review_status": { "description": "Status the issue moves to when the task is done; default Under Review.", "$ref": "#/$defs/text" }
-          }
-        },
-        "github": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "trigger_label": { "$ref": "#/$defs/text" }
           }
         },
         "max_parallel": { "description": "Tasks of the project running at once, 1-5.", "type": "integer" }

@@ -49,7 +49,7 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
             INSERT INTO tasks (project_id, source, external_ref, title, description, status, branch_request)
             VALUES (@project_id, @source, @external_ref, @title, @description, 'queued', @branch_request)
             ON CONFLICT (project_id, source, external_ref)
-                WHERE external_ref IS NOT NULL AND (source <> 'jira' OR status NOT IN ('stopped', 'cancelled')) DO NOTHING
+                WHERE external_ref IS NOT NULL AND status NOT IN ('stopped', 'cancelled') DO NOTHING
             RETURNING {Columns}
             """,
             connection,
@@ -198,7 +198,7 @@ public sealed class TaskRepository(NpgsqlDataSource dataSource)
         return await reader.ReadAsync(cancellationToken) ? Read(reader) : null;
     }
 
-    /// <summary>The newest task of an issue: a Jira issue may have earlier attempts that failed (T-013).</summary>
+    /// <summary>The newest task of an issue: an issue may have earlier attempts that failed (T-012, T-013).</summary>
     public async Task<FactoryTask?> FindByExternalRefAsync(
         long projectId,
         TaskSource source,

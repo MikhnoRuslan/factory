@@ -212,6 +212,17 @@ public sealed class ProfileValidationTests
         Assert.Equal(("release.reviewers[1]", ProfileErrorCodes.ReviewerLogin), (error.Path, error.Code));
     }
 
+    [Theory]
+    [InlineData("tasks: { labels: { question: \"needs answer\" } }", "tasks.labels.question", ProfileErrorCodes.LabelInvalid)]
+    [InlineData("tasks: { labels: { done: \"a,b\" } }", "tasks.labels.done", ProfileErrorCodes.LabelInvalid)]
+    [InlineData("tasks: { labels: { failed: Agent } }", "tasks.labels.failed", ProfileErrorCodes.LabelDuplicate)]
+    public void Issue_labels_are_single_words_and_distinct(string yaml, string path, string code)
+    {
+        var error = Single(LoadWith(yaml));
+
+        Assert.Equal((path, code), (error.Path, error.Code));
+    }
+
     [Fact]
     public void Custom_step_after_a_step_of_another_stage_is_rejected()
     {
@@ -280,7 +291,7 @@ public sealed class ProfileValidationTests
     [Fact]
     public void Whole_number_written_as_decimal_is_an_integer()
     {
-        Assert.Equal(ProfileErrorCodes.VersionUnsupported, Single(Load("version: 4.0")).Code);
+        Assert.Equal(ProfileErrorCodes.VersionUnsupported, Single(Load("version: 5.0")).Code);
         Assert.Equal(2, ProfileLoader.FromJson("""{"version":1,"tasks":{"max_parallel":2.0}}""").Profile!.Tasks.MaxParallel);
     }
 

@@ -5,16 +5,14 @@ using System.Text.Json.Nodes;
 namespace Factory.Scm.Intake.Jira;
 
 /// <summary>
-/// Atlassian Document Format, the JSON Jira Cloud keeps descriptions and comments in (T-013): read as plain text with
-/// light Markdown (headings, lists, code, quotes, links) for the agents and the answer reader, and written for the
-/// factory's comments.
+/// Atlassian Document Format, the JSON Jira Cloud keeps descriptions in (T-013): read as plain text with light Markdown
+/// (headings, lists, code, quotes, links) for the agents.
 /// </summary>
 public static class Adf
 {
     /// <summary>
     /// The text of a document. Blocks are separated by a blank line; an ordered list renders as <c>1.</c>, <c>2.</c> at
-    /// the start of a line, so a reply typed as a numbered list is read like a numbered reply on GitHub; nested lists and
-    /// continuation lines are indented, so they never start an answer. Unknown nodes give their text content.
+    /// the start of a line; nested lists and continuation lines are indented. Unknown nodes give their text content.
     /// </summary>
     public static string ToText(JsonNode? document)
     {
@@ -217,76 +215,4 @@ public static class Adf
     private static string? Type(JsonObject node) => node["type"] is JsonValue value && value.TryGetValue<string>(out var type) ? type : null;
 
     private static IEnumerable<JsonObject> Content(JsonNode? node) => node?["content"] is JsonArray content ? content.OfType<JsonObject>() : [];
-
-    // ---- writing ----
-
-    public static JsonObject Doc(params JsonObject[] blocks) => new()
-    {
-        ["type"] = "doc",
-        ["version"] = 1,
-        ["content"] = new JsonArray([.. blocks]),
-    };
-
-    public static JsonObject Paragraph(params JsonObject[] inline) => new()
-    {
-        ["type"] = "paragraph",
-        ["content"] = new JsonArray([.. inline]),
-    };
-
-    /// <summary>A paragraph of plain text; its line breaks stay line breaks.</summary>
-    public static JsonObject Paragraph(string text) => Paragraph(Lines(text));
-
-    public static JsonObject Text(string text) => new() { ["type"] = "text", ["text"] = text };
-
-    public static JsonObject Code(string text) => new()
-    {
-        ["type"] = "text",
-        ["text"] = text,
-        ["marks"] = new JsonArray(new JsonObject { ["type"] = "code" }),
-    };
-
-    public static JsonObject Link(string text, string href) => new()
-    {
-        ["type"] = "text",
-        ["text"] = text,
-        ["marks"] = new JsonArray(new JsonObject { ["type"] = "link", ["attrs"] = new JsonObject { ["href"] = href } }),
-    };
-
-    /// <summary>An ordered list, one paragraph of plain text per item.</summary>
-    public static JsonObject OrderedList(IEnumerable<string> items) => new()
-    {
-        ["type"] = "orderedList",
-        ["content"] = new JsonArray([.. items.Select(item => (JsonNode)new JsonObject
-        {
-            ["type"] = "listItem",
-            ["content"] = new JsonArray(Paragraph(item)),
-        })]),
-    };
-
-    /// <summary>A code block of plain text.</summary>
-    public static JsonObject CodeBlock(string text) => new()
-    {
-        ["type"] = "codeBlock",
-        ["content"] = new JsonArray(Text(text)),
-    };
-
-    private static JsonObject[] Lines(string text)
-    {
-        var lines = text.ReplaceLineEndings("\n").Split('\n');
-        var nodes = new List<JsonObject>();
-        for (var i = 0; i < lines.Length; i++)
-        {
-            if (i > 0)
-            {
-                nodes.Add(new JsonObject { ["type"] = "hardBreak" });
-            }
-
-            if (lines[i].Length > 0)
-            {
-                nodes.Add(Text(lines[i]));
-            }
-        }
-
-        return [.. nodes];
-    }
 }

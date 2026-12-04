@@ -188,6 +188,8 @@ export const common = {
     reviewer_login: '“{{login}}”: a login of Latin letters, digits, “_”, “.”, “-”',
     branch_template_key: 'the template needs {key}: the ticket key or the issue number',
     branch_template_invalid: '“{{template}}” does not give a valid branch name',
+    label_invalid: '“{{label}}”: one label of up to 50 characters, without spaces or commas',
+    label_duplicate: '“{{label}}” is already used for another label',
     name_required: 'a name is required',
     name_format: 'lowercase Latin letters, digits and hyphens only',
     name_unique: 'the name must be unique',

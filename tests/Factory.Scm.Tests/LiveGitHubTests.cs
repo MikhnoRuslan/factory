@@ -113,7 +113,7 @@ public sealed class LiveGitHubTests : IAsyncLifetime
 
     /// <summary>The intake's side of GitHub Issues (T-012); needs Issues write access too. The issue is closed afterwards.</summary>
     [Fact]
-    public async Task Labelled_issue_is_listed_and_gets_a_question_comment()
+    public async Task Labelled_issue_is_listed_and_its_labels_change()
     {
         SkipUnlessConfigured();
         const string label = "factory-live-test";
@@ -125,11 +125,11 @@ public sealed class LiveGitHubTests : IAsyncLifetime
         try
         {
             var listed = await _github.ListOpenIssuesAsync(_repository, label, Ct);
-            var comment = await _github.AddCommentAsync(_repository, issue.number, IssueQuestions.Comment(1, [new("q1", "CSV or JSON?")]), Ct);
-            var comments = await _github.ListCommentsAsync(_repository, issue.number, comment.CreatedAt.AddMinutes(-1), Ct);
+            await _github.UpdateLabelsAsync(_repository, issue.number, [label + "-done"], [label, label + "-failed"], Ct);
+            var labels = await http.GetFromJsonAsync<LabelInfo[]>($"repos/{_repository}/issues/{issue.number}/labels", Ct);
 
             Assert.Contains(listed, i => i.Number == issue.number);
-            Assert.Contains(comments, c => c.Id == comment.Id && c.Body.Contains(IssueQuestions.Marker(1), StringComparison.Ordinal));
+            Assert.Equal([label + "-done"], labels!.Select(l => l.name));
         }
         finally
         {
@@ -168,6 +168,8 @@ public sealed class LiveGitHubTests : IAsyncLifetime
     private sealed record RepositoryInfo(string default_branch);
 
     private sealed record IssueInfo(int number);
+
+    private sealed record LabelInfo(string name);
 #pragma warning restore IDE1006, CA1812
 
     private sealed class SimpleHttpClients : IHttpClientFactory

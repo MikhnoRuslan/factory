@@ -51,6 +51,8 @@ public static class ProfileErrorCodes
     public const string ReviewerLogin = "reviewer_login";
     public const string BranchTemplateKey = "branch_template_key";
     public const string BranchTemplateInvalid = "branch_template_invalid";
+    public const string LabelInvalid = "label_invalid";
+    public const string LabelDuplicate = "label_duplicate";
     public const string NameRequired = "name_required";
     public const string NameFormat = "name_format";
     public const string NameUnique = "name_unique";

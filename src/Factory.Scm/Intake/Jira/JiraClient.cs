@@ -18,8 +18,8 @@ public sealed class JiraOptions
     public string? Email { get; set; }
 
     /// <summary>
-    /// An Atlassian API token of an account that may browse the projects' issues, comment on them, edit their labels
-    /// and move them through the workflow.
+    /// An Atlassian API token of an account that may browse the projects' issues, edit their labels and move them
+    /// through the workflow. The factory writes no comments.
     /// </summary>
     public string? Token { get; set; }
 }
@@ -28,10 +28,6 @@ public sealed class JiraOptions
 /// <param name="Description">The description as plain text with light Markdown (<see cref="Adf.ToText"/>).</param>
 /// <param name="StatusCategory">Jira's status category key: <c>new</c>, <c>indeterminate</c> or <c>done</c>.</param>
 public sealed record JiraIssue(string Key, string Summary, string Description, IReadOnlyList<string> Labels, string? StatusCategory);
-
-/// <param name="IsApp">Written by an app or automation account, not a person.</param>
-/// <param name="Text">The body as plain text (<see cref="Adf.ToText"/>).</param>
-public sealed record JiraComment(long Id, string AuthorAccountId, string AuthorName, bool IsApp, string Text, DateTimeOffset Created);
 
 public sealed record JiraProject(string Key, string Name);
 
@@ -42,7 +38,7 @@ public sealed class JiraException(string message, HttpStatusCode? status = null,
 }
 
 /// <summary>
-/// The Jira the intake reads issues from and writes comments, labels and transitions to (T-013). Jira Cloud's REST v3
+/// The Jira the intake reads issues from and writes labels and transitions to (T-013); never comments. Jira Cloud's REST v3
 /// (<see cref="JiraCloudClient"/>) so far; Jira Data Center would be another implementation (REST v2, wiki text).
 /// </summary>
 public interface IJiraClient
@@ -59,12 +55,6 @@ public interface IJiraClient
     /// </summary>
     Task<JiraIssue?> GetIssueAsync(string key, CancellationToken cancellationToken = default);
 
-    /// <summary>The issue's newest comments (up to a thousand), oldest first.</summary>
-    Task<IReadOnlyList<JiraComment>> ListCommentsAsync(string key, CancellationToken cancellationToken = default);
-
-    /// <summary>Adds a comment whose body is an ADF document (<see cref="Adf.Doc"/>).</summary>
-    Task<JiraComment> AddCommentAsync(string key, JsonObject body, CancellationToken cancellationToken = default);
-
     /// <summary>Adds and removes labels in one edit; a label already there or already gone is fine.</summary>
     Task UpdateLabelsAsync(string key, IReadOnlyCollection<string> add, IReadOnlyCollection<string> remove, CancellationToken cancellationToken = default);
 
@@ -76,7 +66,4 @@ public interface IJiraClient
 
     /// <summary>The project with this key, or null when it does not exist or the account may not see it.</summary>
     Task<JiraProject?> GetProjectAsync(string key, CancellationToken cancellationToken = default);
-
-    /// <summary>The account id of the credentials' account.</summary>
-    Task<string> MyselfAsync(CancellationToken cancellationToken = default);
 }

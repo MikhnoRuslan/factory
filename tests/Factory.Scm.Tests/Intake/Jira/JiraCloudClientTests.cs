@@ -37,26 +37,6 @@ public sealed class JiraCloudClientTests : IDisposable
     }
 
     [Fact]
-    public async Task Comments_are_read_with_their_author_and_time()
-    {
-        _http.On(HttpMethod.Get, "/rest/api/3/issue/ORD-7/comment?orderBy=-created&startAt=0&maxResults=100", HttpStatusCode.OK, """
-            {"total":2,"comments":[
-              {"id":"10002","author":{"accountId":"a2","displayName":"Automation","accountType":"app"},"created":"2026-12-04T10:16:00.000+0100",
-               "body":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"bot"}]}]}},
-              {"id":"10001","author":{"accountId":"a1","displayName":"Dana","accountType":"atlassian"},"created":"2026-12-04T10:15:30.000+0000",
-               "body":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"hi"}]}]}}]}
-            """);
-
-        var comments = await Client().ListCommentsAsync("ORD-7", TestContext.Current.CancellationToken);
-
-        Assert.Equal([10001L, 10002L], comments.Select(c => c.Id));
-        Assert.Equal(("a1", "Dana", false, "hi"), (comments[0].AuthorAccountId, comments[0].AuthorName, comments[0].IsApp, comments[0].Text));
-        Assert.Equal(new DateTimeOffset(2026, 12, 4, 10, 15, 30, TimeSpan.Zero), comments[0].Created);
-        Assert.Equal(new DateTimeOffset(2026, 12, 4, 10, 16, 0, TimeSpan.FromHours(1)), comments[1].Created);
-        Assert.True(comments[1].IsApp);
-    }
-
-    [Fact]
     public async Task Labels_change_in_one_edit_and_a_transition_is_found_by_its_target_status()
     {
         _http.On(HttpMethod.Put, "/rest/api/3/issue/ORD-7", HttpStatusCode.NoContent, "");
@@ -89,7 +69,7 @@ public sealed class JiraCloudClientTests : IDisposable
         var client = new JiraCloudClient(Microsoft.Extensions.Options.Options.Create(new JiraOptions { Site = "https://acme.atlassian.net" }), _http);
 
         Assert.Null(client.Site);
-        var error = await Assert.ThrowsAsync<JiraException>(() => client.MyselfAsync(TestContext.Current.CancellationToken));
+        var error = await Assert.ThrowsAsync<JiraException>(() => client.GetIssueAsync("ORD-7", TestContext.Current.CancellationToken));
         Assert.Contains("Factory__Jira__Token", error.Message, StringComparison.Ordinal);
         Assert.Empty(_http.Requests);
     }
@@ -124,7 +104,7 @@ public sealed class JiraCloudClientTests : IDisposable
         var unconfigured = new JiraCloudClient(Microsoft.Extensions.Options.Options.Create(new JiraOptions()), _http);
         var ct = TestContext.Current.CancellationToken;
 
-        Assert.Equal("jira_project_key_missing", Assert.Single(await new JiraReadiness(Client()).CheckAsync(Context("trigger_label: agent"), ct)).Code);
+        Assert.Equal("jira_project_key_missing", Assert.Single(await new JiraReadiness(Client()).CheckAsync(Context("review_status: Done"), ct)).Code);
         Assert.Equal("jira_not_configured", Assert.Single(await new JiraReadiness(unconfigured).CheckAsync(Context("project_key: ORD"), ct)).Code);
         Assert.Empty(await new JiraReadiness(Client()).CheckAsync(Context(null), ct));
     }
@@ -134,7 +114,7 @@ public sealed class JiraCloudClientTests : IDisposable
 
     private static ReadinessContext Context(string? jira)
     {
-        var yaml = jira is null ? "version: 2\ntasks:\n  sources: [manual]\n" : $"version: 2\ntasks:\n  sources: [jira]\n  jira:\n    {jira}\n";
+        var yaml = jira is null ? "version: 4\ntasks:\n  sources: [manual]\n" : $"version: 4\ntasks:\n  sources: [jira]\n  jira:\n    {jira}\n";
         var profile = ProfileLoader.FromYaml(yaml).Profile!;
         var project = new Project(1, "orders", "#5e6ad2", Domain.Scm.Local, @"C:\work\orders", "main", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
         return new ReadinessContext(project, profile, "checkout", "abc1234", "orders-check");
