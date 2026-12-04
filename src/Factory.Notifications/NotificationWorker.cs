@@ -20,7 +20,7 @@ public sealed record NotificationPass(int Sent, int Retrying, int Failed, int Sk
 public sealed partial class NotificationSender(
     NotificationRepository notifications, IMailSender mail, IOptions<NotificationOptions> options, ILogger<NotificationSender> logger)
 {
-    /// <summary>How many mails one pass claims.</summary>
+    /// <summary>How many mails one pass sends at most.</summary>
     private const int Batch = 20;
 
     /// <summary>A claimed mail is tried again after this when the worker dies before it marks it.</summary>
@@ -42,8 +42,14 @@ public sealed partial class NotificationSender(
         }
 
         int sent = 0, retrying = 0, failed = 0, skipped = 0;
-        foreach (var notification in await notifications.ClaimAsync(Batch, Lease, cancellationToken))
+        for (var i = 0; i < Batch; i++)
         {
+            // One at a time: the lease covers only the mail being sent, and the episode check is fresh when it goes.
+            if (await notifications.ClaimAsync(1, Lease, cancellationToken) is not [var notification])
+            {
+                break;
+            }
+
             if (!notification.StillWaiting)
             {
                 await notifications.MarkSkippedAsync(notification.Id, NotificationSkip.NoLongerWaiting, cancellationToken);

@@ -3,8 +3,9 @@
 export const MAX_RECIPIENTS = 50
 const MAX_LENGTH = 254
 
-// local@domain.tld in printable ASCII, without the characters that separate or quote addresses in a mail header.
-const ADDRESS = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/
+// A dot-atom local part (no leading, trailing or double dots) @ domain labels that neither start nor end with a hyphen,
+// in printable ASCII without the characters that separate or quote addresses in a mail header.
+const ADDRESS = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/
 
 export function isAddress(value: string): boolean {
   return value.length > 0 && value.length <= MAX_LENGTH && ADDRESS.test(value)

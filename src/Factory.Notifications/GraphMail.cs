@@ -83,7 +83,7 @@ public sealed class GraphMailSender(IOptions<NotificationOptions> options, IHttp
             // A token revoked before its time: get a new one once.
             if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
             {
-                _token = null;
+                await ForgetAsync(token, cancellationToken);
                 continue;
             }
 
@@ -97,7 +97,6 @@ public sealed class GraphMailSender(IOptions<NotificationOptions> options, IHttp
 
     public async Task<MailAccess> CheckAsync(CancellationToken cancellationToken = default)
     {
-        _token = null;
         var token = await TokenAsync(cancellationToken);
         return new MailAccess(Roles(token) is { } roles ? roles.Contains("Mail.Send", StringComparer.Ordinal) : null);
     }
@@ -152,6 +151,23 @@ public sealed class GraphMailSender(IOptions<NotificationOptions> options, IHttp
         }
     }
 
+    /// <summary>Drops the cached token, unless another request already replaced the one that was refused.</summary>
+    private async Task ForgetAsync(string refused, CancellationToken cancellationToken)
+    {
+        await _tokenLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (_token?.Token == refused)
+            {
+                _token = null;
+            }
+        }
+        finally
+        {
+            _tokenLock.Release();
+        }
+    }
+
     private async Task<HttpResponseMessage> SendRawAsync(HttpRequestMessage request, string service, CancellationToken cancellationToken)
     {
         var client = httpClients.CreateClient(HttpClientName);
@@ -169,8 +185,13 @@ public sealed class GraphMailSender(IOptions<NotificationOptions> options, IHttp
         }
     }
 
-    private static TimeSpan? RetryAfter(HttpResponseMessage response) =>
-        response.Headers.RetryAfter?.Delta is { } delta ? delta : null;
+    /// <summary>The pause the service asked for, as seconds or as a date.</summary>
+    private TimeSpan? RetryAfter(HttpResponseMessage response) => response.Headers.RetryAfter switch
+    {
+        { Delta: { } delta } => delta,
+        { Date: { } date } when date > time.GetUtcNow() => date - time.GetUtcNow(),
+        _ => null,
+    };
 
     private static JsonNode? Parse(string text)
     {
@@ -184,20 +205,22 @@ public sealed class GraphMailSender(IOptions<NotificationOptions> options, IHttp
         }
     }
 
-    /// <summary>Graph's <c>{"error":{"code","message"}}</c>.</summary>
+    /// <summary>
+    /// Graph's <c>{"error":{"code","message"}}</c>. A body of another shape (a proxy's page, an echo of the request) is
+    /// not repeated: it could carry the mail or a token into the logs.
+    /// </summary>
     private static string GraphError(string text) =>
-        Parse(text)?["error"] is JsonObject error
-            ? $"{error["code"]}: {error["message"]}"
-            : Short(text);
+        Parse(text) is JsonObject { } body && body["error"] is JsonObject error
+            ? Short($"{error["code"]}: {error["message"]}")
+            : "no details";
 
     /// <summary>The token endpoint's <c>{"error","error_description"}</c>; the description's first line is enough.</summary>
     private static string TokenError(string text) =>
-        Parse(text) is JsonObject error
-            ? $"{error["error"]}: {error["error_description"]?.ToString().Split('\n')[0].Trim()}"
-            : Short(text);
+        Parse(text) is JsonObject error && error["error"] is JsonValue code
+            ? Short($"{code}: {error["error_description"]?.ToString().Split('\n')[0].Trim()}")
+            : "no details";
 
-    private static string Short(string text) =>
-        string.IsNullOrWhiteSpace(text) ? "no details" : text.Length > 300 ? text[..300] : text;
+    private static string Short(string text) => text.Length > 300 ? text[..300] : text;
 
     /// <summary>The application roles in the token's claims; null when the token is not a readable JWT.</summary>
     internal static IReadOnlyList<string>? Roles(string token)
@@ -254,8 +277,9 @@ public static class MimeMail
         var bytes = 0;
         foreach (var rune in flat.EnumerateRunes())
         {
-            // 45 bytes are 60 base64 characters: with "=?UTF-8?B?" and "?=" a word stays within 75.
-            if (bytes + rune.Utf8SequenceLength > 45)
+            // 45 bytes are 60 base64 characters: with "=?UTF-8?B?" and "?=" a word stays within 75. The first word shares
+            // its line with "Subject: ", so it takes 39 bytes (52 characters) and the line stays within 76.
+            if (bytes + rune.Utf8SequenceLength > (words.Count == 0 ? 39 : 45))
             {
                 words.Add(Word(chunk.ToString()));
                 chunk.Clear();

@@ -37,3 +37,16 @@ CREATE TABLE notifications (
 CREATE INDEX notifications_due ON notifications (next_attempt_at, id) WHERE status = 'pending';
 -- The settings screen: a project's latest mails; the episode check: a task's newest row.
 CREATE INDEX notifications_task ON notifications (task_id, id);
+
+-- Tasks already waiting get the mail of their current episode: the event that started it is their latest
+-- waiting_human or stopped event. A factory without Graph settings skips these like any other.
+INSERT INTO notifications (task_id, event_id, waiting_kind)
+SELECT t.id, e.id, t.waiting_kind
+FROM tasks t
+JOIN projects p ON p.id = t.project_id
+JOIN LATERAL (
+    SELECT id FROM task_events
+    WHERE task_id = t.id AND kind IN ('waiting_human', 'stopped')
+    ORDER BY id DESC LIMIT 1
+) e ON true
+WHERE t.status = 'waiting_human' AND p.eval_run_id IS NULL;

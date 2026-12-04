@@ -123,6 +123,7 @@ public sealed class GraphMailSenderTests
 
         var words = encoded.Split("\r\n ");
         Assert.All(words, w => Assert.True(w.Length <= 75 && w.StartsWith("=?UTF-8?B?", StringComparison.Ordinal), w));
+        Assert.True(("Subject: " + words[0]).Length <= 76);
         var decoded = string.Concat(words.Select(w => Encoding.UTF8.GetString(Convert.FromBase64String(w[10..^2]))));
         Assert.Equal(subject.ReplaceLineEndings(" "), decoded);
     }

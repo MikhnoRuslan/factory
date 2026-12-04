@@ -78,7 +78,8 @@ public sealed class NotificationSenderTests(PostgresFixture postgres) : IAsyncLi
         Assert.Equal(["Alice@acme.example", "lead@acme.example"], mail.To);
         Assert.Contains("REST or gRPC?", mail.Html, StringComparison.Ordinal);
         var record = await OnlyAsync();
-        Assert.Equal((NotificationStatus.Sent, 1, (IReadOnlyList<string>)["Alice@acme.example", "lead@acme.example"]), (record.Status, record.Attempts, record.Recipients));
+        Assert.Equal((NotificationStatus.Sent, 1), (record.Status, record.Attempts));
+        Assert.Equal(["Alice@acme.example", "lead@acme.example"], record.Recipients);
     }
 
     [Fact]

@@ -85,7 +85,8 @@ public static partial class NotificationRecipients
         return [.. all.Where(IsAddress).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
-    // local@domain.tld in printable ASCII, without the characters that separate or quote addresses in a header.
-    [GeneratedRegex("""^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$""")]
+    // A dot-atom local part (no leading, trailing or double dots) @ domain labels that neither start nor end with a
+    // hyphen, in printable ASCII without the characters that separate or quote addresses in a header.
+    [GeneratedRegex("""^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$""")]
     private static partial Regex Address();
 }

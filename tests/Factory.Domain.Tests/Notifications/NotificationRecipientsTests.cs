@@ -13,6 +13,9 @@ public sealed class NotificationRecipientsTests
     [InlineData("alice@acme.example\r\nBcc: x@evil.example", false)]
     [InlineData("алиса@acme.example", false)]
     [InlineData("local", false)]
+    [InlineData("a..b@acme.example", false)]
+    [InlineData(".alice@acme.example", false)]
+    [InlineData("alice@-acme.example", false)]
     public void An_address_is_plain_ascii_without_separators(string value, bool valid) =>
         Assert.Equal(valid, NotificationRecipients.IsAddress(value));
 
