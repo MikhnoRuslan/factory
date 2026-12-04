@@ -535,6 +535,38 @@ describe('MockFactoryApi: optional Publish PR', () => {
   })
 })
 
+describe('MockFactoryApi: risk of a change (T-041)', () => {
+  type Internal = { find: (id: string) => import('../types').Task; continueAfter: (t: import('../types').Task, s: import('../types').StepRun) => void }
+  const step = (kind: import('../types').StepKind): import('../types').StepRun => ({ id: kind, kind, name: kind, executor: 'tool', state: 'done', tokens: 0 })
+
+  it('assesses the risk when Implement finishes and keeps the highest level', () => {
+    const a = new MockFactoryApi({ live: false, agentDelayMs: 0 })
+    const internal = a as unknown as Internal
+    const task = internal.find('M-49')
+    task.risk = undefined
+    task.title = 'Drop the legacy export'
+    task.status = 'running'
+    internal.continueAfter(task, step('implement'))
+    expect(internal.find('M-49').risk).toMatchObject({ level: 'high', reasons: [{ code: 'deleted_file' }] })
+    task.title = 'Fix a typo'
+    internal.continueAfter(task, step('implement'))
+    expect(internal.find('M-49').risk?.level).toBe('high')
+  })
+
+  it('leaves a high-risk pull request to a person under auto-merge', async () => {
+    const a = new MockFactoryApi({ live: false, agentDelayMs: 0 })
+    const p = await a.getProfile('docs-portal')
+    p.release.merge = 'auto_merge'
+    expect(await a.saveProfile(p)).toEqual([])
+    const internal = a as unknown as Internal
+    const task = internal.find('M-49')
+    task.status = 'running'
+    task.risk = { level: 'high', size: 'full', lines: 10, files: 1, reasons: [{ code: 'migration', level: 'high', path: 'db/V1.sql' }] }
+    internal.continueAfter(task, step('publish'))
+    expect(await a.getTask('M-49')).toMatchObject({ status: 'done', outcome: 'pr_open' })
+  })
+})
+
 describe('MockFactoryApi: validation follows what is switched on', () => {
   it('ignores reviewers when Publish PR is off and thresholds of disabled gates', async () => {
     const a = api()

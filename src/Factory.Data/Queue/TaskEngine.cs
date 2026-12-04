@@ -300,7 +300,8 @@ public sealed class TaskEngine(NpgsqlDataSource dataSource, ProfileCache profile
         Decision decision;
         try
         {
-            decision = profile.Pipeline.ResolveStop(task.StopCode!.Value, resolution, new RouteState(task.Source, task.CriticRound, task.FixCount, task.InFix, task.Replanned));
+            decision = profile.Pipeline.ResolveStop(task.StopCode!.Value, resolution,
+                new RouteState(task.Source, task.CriticRound, task.FixCount, task.InFix, task.Replanned, task.RiskLevel));
         }
         catch (ArgumentException)
         {

@@ -55,6 +55,10 @@ public static partial class ProfileRules
             Range("acceptance.tests.coverage.min_new_lines", p.Acceptance.Tests.Coverage.MinNewLines, 0, 100);
         }
 
+        var size = p.Acceptance.ChangeSize;
+        Range("acceptance.change_size.lite_lines", size.LiteLines, 1, 10000);
+        Range("acceptance.change_size.trivial_lines", size.TrivialLines, 0, Math.Clamp(size.LiteLines, 0, 1000));
+        Range("acceptance.change_size.lite_files", size.LiteFiles, 1, 1000);
         Range("memory.budget_tokens", p.Memory.BudgetTokens, 500, 16000);
     }
 
@@ -112,6 +116,13 @@ public static partial class ProfileRules
         foreach (var (gate, enabled) in gates.Where(g => !g.Enabled))
         {
             errors.Add(new ProfileError($"acceptance.security.{gate}.enabled", ProfileErrorCodes.GateMandatory, new Dictionary<string, object> { ["gate"] = gate }));
+        }
+
+        // The second reviewer of a high-risk change is independent only on another model (T-041).
+        var critic = steps.Critic;
+        if (critic.Enabled && critic.SecondReviewer is { Enabled: true, Model: { } second } && string.Equals(second, critic.Model, StringComparison.OrdinalIgnoreCase))
+        {
+            errors.Add(new ProfileError("steps.critic.second_reviewer.model", ProfileErrorCodes.SameModel, new Dictionary<string, object> { ["model"] = second }));
         }
     }
 

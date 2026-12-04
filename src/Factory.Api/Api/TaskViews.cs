@@ -5,6 +5,7 @@ using Factory.Data;
 using Factory.Data.Queue;
 using Factory.Domain;
 using Factory.Domain.Pipeline;
+using Factory.Domain.Risk;
 using Factory.Workspace;
 
 namespace Factory.Api.Api;
@@ -80,8 +81,14 @@ public sealed class TaskViews(TaskRepository tasks, HumanActionRepository steps,
             DbValues.TaskStatus.ToDb(task.Status), Ms(task.CreatedAt)!.Value, Ms(task.UpdatedAt)!.Value, task.CriticRound, task.FixCount,
             ordered, await WaitingAsync(task, runs, events, cancellationToken), task.Status == FactoryTaskStatus.Queued ? queueReason : null,
             task.Outcome is { } outcome ? DbValues.TaskOutcome.ToDb(outcome) : null, task.StopReason, task.PrUrl, task.ExternalRef,
-            task.StopCode is { } stop ? DbValues.StopCode.ToDb(stop) : null, task.Branch ?? task.BranchRequest);
+            task.StopCode is { } stop ? DbValues.StopCode.ToDb(stop) : null, task.Branch ?? task.BranchRequest, Risk(task));
     }
+
+    /// <summary>The risk of the task's change as the task screen shows it (T-041).</summary>
+    internal static RiskDto? Risk(FactoryTask task) => RiskAssessment.FromJson(task.RiskJson) is { } risk
+        ? new RiskDto(RiskAssessment.ToKey(risk.Level), RiskAssessment.ToKey(risk.Size), risk.Lines, risk.Files,
+            [.. risk.Reasons.Select(r => new RiskReasonDto(r.Code, RiskAssessment.ToKey(r.Level), r.Path, r.Rule))])
+        : null;
 
     internal static string State(StepRunStatus status) => status switch
     {

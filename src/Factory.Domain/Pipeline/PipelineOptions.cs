@@ -31,6 +31,9 @@ public sealed record PipelineOptions
     public bool Critic { get; init; } = true;
     public bool Judge { get; init; } = true;
 
+    /// <summary>A low-risk change goes without the judge (T-041): its last rejected round stops for a human.</summary>
+    public bool SkipJudgeOnLowRisk { get; init; }
+
     /// <summary>Off: the task ends with a ready branch instead of a PR.</summary>
     public bool Publish { get; init; } = true;
 

@@ -96,6 +96,11 @@ public sealed class AgentReadiness(AgentOptions options, SubscriptionLimits limi
         Add(steps.Implement);
         Add(steps.WriteTests);
         Add(steps.Critic);
+        if (steps.Critic.Enabled && steps.Critic.SecondReviewer is { Enabled: true } reviewer)
+        {
+            models.Add(reviewer.Model);
+        }
+
         Add(steps.Judge);
         Add(steps.ReleaseNotes);
         if (profile.Acceptance.Security.SecurityReview.Enabled)

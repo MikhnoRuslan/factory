@@ -50,6 +50,7 @@ import type {
   StepRun,
   StopAction,
   Task,
+  TaskRisk,
   TaskId,
 } from '../types'
 import { defaultProfile, seed } from './seed'
@@ -70,9 +71,31 @@ import { projectNameError } from '../../domain/project'
 import { FACT_MAX, validateMemoryFact, validateProfile } from '../../domain/validation'
 import { FactoryApiError } from '../errors'
 import { DEFAULT_BRANCH_TEMPLATE, isValidBranchName } from '../../domain/branch'
+import { combineRisk, mergesItself } from '../../domain/risk'
 
 
 /** Ticks (seconds in live mode) a step takes before the simulation completes it. */
+/**
+ * The mock's stand-in for the factory's assessment of a diff (T-041): the title's words pick the kind of change the
+ * real assessment would find in the files.
+ */
+export function mockRisk(t: Pick<Task, 'title'>): TaskRisk {
+  const title = t.title.toLowerCase()
+  if (/migrat|schema|column/.test(title)) {
+    return { level: 'high', size: 'full', lines: 140, files: 6, reasons: [{ code: 'migration', level: 'high', path: 'src/Data/Migrations/V12__change.sql' }] }
+  }
+  if (/remove|delete|drop/.test(title)) {
+    return { level: 'high', size: 'full', lines: 210, files: 9, reasons: [{ code: 'deleted_file', level: 'high', path: 'src/Legacy/ExportController.cs' }] }
+  }
+  if (/payment|invoice|billing/.test(title)) {
+    return { level: 'high', size: 'full', lines: 96, files: 4, reasons: [{ code: 'money', level: 'high', path: 'src/Billing/InvoiceService.cs' }] }
+  }
+  if (/config|setting|cache/.test(title)) {
+    return { level: 'medium', size: 'full', lines: 64, files: 4, reasons: [{ code: 'config', level: 'medium', path: 'src/Api/appsettings.json' }] }
+  }
+  return { level: 'low', size: 'lite', lines: 46, files: 3, reasons: [] }
+}
+
 const STEP_TICKS: Partial<Record<StepKind, number>> = { implement: 18, write_tests: 10, critic: 9, acceptance: 22, security_review: 8, release_notes: 3, publish: 4 }
 
 export interface MockOptions {
@@ -1421,6 +1444,8 @@ export class MockFactoryApi implements FactoryApi {
         this.startStep(t, 'implement', { round: t.criticRound }, `Round ${t.criticRound}: implementing the approved plan`)
         break
       case 'implement':
+        // The factory assesses the change's risk after every step that writes code; the highest level stays (T-041).
+        t.risk = combineRisk(t.risk, mockRisk(t))
         if (enabled('write_tests')) this.startStep(t, 'write_tests', { round: s.round, fix: s.fix })
         else if (enabled('critic')) this.startStep(t, 'critic', { round: s.round, fix: s.fix })
         else this.startStep(t, 'acceptance', { fix: s.fix })
@@ -1446,7 +1471,8 @@ export class MockFactoryApi implements FactoryApi {
       case 'publish': {
         const merge = this.profiles[t.projectId]?.release.merge ?? 'pr_only'
         t.prUrl = `https://example.com/${t.projectId}/pull/${++this.prSeq}`
-        this.finish(t, 'done', merge === 'auto_merge' ? 'merged' : 'pr_open')
+        // A high-risk change waits for a person even under auto-merge (T-041).
+        this.finish(t, 'done', mergesItself(merge, t.risk) ? 'merged' : 'pr_open')
         break
       }
       default:
@@ -1774,7 +1800,7 @@ export function toYaml(p: Profile): string {
     ? ''
     : 'skills:\n' + [...bound].map(([path, steps]) => `  - { path: ${q(path)}, steps: [${steps.join(', ')}] }`).join('\n') + '\n'
   // Same layout as the backend's factory.yaml (T-006): critic rounds under steps, parallelism under tasks.
-  return `version: 4
+  return `version: 5
 tasks:
   max_parallel: ${p.maxParallel}
 steps:

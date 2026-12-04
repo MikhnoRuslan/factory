@@ -333,7 +333,7 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.False(saved.GetProperty("steps").EnumerateArray().Single(s => s.GetProperty("kind").GetString() == "critic").GetProperty("enabled").GetBoolean());
         var yaml = await _client.GetStringAsync(new Uri($"/api/projects/{projectId}/profile/yaml", UriKind.Relative), Ct);
         Assert.Contains("second_plan: {enabled: false", yaml, StringComparison.Ordinal);
-        Assert.StartsWith("# Exported from Dark Factory\nversion: 4", yaml, StringComparison.Ordinal);
+        Assert.StartsWith("# Exported from Dark Factory\nversion: 5", yaml, StringComparison.Ordinal);
     }
 
     [Fact]

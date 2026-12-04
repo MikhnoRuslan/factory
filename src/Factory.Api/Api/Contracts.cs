@@ -44,15 +44,26 @@ public sealed record WaitingInfoDto(
 public sealed record TaskDto(
     string Id, string Title, string Description, string ProjectId, string Source, string Status, long CreatedAt, long UpdatedAt,
     int CriticRound, int FixCount, IReadOnlyList<StepRunDto> Steps, WaitingInfoDto? Waiting, QueueReasonDto? QueueReason,
-    string? Outcome, string? StopReason, string? PrUrl, string? ExternalRef, string? StopCode = null, string? Branch = null);
+    string? Outcome, string? StopReason, string? PrUrl, string? ExternalRef, string? StopCode = null, string? Branch = null, RiskDto? Risk = null);
+
+/// <summary>The risk of a task's change (T-041): its level, size tier, counts and what set it; null before code was written.</summary>
+public sealed record RiskDto(string Level, string Size, int Lines, int Files, IReadOnlyList<RiskReasonDto> Reasons);
+
+/// <param name="Code">migration, deleted_file, ci, auth, money, installer, dependencies, config, public_api, project_rule, many_files, many_lines, security_decision.</param>
+/// <param name="Rule">The project's glob of a project_rule; the finding's category of a security_decision.</param>
+public sealed record RiskReasonDto(string Code, string Level, string? Path, string? Rule);
 
 public sealed record LogLineDto(long Id, long At, string StepId, string Kind, string Text);
 
 public sealed record GateDto(
     string Kind, string Name, string Group, string Status, double DurationSec, string Detail, IReadOnlyList<FindingDto>? Findings = null);
 
-/// <summary>A security finding; <c>Known</c> ones were there before the change and do not block.</summary>
-public sealed record FindingDto(string Rule, string Severity, string Message, string? File, int? Line, string? Package, bool Blocking, bool Known);
+/// <summary>
+/// A security finding; <c>Known</c> ones were there before the change and do not block. <c>NeedsDecision</c>: the
+/// security review left it to a person (T-037); it does not block, and the pull request waits for a person (T-041).
+/// </summary>
+public sealed record FindingDto(
+    string Rule, string Severity, string Message, string? File, int? Line, string? Package, bool Blocking, bool Known, bool NeedsDecision = false);
 
 public sealed record EscapedMutantDto(string File, int Line, string Mutator, string Replacement);
 

@@ -191,6 +191,37 @@ export interface Task {
    * that, the name a manual task asked for.
    */
   branch?: string
+  /**
+   * The risk of the task's change (T-041), assessed by code from the diff after each step that writes code; the highest
+   * level so far. None before code was written. A high-risk change is never merged by the factory.
+   */
+  risk?: TaskRisk
+}
+
+export type RiskLevel = 'low' | 'medium' | 'high'
+
+/** Size tier of a change: trivial, lite (up to the profile's lines and files), full (larger, or any sensitive path). */
+export type ChangeSize = 'trivial' | 'lite' | 'full'
+
+export type RiskReasonCode =
+  | 'migration' | 'deleted_file' | 'ci' | 'auth' | 'money' | 'installer' | 'dependencies' | 'config' | 'public_api'
+  | 'project_rule' | 'many_files' | 'many_lines' | 'security_decision'
+
+/** What raised the risk: a code the UI words, the path, and the project's glob (`project_rule`) or the finding's category (`security_decision`). */
+export interface RiskReason {
+  code: RiskReasonCode
+  level: RiskLevel
+  path?: string | null
+  rule?: string | null
+}
+
+export interface TaskRisk {
+  level: RiskLevel
+  size: ChangeSize
+  /** Changed lines and files of the latest assessment, lock, minified and generated files not counted. */
+  lines: number
+  files: number
+  reasons: RiskReason[]
 }
 
 export interface LogLine {
@@ -243,6 +274,8 @@ export interface Finding {
   package?: string | null
   blocking: boolean
   known: boolean
+  /** The security review left it to a person (T-037): it does not block, and the pull request waits for a person (T-041). */
+  needsDecision?: boolean
 }
 
 export interface EscapedMutant {
@@ -1005,6 +1038,7 @@ export type ValidationCode =
   | 'range'
   | 'fundamental_step'
   | 'reviewer_login'
+  | 'same_model'
   | 'branch_template_key'
   | 'branch_template_invalid'
   | 'label_invalid'

@@ -5,6 +5,7 @@
     "title",
     "changes",
     "notes",
+    "revert",
     "learnings",
     "memory_cited"
   ],
@@ -58,6 +59,13 @@
     },
     "notes": {
       "description": "What a reviewer or another team must know beyond the diff; usually empty.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "revert": {
+      "description": "What undoing the change takes beyond reverting its merge commit: undoing a migration that ran, restoring deleted files' data, settings to change back. Empty when a revert of the commit is enough.",
       "type": "array",
       "items": {
         "type": "string"

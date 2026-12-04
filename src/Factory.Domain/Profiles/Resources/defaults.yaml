@@ -1,5 +1,5 @@
 # Factory defaults: a project profile without .factory/ gets exactly this; a factory.yaml overrides field by field.
-version: 4
+version: 5
 
 tasks:
   sources: [manual]
@@ -16,13 +16,19 @@ steps:
   plan_approval: { manual_tasks_only: true }
   implement: { model: opus-5.5, effort: high, timeout: 45m }
   write_tests: { enabled: true, model: sonnet-5.5, effort: high }
-  critic: { enabled: true, model: gpt-6.2-sol, effort: high, max_rounds: 3 }
-  judge: { enabled: true, model: gpt-6.2-astra, effort: xhigh }
+  critic:
+    enabled: true
+    model: gpt-6.2-sol
+    effort: high
+    max_rounds: 3
+    second_reviewer: { enabled: true, model: opus-5.5, effort: high }
+  judge: { enabled: true, model: gpt-6.2-astra, effort: xhigh, skip_on_low_risk: false }
   release_notes: { model: haiku-5.5, effort: low }
   publish: { enabled: true }
 
 acceptance:
   max_fixes: 3
+  change_size: { trivial_lines: 10, lite_lines: 100, lite_files: 20 }
   tests:
     build: { enabled: true }
     unit: { enabled: true }

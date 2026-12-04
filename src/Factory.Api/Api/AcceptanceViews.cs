@@ -84,7 +84,7 @@ public static class AcceptanceViews
     {
         var findings = (result["findings"] as JsonArray ?? []).OfType<JsonObject>().Select(f => new FindingDto(
             Text(f, "category") ?? "", Text(f, "severity") ?? "medium", Text(f, "text") ?? "", Text(f, "file"), Line(f), null,
-            Flag(f, "blocking"), !Flag(f, "introduced"))).ToList();
+            Flag(f, "blocking"), !Flag(f, "introduced"), Flag(f, "needs_decision"))).ToList();
         var seconds = review is { StartedAt: { } start, FinishedAt: { } end } ? (end - start).TotalSeconds : 0;
         return new GateDto("security_review", Names["security_review"], "security", review.Verdict == "fail" ? "fail" : "pass",
             Math.Round(seconds, 1), Text(result, "summary") ?? "", findings.Count > 0 ? findings : null);

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Factory.Domain.Pipeline;
+using Factory.Domain.Risk;
 
 namespace Factory.Domain.Profiles;
 
@@ -44,6 +45,7 @@ public sealed record FactoryProfile
         WriteTests = Steps.WriteTests.Enabled,
         Critic = Steps.Critic.Enabled,
         Judge = Steps.Judge.Enabled,
+        SkipJudgeOnLowRisk = Steps.Judge.SkipOnLowRisk,
         Publish = Steps.Publish.Enabled,
         MaxRounds = Steps.Critic.MaxRounds,
         MaxFixes = Acceptance.MaxFixes,
@@ -227,6 +229,28 @@ public sealed record PlanApprovalSettings
 public sealed record CriticSettings : StepSettings
 {
     public int MaxRounds { get; init; }
+
+    /// <summary>
+    /// The second reviewer of a high-risk change (T-041): it reviews the same round independently on another model,
+    /// and a blocking remark of either rejects the round. Other changes get one reviewer.
+    /// </summary>
+    public SecondReviewerSettings? SecondReviewer { get; init; }
+
+    /// <summary>A second reviewer is on and has a model.</summary>
+    [JsonIgnore]
+    public bool HasSecondReviewer => SecondReviewer is { Enabled: true, Model: not null };
+}
+
+public sealed record SecondReviewerSettings : ModelSettings
+{
+    public bool Enabled { get; init; } = true;
+}
+
+/// <summary>The judge (ADR-0008); a low-risk change can go without it (T-041), off by default.</summary>
+public sealed record JudgeSettings : StepSettings
+{
+    /// <summary>A low-risk change whose last critic round was rejected stops for a human at once, as with the judge off.</summary>
+    public bool SkipOnLowRisk { get; init; }
 }
 
 public sealed record SwitchSettings
@@ -242,7 +266,7 @@ public sealed record StepsSettings
     public required StepSettings Implement { get; init; }
     public required StepSettings WriteTests { get; init; }
     public required CriticSettings Critic { get; init; }
-    public required StepSettings Judge { get; init; }
+    public required JudgeSettings Judge { get; init; }
     public SwitchSettings Acceptance { get; init; } = new();
 
     /// <summary>Model of the commit and pull request text; runs whenever Publish PR does, it has no switch of its own.</summary>
@@ -303,6 +327,12 @@ public sealed record PoliciesSettings
     public bool Enabled { get; init; } = true;
     public IReadOnlyList<string> ForbiddenPaths { get; init; } = [];
     public IReadOnlyList<string> AllowedLicenses { get; init; } = [];
+
+    /// <summary>
+    /// The project's risk rules (T-041): a glob to the level a change under it gets at least. They add to the factory's
+    /// rules and only raise a level; they apply whether the policies gate is on or not.
+    /// </summary>
+    public IReadOnlyDictionary<string, RiskLevel> Risk { get; init; } = new Dictionary<string, RiskLevel>();
 }
 
 public sealed record SecurityGates
@@ -322,6 +352,20 @@ public sealed record AcceptanceSettings
 
     /// <summary>The proof of a bug fix (T-043): a new or changed test fails on the base commit.</summary>
     public BugfixProofSettings BugfixProof { get; init; } = new();
+
+    /// <summary>The thresholds of a change's size tiers (T-041).</summary>
+    public ChangeSizeSettings ChangeSize { get; init; } = new();
+}
+
+/// <summary>
+/// The size tiers of a change (T-041): trivial up to <see cref="TrivialLines"/> changed lines, lite up to
+/// <see cref="LiteLines"/> lines and <see cref="LiteFiles"/> files, full above. A full change is at least medium risk.
+/// </summary>
+public sealed record ChangeSizeSettings
+{
+    public int TrivialLines { get; init; } = 10;
+    public int LiteLines { get; init; } = 100;
+    public int LiteFiles { get; init; } = 20;
 }
 
 /// <summary>

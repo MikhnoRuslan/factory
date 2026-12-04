@@ -1,4 +1,5 @@
 using Factory.Domain;
+using Factory.Domain.Risk;
 using Factory.Scm.Publishing;
 
 namespace Factory.Scm.Tests.Publishing;
@@ -68,6 +69,85 @@ public sealed class PullRequestTextTests : IDisposable
         Assert.Equal("Fix rounding", text.Title);
         Assert.Contains("- Totals round half up\n", text.Body, StringComparison.Ordinal);
         Assert.DoesNotContain("Notes:", text.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Evidence_adds_risk_testing_revert_and_decisions_around_the_acceptance()
+    {
+        var risk = new RiskAssessment(RiskLevel.High, ChangeSize.Full, 140, 6,
+        [
+            new RiskReason(RiskReasons.Migration, RiskLevel.High, "db/migrations/V3__orders.sql"),
+            new RiskReason(RiskReasons.ProjectRule, RiskLevel.High, "src/Billing/Invoice.cs", "src/Billing/**"),
+            new RiskReason(RiskReasons.ManyLines, RiskLevel.Medium),
+        ]);
+        var at = new DateTimeOffset(2026, 12, 4, 10, 15, 0, TimeSpan.Zero);
+        var evidence = new PullRequestEvidence(risk, MergeHeld: true, CriticRounds: 3, Fixes: 1, ChosenRound: 2, PairedReviews: 3,
+            ["Export_writes_a_header (`tests/ExportTests.cs`)"],
+            [new HumanDecision(at, "alice", "approve_plan"), new HumanDecision(at.AddHours(1), "bob", "take_round", 2)]);
+        const string notes = """
+            {"title":"ABC-12: Add order export","changes":{"new":["CSV export"],"update":[],"fix":[],"remove":[],"refactor":[]},
+             "notes":[],"revert":["Run the down script of V3 to drop the export table."],"learnings":[],"memory_cited":[]}
+            """;
+
+        var body = PullRequestTextBuilder.Build(Task(), notes, "### Acceptance passed (run 1)", _repo, null, evidence).Body.ReplaceLineEndings("\n");
+
+        Assert.Contains("## Risk\n\n**High**, size full (140 changed lines in 6 files", body, StringComparison.Ordinal);
+        Assert.Contains("A person merges this pull request", body, StringComparison.Ordinal);
+        Assert.Contains("- Schema migration or data script (high): `db/migrations/V3__orders.sql`", body, StringComparison.Ordinal);
+        Assert.Contains("- Project rule `src/Billing/**` (high): `src/Billing/Invoice.cs`", body, StringComparison.Ordinal);
+        Assert.Contains("- Many changed lines (140) (medium)\n", body, StringComparison.Ordinal);
+        Assert.Contains("- Critic rounds: 3, 3 reviews by two reviewers on different models (high risk); round 2 taken", body, StringComparison.Ordinal);
+        Assert.Contains("- Fixes after acceptance or security review: 1", body, StringComparison.Ordinal);
+        Assert.Contains("  - Export_writes_a_header (`tests/ExportTests.cs`)", body, StringComparison.Ordinal);
+        Assert.Contains("- Run the down script of V3 to drop the export table.", body, StringComparison.Ordinal);
+        Assert.Contains("**Warning:** the change has a schema migration", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("give no manual steps", body, StringComparison.Ordinal);
+        Assert.Contains("- 2026-12-04 10:15 UTC: alice approved the plan", body, StringComparison.Ordinal);
+        Assert.Contains("- 2026-12-04 11:15 UTC: bob took round 2", body, StringComparison.Ordinal);
+        Assert.True(Index(body, "## Issue") < Index(body, "## Risk") && Index(body, "## Risk") < Index(body, "## Testing")
+            && Index(body, "## Testing") < Index(body, "## Acceptance") && Index(body, "## Acceptance") < Index(body, "## How to revert")
+            && Index(body, "## How to revert") < Index(body, "## Decisions"));
+    }
+
+    [Fact]
+    public void Revert_section_says_when_a_migration_or_deletion_has_no_manual_steps()
+    {
+        var risk = new RiskAssessment(RiskLevel.High, ChangeSize.Full, 3, 1, [new RiskReason(RiskReasons.DeletedFile, RiskLevel.High, "src/Legacy.cs")]);
+        var evidence = new PullRequestEvidence(risk, false, 1, 0, null, 0, [], []);
+
+        var text = PullRequestTextBuilder.RevertSection(evidence, []).ReplaceLineEndings("\n");
+
+        Assert.StartsWith("## How to revert\n\n- Revert the merge commit of this pull request.\n", text, StringComparison.Ordinal);
+        Assert.Contains("the change deletes files (`src/Legacy.cs`)", text, StringComparison.Ordinal);
+        Assert.Contains("The release notes give no manual steps for this", text, StringComparison.Ordinal);
+        Assert.Contains("No person decided anything", PullRequestTextBuilder.DecisionsSection(evidence), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Low_risk_change_has_no_merge_note_and_says_nothing_raised_it()
+    {
+        var evidence = new PullRequestEvidence(new RiskAssessment(RiskLevel.Low, ChangeSize.Lite, 30, 2, []), false, 1, 0, null, 0, [], []);
+
+        var text = PullRequestTextBuilder.RiskSection(evidence);
+
+        Assert.Contains("**Low**, size lite", text, StringComparison.Ordinal);
+        Assert.Contains("No path or kind of change raised it.", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("merges", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Risk_section_names_the_findings_left_to_a_person()
+    {
+        var risk = new RiskAssessment(RiskLevel.High, ChangeSize.Lite, 30, 2,
+            [new RiskReason(RiskReasons.SecurityDecision, RiskLevel.High, "src/Rates/RatesEndpoint.cs", "authorization")]);
+        var evidence = new PullRequestEvidence(risk, true, 0, 0, null, 0, [], [],
+            [new DecisionFinding("medium", "authorization", "The rates endpoint is open without sign-in.", "src/Rates/RatesEndpoint.cs", 14)]);
+
+        var text = PullRequestTextBuilder.RiskSection(evidence).ReplaceLineEndings("\n");
+
+        Assert.Contains("- Security finding left to a person (authorization) (high): `src/Rates/RatesEndpoint.cs`", text, StringComparison.Ordinal);
+        Assert.Contains("- medium, authorization in `src/Rates/RatesEndpoint.cs:14`: The rates endpoint is open without sign-in.", text, StringComparison.Ordinal);
+        Assert.Contains("- Critic: did not review this change", PullRequestTextBuilder.TestingSection(evidence, false), StringComparison.Ordinal);
     }
 
     private static FactoryTask Task() => new()

@@ -10,6 +10,7 @@ using Factory.Domain;
 using Factory.Domain.Limits;
 using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
+using Factory.Domain.Risk;
 using Factory.Domain.Variables;
 using Factory.Workspace;
 using Json.Schema;
@@ -151,9 +152,16 @@ public sealed class AgentStepRunner(
             var context = new StepContext(
                 claim, task, project, profile, prepared.Workspace, await StoredFilesAsync(claim, task.ProjectId, cancellationToken), variables);
             var invocation = await contracts.BuildAsync(context, cancellationToken);
+            await WarnOfLargeContextAsync(claim, prepared.Workspace, invocation, spec.Model, cancellationToken);
             if (claim.Step == StepRef.Planning && profile.Steps.Planning.HasSecondPlan)
             {
                 return await RunPlanningAsync(context, invocation, worker, lost, cancellationToken);
+            }
+
+            // A high-risk change gets two independent reviewers on different models (T-041).
+            if (claim.Step == StepRef.Critic && task.RiskLevel == RiskLevel.High && profile.Steps.Critic.HasSecondReviewer)
+            {
+                return await RunReviewPairAsync(context, invocation, backend, spec, worker, lost, cancellationToken);
             }
 
             var access = WritesCode(claim.Step, profile) ? AgentAccess.Write : AgentAccess.ReadOnly;
@@ -188,9 +196,18 @@ public sealed class AgentStepRunner(
             {
                 Steps.StepContracts.MarkBlocking(context, stored);
             }
+            Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task>? risk = null;
             if (access == AgentAccess.Write)
             {
                 stored["commit"] = await git.CommitAsync(prepared.Workspace, CommitMessage(claim, task, spec), lost.Token);
+                risk = await AssessRiskAsync(claim, prepared.Workspace, profile, lost.Token);
+            }
+
+            // A finding the security review leaves to a person makes the change high risk: a human merges it (T-037, T-041).
+            if (claim.Step == StepRef.SecurityReview && Steps.StepContracts.DecisionReasons(stored) is { Count: > 0 } decisions)
+            {
+                risk = (connection, transaction, ct) => TaskRepository.SaveRiskAsync(
+                    connection, transaction, claim.TaskId, claim.StepRunId, earlier => RiskAssessment.WithReasons(earlier, decisions), ct);
             }
 
             // Without Publish PR the task ends with its branch on the remote (branch_ready): the security review is
@@ -201,7 +218,7 @@ public sealed class AgentStepRunner(
             }
 
             var learnings = memory is null || context.Project.EvalRunId is not null ? null : await memory.ReadAsync(context, output.Value, lost.Token);
-            return await broker.CompleteAsync(claim, worker, verdict, stored.ToJsonString(), Save(claim, learnings), cancellationToken)
+            return await broker.CompleteAsync(claim, worker, verdict, stored.ToJsonString(), Both(Save(claim, learnings), risk), cancellationToken)
                 ? StepRunResult.Completed
                 : StepRunResult.Lost;
         }
@@ -214,6 +231,136 @@ public sealed class AgentStepRunner(
             await lost.CancelAsync();
             await heartbeat;
         }
+    }
+
+    /// <summary>
+    /// Assesses the risk of the task's change after a step that wrote code (T-041): by code from the diff against the
+    /// base commit, saved with the step's completion so the route that follows sees it.
+    /// </summary>
+    private async Task<Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task>> AssessRiskAsync(
+        ClaimedStep claim, TaskWorkspace workspace, FactoryProfile profile, CancellationToken cancellationToken)
+    {
+        var files = await git.ChangedFileStatsAsync(workspace, workspace.BaseCommit, cancellationToken: cancellationToken);
+        var assessment = RiskClassifier.Assess(files, RiskSettings.Of(profile));
+        return (connection, transaction, ct) => TaskRepository.SaveRiskAsync(
+            connection, transaction, claim.TaskId, claim.StepRunId, earlier => RiskAssessment.Combine(earlier, assessment), ct);
+    }
+
+    private static Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task>? Both(
+        Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task>? first, Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task>? second) =>
+        first is null ? second
+        : second is null ? first
+        : async (connection, transaction, ct) =>
+        {
+            await first(connection, transaction, ct);
+            await second(connection, transaction, ct);
+        };
+
+    /// <summary>The share of the model's window above which a context package is reported in the step's log (T-041).</summary>
+    private const double LargeContextShare = 0.5;
+
+    /// <summary>
+    /// Writes a warning into the step's log when the context package (the prompt and the run folder: context, memory,
+    /// project files) takes more than half of the model's window, at about four characters a token.
+    /// </summary>
+    private async Task WarnOfLargeContextAsync(ClaimedStep claim, TaskWorkspace workspace, StepInvocation invocation, string? model, CancellationToken cancellationToken)
+    {
+        var folder = Path.Combine(workspace.Path, WorkspaceManager.RunFolder);
+        var bytes = (long)invocation.Prompt.Length + (Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).Sum(f => new FileInfo(f).Length)
+            : 0);
+        var tokens = bytes / 4;
+        var window = ContextWindowTokens(model);
+        if (tokens <= window * LargeContextShare)
+        {
+            return;
+        }
+
+        var text = string.Create(CultureInfo.InvariantCulture,
+            $"warning: the context package is about {tokens:N0} tokens, more than half of the model's window ({window:N0}); the agent may not read all of it");
+        try
+        {
+            await runs.AddLogsAsync(claim.TaskId, claim.StepRunId, claim.ExecutionId, [new AgentLogLine(DateTimeOffset.UtcNow, AgentLogKind.Error, text)], cancellationToken);
+        }
+        catch (NpgsqlException)
+        {
+            // The warning is for people; a log the database refuses does not stop the step.
+        }
+    }
+
+    /// <summary>The context window of a model in tokens: a million for a <c>[1m]</c> model, else the common 200k.</summary>
+    internal static long ContextWindowTokens(string? model) =>
+        model is not null && model.EndsWith("[1m]", StringComparison.OrdinalIgnoreCase) ? 1_000_000 : 200_000;
+
+    private const string SecondReviewerLabel = "reviewer 2";
+
+    /// <summary>
+    /// The critic of a high-risk change (T-041): the step's model and the second reviewer's review the same round
+    /// independently; their answers merge into one review, which rejects when either has a blocking remark. Two
+    /// sessions of one CLI take turns (they share its skill folders in the worktree), different CLIs run side by side.
+    /// A reviewer that fails fails the step: both run again on the retry.
+    /// </summary>
+    private async Task<StepRunResult> RunReviewPairAsync(
+        StepContext context, StepInvocation invocation, IAgentBackend first, StepSpec spec, string worker, CancellationTokenSource lost,
+        CancellationToken cancellationToken)
+    {
+        var claim = context.Claim;
+        var second = context.Profile.Steps.Critic.SecondReviewer!;
+        if (!_backends.TryGetValue(StepCatalog.ForModel(second.Model), out var secondBackend))
+        {
+            return await FailAsync(claim, worker, $"no agent backend for the second reviewer's model '{second.Model}'", cancellationToken);
+        }
+
+        var rules = AgentRules.Prepare(context);
+        var timeout = Timeout(claim.Step, context.Profile);
+        AgentRequest Request(string model, Effort? effort, string prompt, string suffix) => new(
+            context.Workspace.Path, prompt, model, effort is { } e ? DbValues.Effort.ToDb(e) : null, invocation.SchemaJson, AgentAccess.ReadOnly,
+            rules, timeout, RawLogPath(claim, suffix), invocation.Skills, RulesOutsideRepo: context.Files is not null,
+            Variables: context.AgentVariables, Secrets: context.AgentSecrets, IdleTimeout: options.IdleTimeout);
+
+        var firstRequest = Request(spec.Model!, spec.Effort, invocation.Prompt, "");
+        var secondInvocation = invocation with { Prompt = invocation.Prompt + Steps.StepContracts.SecondReviewerNote };
+        var secondRequest = Request(second.Model!, second.Effort, secondInvocation.Prompt, "-reviewer2");
+        (AgentResult Result, JsonElement? Output) a, b;
+        if (first.Executor == secondBackend.Executor)
+        {
+            a = await RunAgentAsync(first, claim, firstRequest, invocation, lost.Token);
+            b = await RunAgentAsync(secondBackend, claim, secondRequest, secondInvocation, lost.Token, SecondReviewerLabel);
+        }
+        else
+        {
+            var both = await Task.WhenAll(
+                RunAgentAsync(first, claim, firstRequest, invocation, lost.Token),
+                RunAgentAsync(secondBackend, claim, secondRequest, secondInvocation, lost.Token, SecondReviewerLabel));
+            (a, b) = (both[0], both[1]);
+        }
+
+        if (lost.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return StepRunResult.Lost;
+        }
+
+        foreach (var (result, who) in new[] { (a.Result, spec.Model!), (b.Result, second.Model!) })
+        {
+            if (result.Outcome != RunOutcome.Succeeded && HitLimit(result))
+            {
+                return await DeferAsync(claim, worker, LimitReason(who, result), cancellationToken);
+            }
+        }
+
+        if (a.Output is not { } firstAnswer || b.Output is not { } secondAnswer)
+        {
+            var (failed, model) = a.Output is null ? (a.Result, spec.Model) : (b.Result, second.Model);
+            return await FailAsync(claim, worker, $"reviewer {model} {failed.Outcome}: {failed.Error}", cancellationToken);
+        }
+
+        var merged = Steps.StepContracts.MergeReviews(firstAnswer, spec.Model!, secondAnswer, second.Model!);
+        using var document = JsonDocument.Parse(merged.ToJsonString());
+        var verdict = contracts.ReadVerdict(context, document.RootElement);
+        var learnings = memory is null || context.Project.EvalRunId is not null ? null : await memory.ReadAsync(context, document.RootElement, lost.Token);
+        return await broker.CompleteAsync(claim, worker, verdict, merged.ToJsonString(), Save(claim, learnings), cancellationToken)
+            ? StepRunResult.Completed
+            : StepRunResult.Lost;
     }
 
     /// <summary>

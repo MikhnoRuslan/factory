@@ -6,6 +6,7 @@ using Factory.Domain.Memory;
 using Factory.Domain.Notifications;
 using Factory.Domain.Pipeline;
 using Factory.Domain.Profiles;
+using Factory.Domain.Risk;
 
 namespace Factory.Data;
 
@@ -125,6 +126,13 @@ public static class DbValues
         [Domain.Pipeline.StopCode.BranchConflict] = "branch_conflict",
         [Domain.Pipeline.StopCode.TaskBlocked] = "task_blocked",
         [Domain.Pipeline.StopCode.NeedsHuman] = "needs_human",
+    });
+
+    public static readonly DbValueMap<RiskLevel> RiskLevel = new(new Dictionary<RiskLevel, string>
+    {
+        [Domain.Risk.RiskLevel.Low] = "low",
+        [Domain.Risk.RiskLevel.Medium] = "medium",
+        [Domain.Risk.RiskLevel.High] = "high",
     });
 
     public static readonly DbValueMap<StepKind> StepKind = new(new Dictionary<StepKind, string>

@@ -1,11 +1,15 @@
+using Factory.Domain.Risk;
+
 namespace Factory.Domain.Pipeline;
 
 /// <summary>
-/// Routing state of a task; stored in the tasks table (critic_round, fix_count, in_fix, replanned).
+/// Routing state of a task; stored in the tasks table (critic_round, fix_count, in_fix, replanned, risk_level).
 /// <paramref name="Replanned"/> is set once the task went back to Planning instead of a STOP (T-038): the next time it
 /// stops for a human.
 /// </summary>
-public sealed record RouteState(TaskSource Source, int CriticRound, int FixCount, bool InFix, bool Replanned = false)
+/// <param name="Risk">The risk of the task's change so far (T-041); null before the first step that writes code.</param>
+public sealed record RouteState(
+    TaskSource Source, int CriticRound, int FixCount, bool InFix, bool Replanned = false, RiskLevel? Risk = null)
 {
     public static RouteState New(TaskSource source) => new(source, 0, 0, false);
 }

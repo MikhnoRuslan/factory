@@ -193,6 +193,7 @@ export const common = {
     range: 'must be between {{min}} and {{max}}',
     fundamental_step: '{{step}} is a fundamental step and cannot be disabled',
     reviewer_login: '“{{login}}”: a login of Latin letters, digits, “_”, “.”, “-”',
+    same_model: 'the second reviewer needs a model other than the critic’s ({{model}})',
     branch_template_key: 'the template needs {key}: the ticket key or the issue number',
     branch_template_invalid: '“{{template}}” does not give a valid branch name',
     label_invalid: '“{{label}}”: one label of up to 50 characters, without spaces or commas',
