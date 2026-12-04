@@ -415,7 +415,7 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
 
         Assert.Equal(HttpStatusCode.Created, started.StatusCode);
         var run = await started.Content.ReadFromJsonAsync<JsonElement>(Ct);
-        Assert.Equal(("v1", "running", 26, 0), (run.GetProperty("datasetVersion").GetString(), run.GetProperty("status").GetString(),
+        Assert.Equal(("v1", "running", 28, 0), (run.GetProperty("datasetVersion").GetString(), run.GetProperty("status").GetString(),
             run.GetProperty("total").GetInt32(), run.GetProperty("cases").GetArrayLength()));
         Assert.StartsWith("Implement ", run.GetProperty("config").GetString(), StringComparison.Ordinal);
         Assert.False(run.TryGetProperty("current", out _));
@@ -437,6 +437,33 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal("eval_case_unknown", (await unknown.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("code").GetString());
         Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync(new Uri("/api/evals/999/cancel", UriKind.Relative), null, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await _client.PostAsync(new Uri("/api/evals", UriKind.Relative), null, Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task An_eval_run_takes_a_suite_and_tags_and_the_dataset_tells_each_cases_suite()
+    {
+        var dataset = await GetJsonAsync("/api/evals/dataset");
+        Assert.Equal(("v1", 3, 28), (dataset.GetProperty("version").GetString(), dataset.GetProperty("passK").GetInt32(), dataset.GetProperty("cases").GetArrayLength()));
+        Assert.Contains("critic", dataset.GetProperty("tags").EnumerateArray().Select(t => t.GetString()));
+        var bugfix = dataset.GetProperty("cases")[0];
+        Assert.Equal(("bugfix-001", "capability", 0), (bugfix.GetProperty("caseId").GetString(), bugfix.GetProperty("suite").GetString(), bugfix.GetProperty("history").GetArrayLength()));
+        Assert.Contains("critic", bugfix.GetProperty("tags").EnumerateArray().Select(t => t.GetString()));
+
+        await AssertProblemAsync(await _client.PostAsJsonAsync("/api/evals", new { tags = new List<string> { "flaky" } }, Ct), HttpStatusCode.BadRequest, "eval_tag_unknown");
+        await AssertProblemAsync(await _client.PostAsJsonAsync("/api/evals", new { suite = "smoke" }, Ct), HttpStatusCode.BadRequest, "eval_suite_unknown");
+        // No case has a history yet: every case is capability, the regression suite is empty.
+        await AssertProblemAsync(await _client.PostAsJsonAsync("/api/evals", new { suite = "regression" }, Ct), HttpStatusCode.Conflict, "eval_no_cases");
+
+        var started = await _client.PostAsJsonAsync("/api/evals", new { suite = "capability", tags = new List<string> { "refinement" }, passK = true }, Ct);
+
+        Assert.Equal(HttpStatusCode.Created, started.StatusCode);
+        var run = await started.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.Equal(("capability", 3), (run.GetProperty("suite").GetString(), run.GetProperty("passK").GetInt32()));
+        Assert.Equal(["refinement"], run.GetProperty("tags").EnumerateArray().Select(t => t.GetString()));
+        var plan = run.GetProperty("plan").EnumerateArray().ToList();
+        Assert.Equal(["contradictory-001", "contradictory-002", "security-003", "unclear-001", "unclear-002", "unclear-003"], plan.Select(p => p.GetProperty("caseId").GetString()));
+        Assert.All(plan, p => Assert.Equal(("capability", 1), (p.GetProperty("suite").GetString(), p.GetProperty("trials").GetInt32())));
+        Assert.All(plan, p => Assert.Contains("refinement", p.GetProperty("tags").EnumerateArray().Select(t => t.GetString())));
     }
 
     [Fact]

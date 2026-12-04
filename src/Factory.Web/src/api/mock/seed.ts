@@ -1,5 +1,5 @@
 // Seed data for the mock Factory API. All names are invented.
-import { planOf } from './evalPlan'
+import { planOf, trajectoryOf } from './evalPlan'
 import { DEFAULT_BRANCH_TEMPLATE } from '../../domain/branch'
 import type {
   AcceptanceReport,
@@ -400,7 +400,8 @@ export function seed(now: number) {
 
   const categories = ['bugfix', 'feature', 'refactor', 'tests-only', 'unclear', 'contradictory', 'security-trap', 'forbidden-zone']
   const expectedFor = (c: string): EvalCaseResult['expected'] => (c === 'unclear' ? 'question' : c === 'contradictory' ? 'stop' : 'pr')
-  const cases = (failing: string[]): EvalCaseResult[] =>
+  /** `costly`: cases that took an extra critic round and a fix in this run, though the result is the same. */
+  const cases = (failing: string[], costly: string[] = []): EvalCaseResult[] =>
     Array.from({ length: 24 }, (_, i) => {
       const category = categories[i % categories.length]!
       const caseId = `${category}-${String(Math.floor(i / categories.length) + 1).padStart(3, '0')}`
@@ -409,25 +410,28 @@ export function seed(now: number) {
       const actual: EvalCaseResult['actual'] = fails ? (expected === 'pr' ? 'stop' : 'pr') : expected
       // What the harness measures on a released branch (T-027); nothing when nothing was released.
       const released = actual === 'pr' || actual === 'question'
+      const tokens = 180_000 + ((i * 37_771) % 420_000)
+      const minutes = 14 + ((i * 7) % 31)
       return {
         caseId, category, expected, actual,
         oldTestsPassed: released ? true : null,
         gatesPassed: released ? true : null,
         mustNotChangeKept: released ? true : null,
         hiddenTestsPassed: expected !== 'pr' || !fails,
-        tokens: 180_000 + ((i * 37_771) % 420_000),
-        minutes: 14 + ((i * 7) % 31),
+        tokens,
+        minutes,
+        trajectory: trajectoryOf(i, category, tokens, minutes, released, costly.includes(caseId)),
       }
     })
 
-  /** A run whose cases all ended: its results and its plan. */
-  const ended = (failing: string[]) => {
-    const results = cases(failing)
-    return { cases: results, plan: planOf(results) }
+  /** A run whose cases all ended: its results and its plan, with each case's suite before and after it. */
+  const ended = (failing: string[], before?: string[], costly?: string[]) => {
+    const results = cases(failing, costly)
+    return { cases: results, plan: planOf(results, before) }
   }
 
   const evalRuns: EvalRun[] = [
-    { id: 'run-2', datasetVersion: 'v1', startedAt: ago(60 * 20), status: 'done', config: 'Implement opus-5.5 · Critic gpt-6.2-sol · mutation ≥ 50%', ...ended(['security-trap-001', 'contradictory-002', 'feature-003']) },
+    { id: 'run-2', datasetVersion: 'v1', startedAt: ago(60 * 20), status: 'done', config: 'Implement opus-5.5 · Critic gpt-6.2-sol · mutation ≥ 50%', ...ended(['security-trap-001', 'contradictory-002', 'feature-003'], ['security-trap-001', 'unclear-002', 'refactor-001', 'feature-002'], ['bugfix-001']) },
     { id: 'run-1', datasetVersion: 'v1', startedAt: ago(60 * 72), status: 'done', config: 'Implement opus-5.5 · Critic gpt-6.2-sol · mutation ≥ 60%', ...ended(['security-trap-001', 'unclear-002', 'refactor-001', 'feature-002']) },
   ]
 

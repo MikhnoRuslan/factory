@@ -85,6 +85,24 @@ public sealed class EvalDatasetTests
     }
 
     [Fact]
+    public void The_dataset_file_tags_every_case_and_names_only_cases_it_has()
+    {
+        var (manifest, errors) = EvalManifestFormat.Parse(File.ReadAllText(Path.Combine(Dataset, EvalDatasetManifest.FileName)));
+        var cases = All();
+
+        Assert.Empty(errors);
+        var ids = cases.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+        Assert.All(manifest!.Tags.Keys.Concat(manifest.PassKCases), id => Assert.Contains(id, ids));
+
+        // A run narrowed to tags must find every case under some tag.
+        Assert.All(cases, c => Assert.NotEmpty(c.Tags.Concat(manifest.TagsOf(c.Id))));
+
+        // pass^k is for a few cases that end in a PR: steadiness of the whole route.
+        Assert.InRange(manifest.PassKCases.Count, 3, EvalDatasetManifest.MaxPassKCases);
+        Assert.All(manifest.PassKCases, id => Assert.Equal(EvalOutcome.Pr, cases.Single(c => c.Id == id).ExpectedOutcome));
+    }
+
+    [Fact]
     public void Every_project_has_a_valid_profile_that_runs_its_tests()
     {
         foreach (var project in Directory.GetDirectories(Path.Combine(Dataset, "projects")))

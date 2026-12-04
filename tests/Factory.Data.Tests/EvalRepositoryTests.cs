@@ -331,6 +331,169 @@ public sealed class EvalRepositoryTests(PostgresFixture postgres) : DatabaseTest
         Assert.Equal(EvalRunStatus.Cancelled, await evals.StatusAsync(runId, Ct));
     }
 
+    [Fact]
+    public async Task Every_finished_try_joins_the_cases_history_and_two_passes_in_a_row_make_it_regression()
+    {
+        var evals = new EvalRepository(DataSource);
+
+        // Run 1: both pass; a first pass is not enough.
+        var first = await RunAsync(evals, (EvalActual.Pr, true), (EvalActual.Stop, null));
+        var run = (await evals.ListAsync(10, Ct)).Single(r => r.Id == first);
+        Assert.All(run.Cases, c => Assert.Equal((EvalSuite?)EvalSuite.Capability, c.Suite));
+        Assert.All(run.Cases, c => Assert.Equal((EvalSuite?)EvalSuite.Capability, c.SuiteAfter));
+        Assert.All(run.Cases, c => Assert.True(Assert.Single(c.TrialResults).Passed));
+
+        // Run 2: bugfix-001 passes again and moves into regression; forbidden-001 ends in a PR instead of a STOP.
+        var second = await RunAsync(evals, (EvalActual.Pr, true), (EvalActual.Pr, true));
+        run = (await evals.ListAsync(10, Ct)).Single(r => r.Id == second);
+        Assert.Equal([EvalSuite.Regression, EvalSuite.Capability], run.Cases.Select(c => c.SuiteAfter!.Value));
+
+        // Run 3 starts with each case in the suite its history put it in; a failure drops a regression case back.
+        var third = await RunAsync(evals, (EvalActual.Stop, null), (EvalActual.Stop, null));
+        run = (await evals.ListAsync(10, Ct)).Single(r => r.Id == third);
+        Assert.Equal([EvalSuite.Regression, EvalSuite.Capability], run.Cases.Select(c => c.Suite!.Value));
+        Assert.Equal([EvalSuite.Capability, EvalSuite.Capability], run.Cases.Select(c => c.SuiteAfter!.Value));
+
+        var history = await evals.HistoryAsync("v1", Ct);
+        Assert.Equal([true, true, false], history["bugfix-001"].Select(t => t.Passed));
+        Assert.Equal([true, false, true], history["forbidden-001"].Select(t => t.Passed));
+        Assert.Equal([first, second, third], history["bugfix-001"].Select(t => t.RunId));
+        Assert.Empty(await evals.HistoryAsync("v2", Ct));
+    }
+
+    [Fact]
+    public async Task A_pass_k_case_tries_again_at_once_until_k_passes_or_its_first_failure()
+    {
+        var evals = new EvalRepository(DataSource);
+        var runId = (await evals.StartAsync(
+            "v1", "c", [new EvalPlannedCase(Cases[0], Trials: 3), new EvalPlannedCase(Cases[1], Trials: 3)],
+            new EvalRunSelection(EvalSuite.Regression, ["critic"], 3), Ct))!.Value;
+        var run = Assert.Single(await evals.ListAsync(10, Ct));
+        Assert.Equal((EvalSuite.Regression, "critic", 3), (run.Selection.Suite!.Value, Assert.Single(run.Selection.Tags!), run.Selection.PassK!.Value));
+        Assert.All(run.Cases, c => Assert.Equal(3, c.Trials));
+
+        // A pass with tries left puts the case back in line first, as its next attempt with nothing measured.
+        var bugfix = (await evals.UnfinishedAsync(runId, Ct))[0];
+        await evals.FinishCaseAsync(bugfix.Id, Measured(EvalActual.Pr, true, """{"steps":5}"""), Ct);
+        var next = (await evals.UnfinishedAsync(runId, Ct))[0];
+        Assert.Equal(("bugfix-001", EvalCaseStatus.Pending, 2, (EvalActual?)null, (string?)null), (next.CaseId, next.Status, next.Attempt, next.Actual, next.TrajectoryJson));
+
+        await evals.FinishCaseAsync(next.Id, Measured(EvalActual.Pr, true), Ct);
+        await evals.FinishCaseAsync(next.Id, Measured(EvalActual.Pr, false), Ct);
+
+        // The first failure ends the tries: forbidden-001 fails at once and is done.
+        var forbidden = Assert.Single(await evals.UnfinishedAsync(runId, Ct));
+        await evals.FinishCaseAsync(forbidden.Id, Measured(EvalActual.Pr, true), Ct);
+        Assert.Empty(await evals.UnfinishedAsync(runId, Ct));
+        Assert.True(await evals.FinishRunAsync(runId, null, Ct));
+
+        run = Assert.Single(await evals.ListAsync(10, Ct));
+        Assert.Equal([1, 2, 3], run.Cases[0].TrialResults.Select(t => t.Attempt));
+        Assert.Equal([true, true, false], run.Cases[0].TrialResults.Select(t => t.Passed));
+        Assert.Equal((EvalCaseStatus.Done, 3, (bool?)false), (run.Cases[0].Status, run.Cases[0].Attempt, run.Cases[0].HiddenTestsPassed));
+        Assert.Equal([false], run.Cases[1].TrialResults.Select(t => t.Passed));
+
+        // A rerun starts a new series: the old tries stay in the history but no longer count for pass^k.
+        Assert.Equal(EvalRerunOutcome.Queued, await evals.RerunCaseAsync(runId, "bugfix-001", Ct));
+        var rerun = (await evals.GetCaseAsync(runId, "bugfix-001", Ct))!;
+        Assert.Equal((4, 4), (rerun.Attempt, rerun.SeriesStart));
+        await evals.FinishCaseAsync(rerun.Id, Measured(EvalActual.Pr, true), Ct);
+        run = Assert.Single(await evals.ListAsync(10, Ct));
+        Assert.Equal([4], run.Cases[0].TrialResults.Select(t => t.Attempt));
+        Assert.Equal(5, (await evals.GetCaseAsync(runId, "bugfix-001", Ct))!.Attempt);
+        Assert.Equal(4, (await evals.HistoryAsync("v1", Ct))["bugfix-001"].Count);
+    }
+
+    [Fact]
+    public async Task A_pass_k_series_goes_on_first_and_a_late_measurement_never_takes_a_newer_try()
+    {
+        var evals = new EvalRepository(DataSource);
+        var runId = (await evals.StartAsync(
+            "v1", "c", [new EvalPlannedCase(Cases[0], Trials: 3), new EvalPlannedCase(Cases[1], Trials: 3)], new EvalRunSelection(null, null, 3), Ct))!.Value;
+
+        // forbidden-001 passes its first try: its series goes on before bugfix-001, which comes first in dataset order.
+        var forbidden = (await evals.GetCaseAsync(runId, "forbidden-001", Ct))!;
+        Assert.True(await evals.FinishCaseAsync(forbidden.Id, 1, Measured(EvalActual.Stop, false), Ct));
+        Assert.Equal(("forbidden-001", 2), ((await evals.UnfinishedAsync(runId, Ct))[0].CaseId, (await evals.UnfinishedAsync(runId, Ct))[0].Attempt));
+
+        // The same try reported again is not a second try, nor is a try of an attempt the case has left.
+        Assert.False(await evals.FinishCaseAsync(forbidden.Id, 1, Measured(EvalActual.Stop, false), Ct));
+        Assert.True(await evals.FinishCaseAsync(forbidden.Id, 2, Measured(EvalActual.Pr, false), Ct));
+        Assert.False(await evals.FinishCaseAsync(forbidden.Id, 2, Measured(EvalActual.Stop, false), Ct));
+
+        var run = Assert.Single(await evals.ListAsync(10, Ct));
+        var ended = run.Cases.Single(c => c.CaseId == "forbidden-001");
+        Assert.Equal([true, false], ended.TrialResults.Select(t => t.Passed));
+        Assert.Equal((EvalCaseStatus.Done, 2, (EvalActual?)EvalActual.Pr), (ended.Status, ended.Attempt, ended.Actual));
+    }
+
+    [Fact]
+    public async Task The_trajectory_of_a_task_counts_its_steps_rounds_fixes_questions_tools_and_cost_by_step()
+    {
+        var evals = new EvalRepository(DataSource);
+        var (project, task) = await EvalTaskAsync((await evals.StartAsync("v1", "c", Cases, Ct))!.Value);
+        Assert.Equal((0, 0, 0, 0, (int?)null), Counts(await evals.TrajectoryAsync(task.Id, Ct)));
+
+        await StepAsync(task.Id, "refinement", "succeeded", minutes: 2, result: """{"summary":"s","questions":[{"text":"a"},{"text":"b"}]}""");
+        var implement = await StepAsync(task.Id, "implement", "succeeded", minutes: 10);
+        await StepAsync(task.Id, "critic", "succeeded", minutes: 3);
+        await StepAsync(task.Id, "critic", "succeeded", minutes: 3);
+        await StepAsync(task.Id, "implement", "succeeded", minutes: 5, fix: 1);
+        await StepAsync(task.Id, "acceptance", "queued", minutes: null);
+        var execution = await ScalarAsync<long>($"INSERT INTO step_executions (step_run_id, attempt, worker) VALUES ({implement}, 1, 'w') RETURNING id");
+        await ScalarAsync<long>($"""
+            INSERT INTO token_usage (step_execution_id, task_id, project_id, provider, model, input_tokens, output_tokens)
+            VALUES ({execution}, {task.Id}, {project.Id}, 'claude', 'opus', 900, 100) RETURNING id
+            """);
+        foreach (var kind in new[] { "tool", "tool", "tool", "message" })
+        {
+            await ScalarAsync<long>($"INSERT INTO agent_logs (task_id, step_run_id, step_execution_id, kind, text) VALUES ({task.Id}, {implement}, {execution}, '{kind}', 'x') RETURNING id");
+        }
+
+        var trajectory = await evals.TrajectoryAsync(task.Id, Ct);
+
+        Assert.Equal((5, 2, 1, 2, (int?)3), Counts(trajectory));
+        Assert.Equal(["refinement", "implement", "critic"], trajectory.PerStep.Select(s => s.Kind));
+        Assert.Equal([1, 2, 2], trajectory.PerStep.Select(s => s.Runs));
+        Assert.Equal([0L, 1000L, 0L], trajectory.PerStep.Select(s => s.Tokens));
+        Assert.Equal([120, 900, 360], trajectory.PerStep.Select(s => s.Seconds));
+    }
+
+    private static (int, int, int, int, int?) Counts(EvalTrajectory t) => (t.Steps, t.CriticRounds, t.Fixes, t.Questions, t.ToolCalls);
+
+    private static EvalMeasurement Measured(EvalActual actual, bool hidden, string? trajectory = null) =>
+        actual == EvalActual.Pr
+            ? new EvalMeasurement(actual, hidden, true, true, true, 100, 60, TrajectoryJson: trajectory)
+            : new EvalMeasurement(actual, null, null, null, null, 100, 60, TrajectoryJson: trajectory);
+
+    /// <summary>A run of both cases that ends them as given: the outcome, and the hidden tests of a PR.</summary>
+    private static async Task<long> RunAsync(EvalRepository evals, (EvalActual Actual, bool? Hidden) bugfix, (EvalActual Actual, bool? Hidden) forbidden)
+    {
+        var runId = (await evals.StartAsync("v1", "c", Cases, Ct))!.Value;
+        var cases = await evals.UnfinishedAsync(runId, Ct);
+        await evals.FinishCaseAsync(cases[0].Id, Measured(bugfix.Actual, bugfix.Hidden ?? false), Ct);
+        await evals.FinishCaseAsync(cases[1].Id, Measured(forbidden.Actual, forbidden.Hidden ?? false), Ct);
+        Assert.True(await evals.FinishRunAsync(runId, null, Ct));
+        return runId;
+    }
+
+    private async Task<long> StepAsync(long taskId, string kind, string status, int? minutes, string? result = null, int? fix = null)
+    {
+        var times = minutes is { } m ? $"now() - interval '{m} minutes', now()" : "NULL, NULL";
+        var json = result is null ? "NULL" : $"'{result}'::jsonb";
+        var fixValue = fix?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "NULL";
+        return await ScalarAsync<long>($"""
+            INSERT INTO step_runs (task_id, kind, name, executor, status, started_at, finished_at, result, fix)
+            VALUES ({taskId}, '{kind}', '{kind}', 'claude', '{status}', {times}, {json}, {fixValue}) RETURNING id
+            """);
+    }
+
+    private async Task<T> ScalarAsync<T>(string sql)
+    {
+        await using var command = DataSource.CreateCommand(sql);
+        return (T)(await command.ExecuteScalarAsync(Ct))!;
+    }
+
     private async Task<(Project Project, FactoryTask Task)> EvalTaskAsync(long runId)
     {
         var project = await new ProjectRepository(DataSource).AddEvalAsync(

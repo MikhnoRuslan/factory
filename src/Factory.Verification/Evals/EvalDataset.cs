@@ -37,6 +37,7 @@ public static class EvalDataset
             throw new EvalDatasetException($"The eval dataset {version} is not in {root}.");
         }
 
+        var manifest = Manifest(root, version);
         var result = new List<EvalCaseFolder>();
         foreach (var folder in Directory.GetDirectories(cases).Order(StringComparer.Ordinal))
         {
@@ -58,9 +59,31 @@ public static class EvalDataset
                 throw new EvalDatasetException($"{parsed.Id}: the project {parsed.Project} is not in the dataset.");
             }
 
-            result.Add(new EvalCaseFolder(parsed, folder, project));
+            var tags = parsed.Tags.Concat(manifest.TagsOf(parsed.Id)).Distinct(StringComparer.Ordinal).ToList();
+            result.Add(new EvalCaseFolder(parsed with { Tags = tags }, folder, project));
         }
 
-        return result.Count > 0 ? result : throw new EvalDatasetException($"The eval dataset {version} has no cases.");
+        if (result.Count == 0)
+        {
+            throw new EvalDatasetException($"The eval dataset {version} has no cases.");
+        }
+
+        var unknown = manifest.Tags.Keys.Concat(manifest.PassKCases).Except(result.Select(c => c.Case.Id), StringComparer.Ordinal).ToList();
+        return unknown.Count == 0
+            ? result
+            : throw new EvalDatasetException($"{EvalDatasetManifest.FileName} names cases the dataset {version} does not have: {string.Join(", ", unknown)}");
+    }
+
+    /// <summary>The dataset's <c>dataset.yaml</c> (tags and the pass^k cases); empty when the version has none.</summary>
+    public static EvalDatasetManifest Manifest(string? root, string version)
+    {
+        var file = string.IsNullOrWhiteSpace(root) ? null : Path.Combine(root, version, EvalDatasetManifest.FileName);
+        if (file is null || !File.Exists(file))
+        {
+            return EvalDatasetManifest.Empty;
+        }
+
+        var (manifest, errors) = EvalManifestFormat.Parse(File.ReadAllText(file));
+        return manifest ?? throw new EvalDatasetException($"{EvalDatasetManifest.FileName}: {string.Join("; ", errors)}");
     }
 }

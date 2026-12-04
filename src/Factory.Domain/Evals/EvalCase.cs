@@ -88,6 +88,12 @@ public sealed record EvalCase
     public string? Memory { get; init; }
 
     /// <summary>
+    /// What the case checks (T-044): tags of <see cref="EvalTags.Known"/>, from <c>case.yaml</c> and the dataset's
+    /// <c>dataset.yaml</c> together. A run can take only the cases with a tag.
+    /// </summary>
+    public IReadOnlyList<string> Tags { get; init; } = [];
+
+    /// <summary>
     /// The human simulator's answer to a question: the first answer with a keyword in it (case-insensitive), else the
     /// default, else null (nobody can answer, the run ends as a question).
     /// </summary>
@@ -198,6 +204,9 @@ public static partial class EvalCaseFormat
             errors.Add("memory is either absent (empty memory) or memory.md");
         }
 
+        var tags = document.Tags ?? [];
+        errors.AddRange(TagErrors(tags, "tags"));
+
         if (errors.Count > 0)
         {
             return (null, errors);
@@ -216,7 +225,22 @@ public static partial class EvalCaseFormat
             MustNotChange = mustNotChange.Select(p => p!).ToList(),
             KeepTests = keepTests.Select(p => p!).ToList(),
             Memory = document.Memory,
+            Tags = [.. tags.OfType<string>().Distinct(StringComparer.Ordinal)],
         }, []);
+    }
+
+    /// <summary>The problems of a list of tags: empty ones and those not in <see cref="EvalTags.Known"/>.</summary>
+    public static IEnumerable<string> TagErrors(IReadOnlyList<string?> tags, string field)
+    {
+        if (tags.Any(string.IsNullOrWhiteSpace))
+        {
+            yield return $"{field} has an empty tag";
+        }
+
+        foreach (var tag in tags.OfType<string>().Where(t => !string.IsNullOrWhiteSpace(t) && !EvalTags.IsKnown(t)).Distinct(StringComparer.Ordinal))
+        {
+            yield return $"{field}: tag '{tag}' is not one of {string.Join(", ", EvalTags.Known)}";
+        }
     }
 
     private static void Require(string? value, string name, List<string> errors)
@@ -274,6 +298,8 @@ public static partial class EvalCaseFormat
         public List<string?>? KeepTests { get; set; }
 
         public string? Memory { get; set; }
+
+        public List<string?>? Tags { get; set; }
     }
 
     private sealed class AnswerDocument
