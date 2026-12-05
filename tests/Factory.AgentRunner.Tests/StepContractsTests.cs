@@ -75,7 +75,8 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     [InlineData("refinement", """{"summary":"s","questions":[],"blocked":null,"learnings":[],"memory_cited":[]}""", StepVerdict.NoQuestions)]
     [InlineData("refinement", """{"summary":"s","questions":[],"blocked":"It asks to change src/Payments, which the project forbids.","learnings":[],"memory_cited":[]}""", StepVerdict.Blocked)]
     [InlineData("refinement", """{"summary":"s","questions":[],"blocked":" ","learnings":[],"memory_cited":[]}""", StepVerdict.NoQuestions)]
-    [InlineData("planning", """{"summary":"s","steps":["a"],"files":["b"],"risks":[],"bugfix":true,"split":null,"learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
+    [InlineData("planning", """{"summary":"s","steps":["a"],"files":["b"],"risks":[],"bugfix":true,"blocked":null,"split":null,"learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
+    [InlineData("planning", """{"summary":"s","steps":[],"files":[],"risks":[],"bugfix":false,"blocked":"An answer asks for the live mailbox password in the code.","split":null,"learnings":[],"memory_cited":[]}""", StepVerdict.Blocked)]
     [InlineData("implement", """{"summary":"s","files_changed":["a.cs"],"notes":"","remark_replies":[{"id":"r1","status":"disputed","reason":"The task does not ask for it."}],"removed_tests":[{"name":"Orders.Tests.Export.Rounds","reason":"Rounding moved to the price service."}],"learnings":[{"kind":"fact","type":"command","area":"Build","text":"Builds run with `make`.","scope":[],"evidence":[{"kind":"code","ref":"Makefile:1","quote":"build:"}],"fact_id":null,"note":null}],"needs_human":null,"memory_cited":[]}""", StepVerdict.Done)]
     [InlineData("implement", """{"summary":"s","files_changed":[],"notes":"","remark_replies":[],"removed_tests":[],"needs_human":"Only a person can choose the rounding.","learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
     [InlineData("write_tests", """{"summary":"s","tests":[{"name":"t","file":"t.cs","kind":"unit"}],"learnings":[],"memory_cited":[]}""", StepVerdict.Done)]
@@ -760,6 +761,75 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
     }
 
     [Fact]
+    public async Task Tests_of_a_later_round_get_the_remarks_it_answered_and_the_implementers_replies()
+    {
+        var task = await TaskAsync();
+        await RunToCriticAsync(task);
+        await CompleteNextAsync(task, StepVerdict.Reject, Rejected("Remove the null test: the plan leaves null out"));
+        await CompleteNextAsync(task, StepVerdict.Done,
+            """{"summary":"done","files_changed":[],"notes":"","remark_replies":[{"id":"r1","status":"fixed","reason":"Removed the null test."}],"learnings":[],"memory_cited":[]}""",
+            ("round2.cs", "x"));
+
+        var (claim, invocation, files) = await BuildNextAsync(task);
+
+        Assert.Equal((WriteTests, 2), (claim.Step, claim.Round!.Value));
+        Assert.Contains("review.json", files);
+        var review = JsonNode.Parse(await ContextAsync(task, "review.json"))!;
+        Assert.Equal("Remove the null test: the plan leaves null out", (string?)review["remarks"]![0]!["text"]);
+        Assert.Equal("Removed the null test.", (string?)review["replies"]![0]!["reason"]);
+        Assert.Null(review["learnings"]);
+        Assert.Contains("review.json", invocation.Prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Tests_of_the_first_round_and_after_an_accepting_review_get_no_review()
+    {
+        var task = await TaskAsync();
+        await CompleteNextAsync(task, StepVerdict.NoQuestions, Refined);
+        await CompleteNextAsync(task, StepVerdict.Done, Plan);
+        await CompleteNextAsync(task, StepVerdict.Done, Implemented, ("a.cs", "x"));
+        var (first, _, firstFiles) = await BuildNextAsync(task);
+        Assert.Equal(WriteTests, first.Step);
+        Assert.DoesNotContain("review.json", firstFiles);
+
+        // Acceptance failed a change the critic accepted: the fix's tests answer no remark.
+        await CompleteClaimedAsync(first, StepVerdict.Done, Tested);
+        await CompleteNextAsync(task, StepVerdict.Accept, """{"verdict":"accept","summary":"s","remarks":[],"learnings":[],"memory_cited":[]}""");
+        await CompleteNextAsync(task, StepVerdict.Fail, """{"gates":"failed"}""");
+        await CompleteNextAsync(task, StepVerdict.Done, Implemented, ("fix1.cs", "x"));
+        var (fix, _, fixFiles) = await BuildNextAsync(task);
+
+        Assert.Equal((WriteTests, 1), (fix.Step, fix.Fix!.Value));
+        Assert.DoesNotContain("review.json", fixFiles);
+    }
+
+    [Fact]
+    public async Task Tests_of_a_fix_after_the_judge_chose_an_earlier_round_get_no_review_the_fix_did_not_answer()
+    {
+        var task = await TaskAsync();
+        await RunToCriticAsync(task);
+        for (var round = 1; round <= 3; round++)
+        {
+            if (round > 1)
+            {
+                await CompleteNextAsync(task, StepVerdict.Done, Implemented, ($"r{round}.cs", "x"));
+                await CompleteNextAsync(task, StepVerdict.Done, Tested);
+            }
+
+            await CompleteNextAsync(task, StepVerdict.Reject, Rejected($"remark {round}"));
+        }
+
+        await CompleteNextAsync(task, StepVerdict.Decided, """{"verdict":"decided","preferred_round":1,"rationale":"r","learnings":[],"memory_cited":[]}""");
+        await CompleteNextAsync(task, StepVerdict.Fail, """{"gates":"failed"}""");
+        await CompleteNextAsync(task, StepVerdict.Done, Implemented, ("fix1.cs", "x"));
+
+        var (claim, _, files) = await BuildNextAsync(task);
+
+        Assert.Equal((WriteTests, 1), (claim.Step, claim.Fix!.Value));
+        Assert.DoesNotContain("review.json", files);
+    }
+
+    [Fact]
     public async Task Fix_after_a_rejected_fix_gets_the_reviewers_remarks()
     {
         var task = await TaskAsync();
@@ -775,6 +845,13 @@ public sealed class StepContractsTests(PostgresFixture postgres) : IAsyncLifetim
         Assert.Equal((Implement, 2), (claim.Step, claim.Fix!.Value));
         Assert.Contains("review.json", files);
         Assert.Contains("the fix broke paging", await ContextAsync(task, "review.json"), StringComparison.Ordinal);
+
+        // The tests of that fix see the same rejection.
+        await CompleteClaimedAsync(claim, StepVerdict.Done, Implemented, ("fix2.cs", "x"));
+        var (tests, _, testFiles) = await BuildNextAsync(task);
+        Assert.Equal((WriteTests, 2), (tests.Step, tests.Fix!.Value));
+        Assert.Contains("the fix broke paging", await ContextAsync(task, "review.json"), StringComparison.Ordinal);
+        Assert.Contains("review.json", testFiles);
     }
 
     [Fact]

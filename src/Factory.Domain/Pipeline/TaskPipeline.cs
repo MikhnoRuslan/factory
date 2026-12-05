@@ -185,8 +185,8 @@ public sealed class TaskPipeline
     /// The route after a human resolved a STOP. Taking a round continues past the judge (its custom steps, then
     /// acceptance) and is possible only when the stop came from the critic or the judge, with a round that ran.
     /// Restarting goes back to Implement with fresh round and fix counters: the human decided another attempt is worth
-    /// it. A task Refinement refused has no plan to implement: it starts again from Refinement, which reads the hint as
-    /// the human's clarification. Cancelling ends the task and has no next step.
+    /// it. A task Refinement or Planning refused has no plan to implement: it starts again from Refinement, which reads
+    /// the hint as the human's clarification. Cancelling ends the task and has no next step.
     /// </summary>
     public Decision ResolveStop(StopCode stop, StopResolution resolution, RouteState state)
     {
@@ -216,11 +216,10 @@ public sealed class TaskPipeline
         }
     }
 
-    private Decision AfterPlanning(StepVerdict verdict, RouteState state)
-    {
-        Expect(StepRef.Planning, verdict, StepVerdict.Done);
-        return Advance(StepRef.Planning, state with { CriticRound = 1 });
-    }
+    private Decision AfterPlanning(StepVerdict verdict, RouteState state) =>
+        Expect(StepRef.Planning, verdict, StepVerdict.Done, StepVerdict.Blocked) == StepVerdict.Blocked
+            ? new Decision.Stopped(new StopReason(StopCode.TaskBlocked, "planning refused the task"), state)
+            : Advance(StepRef.Planning, state with { CriticRound = 1 });
 
     private Decision DecideCritic(StepVerdict verdict, RouteState state)
     {

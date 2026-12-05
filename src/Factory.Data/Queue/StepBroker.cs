@@ -361,7 +361,7 @@ public sealed class StepBroker(NpgsqlDataSource dataSource, ProfileCache profile
     }
 
     /// <summary>
-    /// A stop the agent asked for (Refinement refused the task, Implement needs a human, T-037) carries the agent's
+    /// A stop the agent asked for (Refinement or Planning refused the task, Implement needs a human, T-037) carries the agent's
     /// reason in its message: the human reads why on the STOP screen.
     /// </summary>
     public static Decision WithAgentReason(Decision decision, string? resultJson)

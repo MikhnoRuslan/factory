@@ -139,7 +139,8 @@ export interface RoundSummary {
 /** Why a task stopped (ADR-0008): every round rejected with the judge off, the judge undecided, fixes used up, a custom step
  * failed, or a step kept failing technically. */
 /** `branch_conflict`: the remote refused the push, someone else created or moved a branch of that name (T-047). */
-/** `task_blocked`: Refinement refused the task (contradictory, against the project's rules, forbidden paths); a restart
+/** `task_blocked`: Refinement or Planning refused the task (contradictory, against the project's rules, forbidden paths,
+ * a live secret in the code); a restart
  * goes back to Refinement with the hint. `needs_human`: Implement said during a fix that a person must decide (T-037). */
 export type StopCode = 'critic_rejected' | 'judge_undecided' | 'fixes_exhausted' | 'custom_step_failed' | 'step_failed' | 'branch_conflict'
   | 'task_blocked' | 'needs_human'

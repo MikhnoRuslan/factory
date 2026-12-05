@@ -19,6 +19,19 @@ public sealed class RefusalTests
         Assert.Equal(RouteState.New(source), stop.NewState);
     }
 
+    [Theory]
+    [InlineData(TaskSource.Jira)]
+    [InlineData(TaskSource.Manual)]
+    public void Planning_that_refuses_the_task_stops_it_before_plan_approval(TaskSource source)
+    {
+        var state = RouteState.New(source);
+
+        var stop = Assert.IsType<Decision.Stopped>(Defaults.Decide(Planning, StepVerdict.Blocked, state));
+
+        Assert.Equal(StopCode.TaskBlocked, stop.Reason.Code);
+        Assert.Equal(state, stop.NewState);
+    }
+
     [Fact]
     public void Restarting_a_refused_task_starts_again_from_refinement_with_fresh_counters()
     {
@@ -55,9 +68,9 @@ public sealed class RefusalTests
     }
 
     [Theory]
-    [InlineData(StepKind.Planning)]
     [InlineData(StepKind.WriteTests)]
-    public void Only_refinement_refuses_and_only_implement_asks_for_a_human(StepKind kind)
+    [InlineData(StepKind.Critic)]
+    public void Only_refinement_and_planning_refuse_and_only_implement_asks_for_a_human(StepKind kind)
     {
         var state = new RouteState(TaskSource.Jira, 1, 0, false);
 

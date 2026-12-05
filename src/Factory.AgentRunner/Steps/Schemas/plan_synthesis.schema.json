@@ -8,6 +8,7 @@
     "risks",
     "split",
     "bugfix",
+    "blocked",
     "rationale",
     "sources",
     "learnings",
@@ -38,6 +39,13 @@
     "bugfix": {
       "description": "True when the task fixes a defect in existing behaviour (a bug report), false for a new feature, a change of behaviour or a refactoring. For a bug fix, acceptance checks that a new or changed test fails on the base commit.",
       "type": "boolean"
+    },
+    "blocked": {
+      "description": "Why the factory must not do this task as asked, even with the answers in task.md: it needs a live secret (a password, token or key of a real account) written into the repository, or it breaks a documented rule of the project that neither the task nor an answer changes. Steps and files are empty then. Null when the plan goes on.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "split": {
 
