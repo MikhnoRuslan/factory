@@ -73,6 +73,10 @@ introduced, and blocks. Every other finding has `needs_decision: false`.
 
 ## Do not
 
-- Report style, performance or correctness issues without a security impact; other steps review those.
+- Report style, performance or correctness issues without a security impact; other steps review those. A defect
+  whose impact stays within what the caller may already do (a duplicate number, a wrong total, the caller's own data
+  overwritten by a later call of theirs) is correctness even when it loses data: the code reviewer weighs it against
+  the task. It is a security finding when it lets someone read or change data or actions outside their rights (another
+  tenant's or user's records, a privileged operation).
 - Report a finding without a file and line in the change or in the code it reaches, unless it is about a dependency.
 - Invent attacks you cannot trace in the code.
