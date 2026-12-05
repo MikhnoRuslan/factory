@@ -247,7 +247,8 @@ button { font: inherit; }
 .kcard .chip { white-space: normal; height: auto; min-height: 20px; padding-top: 2px; padding-bottom: 2px; }
 
 /* What an eval case must do to pass: small chips, on one line where the width allows. */
-.criteria { gap: 3px; flex-wrap: wrap; }
+/* List cells have no vertical padding: chips wrapped onto a second line would touch the rows around them. */
+.criteria { gap: 6px 3px; flex-wrap: wrap; padding: 5px 0; }
 .criteria .chip { padding: 0 5px; }
 
 /* Pagination */
