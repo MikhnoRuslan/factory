@@ -168,8 +168,9 @@ public sealed class CodexStreamParser(Action<AgentEvent>? onEvent = null)
     public string? ErrorMessage { get; private set; }
 
     /// <summary>
-    /// What the error events say about the provider (T-037), by their text and type: Codex reports the end of its
-    /// credits or quota only this way, with no limit windows. The first error that names a kind wins: the
+    /// What the error events say about the provider (T-037), by their text and type: the stream reports the end of
+    /// Codex's credits or quota only this way (its windows are in the session file, <see cref="CodexRollout"/>). The
+    /// first error that names a kind wins: the
     /// <c>turn.failed</c> after it may say less.
     /// </summary>
     public ProviderErrorKind ErrorKind { get; private set; }

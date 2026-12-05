@@ -103,8 +103,9 @@ public static class ProfileEndpoints
 }
 
 /// <summary>
-/// Subscription limits for the top bar (UI: <c>Limits</c>, T-028): the used share of Claude's windows as a fraction
-/// (0.38 is 38%), the status against the factory's budget, and Codex's tokens today (Codex reports no limits).
+/// Subscription limits for the top bar (UI: <c>Limits</c>, T-028): the used share of each provider's windows as a
+/// fraction (0.38 is 38%), the status against the factory's budget, and Codex's tokens today. Codex's windows are null
+/// until one of its sessions has reported them.
 /// </summary>
 public static class LimitEndpoints
 {
@@ -113,11 +114,12 @@ public static class LimitEndpoints
     private static async Task<LimitsDto> GetAsync(SubscriptionLimits limits, CancellationToken cancellationToken)
     {
         var snapshot = await limits.GetAsync(cancellationToken);
-        var claude = snapshot.Claude;
+        var (claude, codex) = (snapshot.Claude, snapshot.Codex);
         return new LimitsDto(
-            new ClaudeLimitsDto(
-                (double)((claude["five_hour"]?.UsedPercent ?? 0) / 100), (double)((claude["seven_day"]?.UsedPercent ?? 0) / 100),
-                DbValues.LimitStatus.ToDb(claude.Budget.Status)),
-            new CodexLimitsDto(snapshot.Codex.TokensToday));
+            new ClaudeLimitsDto(Used(claude, "five_hour") ?? 0, Used(claude, "seven_day") ?? 0, DbValues.LimitStatus.ToDb(claude.Budget.Status)),
+            new CodexLimitsDto(Used(codex, "five_hour"), Used(codex, "seven_day"), DbValues.LimitStatus.ToDb(codex.Budget.Status), codex.TokensToday));
     }
+
+    private static double? Used(ProviderLimits provider, string window) =>
+        provider[window] is { } reading ? (double)(reading.UsedPercent / 100) : null;
 }

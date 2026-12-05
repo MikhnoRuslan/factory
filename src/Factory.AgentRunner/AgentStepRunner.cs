@@ -449,7 +449,7 @@ public sealed class AgentStepRunner(
             }
         }
 
-        // A limit or an outage the CLI told only in its error (Codex reports no windows): recorded as a window of its own,
+        // A limit or an outage the CLI told only in its error (no window said so): recorded as a window of its own,
         // so the worker holds the provider's new steps until it resets, or for a short while after an outage (T-037).
         if (result.Outcome != RunOutcome.Succeeded && ProviderErrors.IsRepeatable(result.ErrorKind) && !ReportedBlocked(result))
         {

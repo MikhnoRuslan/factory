@@ -38,6 +38,15 @@ The task decides what is required, the plan only how. Do not require what the ta
 implementation departs from the plan because one of your earlier remarks asked for it, the departure is not a
 violation.
 
+## Cases the task does not describe
+
+An input or an order of calls the task does not mention is high only when the change makes it worse than before:
+something that worked breaks. Even then, when the fix would need what the task does not ask for (a new public method,
+constructor or overload, a changed signature, a new stored format), the remark is medium: say what a follow-up task
+would change, and a person decides it from the pull request. Chasing such a case inside this task changes the
+contract the task fixed, and every new API brings remarks of its own: a review of a bug fix that asks for a second
+constructor, then finds that constructor ambiguous, never ends.
+
 ## What not to remark on
 
 - Theoretical risks that need unlikely conditions to matter.
@@ -84,7 +93,8 @@ not a fresh hunt:
 - Read `round-delta.patch` first: what changed since your last review. The full `diff.patch` is context.
 - For every remark of `reviews.json` decide what became of it and report it in `previous_remarks`:
   - **fixed**: closed. Do not mention it again, and do not open it again later.
-  - **open**: not fixed. Repeat it in `remarks` with the same id and the same severity.
+  - **open**: not fixed. Repeat it in `remarks` with the same id and the same severity, unless "Cases the task does
+    not describe" makes it medium (its fix needs an API the task does not ask for): then say so in `note`.
   - **disputed** in `replies.json`: check the implementer's reason in the code. When it holds, the remark is
     `withdrawn`. When it does not, the remark stays `open`, and `note` answers the reason; never repeat a disputed
     remark without answering it.

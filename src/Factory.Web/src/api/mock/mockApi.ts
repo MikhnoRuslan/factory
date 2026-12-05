@@ -135,7 +135,7 @@ export class MockFactoryApi implements FactoryApi {
   /** Per project: how many candidates the simulated curator has produced, so it cycles through its list. */
   private readonly curateSeq: Record<string, number> = {}
   private readonly listeners = new Set<(e: LiveEvent) => void>()
-  private readonly limits: Limits = { claude: { fiveHour: 0.38, sevenDay: 0.18, status: 'allowed' }, codex: { tokensToday: 1_200_000 } }
+  private readonly limits: Limits = { claude: { fiveHour: 0.38, sevenDay: 0.18, status: 'allowed' }, codex: { fiveHour: 0.12, sevenDay: 0.41, status: 'allowed', tokensToday: 1_200_000 } }
   private readonly agentDelay: number
   private readonly now: () => number
   /** Simulated agent work that must continue when a paused task is resumed. */

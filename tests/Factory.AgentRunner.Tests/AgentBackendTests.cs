@@ -106,6 +106,73 @@ public sealed class AgentBackendTests
     }
 
     [Fact]
+    public void Codex_limits_are_the_latest_reading_of_its_session_file()
+    {
+        string[] lines =
+        [
+            """{"type":"session_meta","payload":{"id":"th-1"}}""",
+            """{"type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex","primary":{"used_percent":5.0,"window_minutes":300,"resets_at":1796484561},"secondary":{"used_percent":51.0,"window_minutes":10080,"resets_at":1796897133},"rate_limit_reached_type":null}}}""",
+            """{"type":"event_msg","payload":{"type":"token_count","rate_limits": not json""",
+            """{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex_other","primary":{"used_percent":100.0,"window_minutes":300,"resets_at":1796484561}}}}""",
+            """{"type":"event_msg","payload":{"type":"token_count","info":{},"rate_limits":{"limit_id":"codex","primary":{"used_percent":6.0,"window_minutes":300,"resets_at":1796484561},"secondary":{"used_percent":52.0,"window_minutes":10080,"resets_at":1796897133},"rate_limit_reached_type":null}}}""",
+            """{"type":"event_msg","payload":{"type":"task_complete"}}""",
+        ];
+
+        var limits = CodexRollout.ReadRateLimit(lines)!;
+
+        Assert.Equal(["five_hour", "seven_day"], limits.Windows.Select(w => w.Window));
+        Assert.Equal((0.06, "allowed", DateTimeOffset.FromUnixTimeSeconds(1796484561)), (limits["five_hour"]!.Utilization, limits["five_hour"]!.Status, limits["five_hour"]!.ResetsAt));
+        Assert.Equal(0.52, limits["seven_day"]!.Utilization);
+        Assert.Null(CodexRollout.ReadRateLimit(["""{"type":"event_msg","payload":{"type":"token_count","info":{}}}"""]));
+    }
+
+    [Fact]
+    public void Codex_window_is_refused_only_when_full_and_kept_only_with_its_reset()
+    {
+        var limits = CodexRollout.ReadRateLimit(
+            ["""{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":100.0,"window_minutes":300,"resets_at":1796484561},"secondary":{"used_percent":60.0,"window_minutes":10080,"resets_at":1796897133},"rate_limit_reached_type":"workspace_credits_depleted"}}}"""])!;
+        var unreset = CodexRollout.ReadRateLimit(
+            ["""{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":100.0,"window_minutes":300},"secondary":{"used_percent":60.0,"window_minutes":10080,"resets_at":99999999999999}}}}"""]);
+
+        Assert.Equal(("rejected", "allowed"), (limits["five_hour"]!.Status, limits["seven_day"]!.Status));
+        Assert.Null(unreset);
+    }
+
+    [Fact]
+    public void Codex_session_file_is_found_by_its_thread_and_removed()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "factory-codex-" + Guid.NewGuid().ToString("N")[..8]);
+        var day = Path.Combine(home, "sessions", "2026", "12", "05");
+        Directory.CreateDirectory(day);
+        try
+        {
+            const string thread = "01a245c4-7583-7803-866a-af3f2c5c55ae";
+            var file = Path.Combine(day, $"rollout-2026-12-05T11-33-52-{thread}.jsonl");
+            var other = Path.Combine(day, "rollout-2026-12-05T11-30-00-01a24636-154a-7e91-9147-e94a024345f0.jsonl");
+            const string reading = """{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":12.0,"window_minutes":300,"resets_at":1796484561}}}}""";
+            File.WriteAllText(file, reading + "\n");
+            File.WriteAllText(other, reading + "\n");
+
+            // An id that is not the CLI's UUID matches nothing, not even by a wildcard.
+            Assert.Null(CodexRollout.TakeRateLimit(home, ""));
+            Assert.Null(CodexRollout.TakeRateLimit(home, "*"));
+            Assert.Null(CodexRollout.TakeRateLimit(home, null));
+
+            var limits = CodexRollout.TakeRateLimit(home, thread);
+
+            Assert.Equal(0.12, limits!["five_hour"]!.Utilization);
+            Assert.False(File.Exists(file));
+            Assert.True(File.Exists(other));
+            Assert.Null(CodexRollout.TakeRateLimit(home, thread));
+            Assert.Null(CodexRollout.TakeRateLimit(Path.Combine(home, "missing"), thread));
+        }
+        finally
+        {
+            Directory.Delete(home, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Claude_giving_up_on_the_schema_is_reported_as_its_subtype()
     {
         var parser = new ClaudeStreamParser();
@@ -267,6 +334,9 @@ public sealed class AgentBackendTests
         Assert.Contains("--strict-mcp-config", arguments);
         Assert.Contains("--disable-slash-commands", arguments);
         Assert.Contains("--no-session-persistence", arguments);
+        AssertPair(arguments, "--settings", ClaudeCodeBackend.Settings());
+        Assert.Equal("""{"language":"English","claudeMdExcludes":["C:/Users/dev/.claude/CLAUDE.md","C:/Users/dev/.claude/rules/**"]}""",
+            ClaudeCodeBackend.Settings(@"C:\Users\dev\"));
     }
 
     [Fact]
@@ -377,7 +447,8 @@ public sealed class AgentBackendTests
         Assert.Equal(Options.CodexHome, CodexBackend.Environment(Options)["CODEX_HOME"]);
         Assert.Contains("--ignore-user-config", arguments);
         Assert.Contains("--ignore-rules", arguments);
-        Assert.Contains("--ephemeral", arguments);
+        // Not ephemeral: the session file is where Codex reports its limits.
+        Assert.DoesNotContain("--ephemeral", arguments);
         AssertPair(arguments, "--sandbox", "read-only");
         AssertPair(arguments, "-m", "gpt-6.2-sol");
         AssertPair(arguments, "--output-schema", "s.json");

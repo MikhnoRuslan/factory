@@ -14,7 +14,10 @@ to judge each round on its own; this skill is about choosing.
 - Read its patch and the reviewer's verdict on it.
 - For every high remark, decide: is it right (the problem is real in this round), already fixed in this round, or
   wrong (the reviewer misread the code or the task)? Check the code; do not take the remark or the round on trust.
-- Note what the round gets right that others do not.
+- A high remark about a case the task does not describe whose fix needs a public API the task does not ask for
+  does not hold as high (see "Cases the task does not describe" in `code-review`): it is a follow-up for a person.
+- Note what the round gets right that others do not. A round that added public API only to answer such a remark is
+  not better for it: judge its new API like any other change.
 
 ## Decide
 

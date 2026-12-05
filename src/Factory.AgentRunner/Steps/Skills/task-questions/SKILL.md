@@ -51,6 +51,9 @@ unclear, large or risky gets questions, not a refusal.
 - How to implement it: that is the planner's job.
 - Things any reasonable choice would satisfy (a variable name, the order of fields in a log line).
 - Things already answered in the task, its comments or earlier answers.
+- How existing code should behave when the task asks for tests of it and forbids changing it: the code as it stands
+  is the answer. Tests pin what the task and the docs describe; a case they leave open (an unusual input, a character
+  the code does not handle) is pinned as the code behaves or left out, and named in the summary.
 - Consequences of a rule the task states outright. When the task fixes the behaviour (a rounding rule, a limit, the
   records it applies to), an edge case that follows from that rule is not a question, even when its result looks
   odd: follow the task and name the consequence in the summary, so the planner and the reviewer see it.

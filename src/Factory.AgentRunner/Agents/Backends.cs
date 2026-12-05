@@ -57,6 +57,21 @@ public sealed class ClaudeCodeBackend(AgentOptions options) : IAgentBackend
     private const string ReadTools = "Read,Glob,Grep";
     private const string WriteTools = "Read,Glob,Grep,Edit,Write,Bash";
 
+    /// <summary>
+    /// The CLI loads the user's own <c>~/.claude/CLAUDE.md</c> and rules even with the factory's profile and no user
+    /// settings: personal instructions reached every step (eval run 3: "communicate in Russian" made most answers
+    /// Russian). They are excluded, and the answers are in English, the language of the prompts and the reviewers.
+    /// </summary>
+    public static string Settings(string? home = null)
+    {
+        var user = (home ?? System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile)).Replace('\\', '/').TrimEnd('/');
+        return JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["language"] = "English",
+            ["claudeMdExcludes"] = new[] { $"{user}/.claude/CLAUDE.md", $"{user}/.claude/rules/**" },
+        });
+    }
+
     public Executor Executor => Executor.Claude;
 
     public static IReadOnlyList<string> Arguments(AgentRequest request, AgentOptions options)
@@ -74,6 +89,7 @@ public sealed class ClaudeCodeBackend(AgentOptions options) : IAgentBackend
             "--allowedTools", Tools(request),
             "--no-session-persistence",
             "--setting-sources", "project",
+            "--settings", Settings(),
             "--strict-mcp-config",
             "--mcp-config", """{"mcpServers":{}}""",
             "--json-schema", request.SchemaJson,
@@ -183,7 +199,8 @@ public sealed class ClaudeCodeBackend(AgentOptions options) : IAgentBackend
 /// Codex headless (PoC-1): <c>codex exec --json</c>, the task through stdin (<c>-</c>, which also avoids cmd quoting
 /// in the <c>codex.cmd</c> shim), the result schema through <c>--output-schema</c> and the answer from <c>-o</c>.
 /// The factory's own <c>CODEX_HOME</c> plus <c>--ignore-user-config</c> keep the user's config, rules and global
-/// AGENTS.md out; Codex reads the project's AGENTS.md from the worktree itself.
+/// AGENTS.md out; Codex reads the project's AGENTS.md from the worktree itself. The session is not ephemeral: its
+/// limits are only in the session file, which <see cref="CodexRollout"/> reads and removes.
 /// </summary>
 public sealed class CodexBackend(AgentOptions options) : IAgentBackend
 {
@@ -203,7 +220,6 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
             "-o", answerPath,
             "-m", ModelNames.ToCli(request.Model, options.Models),
             "--sandbox", request.Access == AgentAccess.Write ? "workspace-write" : "read-only",
-            "--ephemeral",
             "--ignore-user-config",
             "--ignore-rules",
             "--skip-git-repo-check",
@@ -288,6 +304,7 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
 
 
         var answer = ReadAnswer(answerPath);
+        var rateLimit = CodexRollout.TakeRateLimit(options.CodexHome, parser.ThreadId);
         var result = outcome switch
         {
             { TimedOut: true } => RunOutcome.TimedOut,
@@ -305,7 +322,7 @@ public sealed class CodexBackend(AgentOptions options) : IAgentBackend
             outcome.Duration,
             answer,
             parser.Usage,
-            RateLimit: null,
+            rateLimit,
             parser.ThreadId,
             ModelNames.ToCli(request.Model, options.Models),
             EquivalentCostUsd: null,
