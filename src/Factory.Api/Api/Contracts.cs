@@ -72,7 +72,8 @@ public sealed record AcceptanceReportDto(
 
 public sealed record ClaudeLimitsDto(double FiveHour, double SevenDay, string Status);
 
-public sealed record CodexLimitsDto(long TokensToday);
+/// <param name="FiveHour">Null (left out of the JSON) until a Codex session has reported its windows (read from its session file).</param>
+public sealed record CodexLimitsDto(double? FiveHour, double? SevenDay, string Status, long TokensToday);
 
 public sealed record LimitsDto(ClaudeLimitsDto Claude, CodexLimitsDto Codex);
 

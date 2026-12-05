@@ -354,6 +354,7 @@ public sealed class FactoryApiTests(PostgresFixture postgres) : IClassFixture<Po
             (line.GetProperty("kind").GetString(), line.GetProperty("text").GetString(), line.GetProperty("stepId").GetString()));
         Assert.Equal("allowed", limits.GetProperty("claude").GetProperty("status").GetString());
         Assert.Equal(0, limits.GetProperty("codex").GetProperty("tokensToday").GetInt64());
+        Assert.Equal((false, "allowed"), (limits.GetProperty("codex").TryGetProperty("fiveHour", out _), limits.GetProperty("codex").GetProperty("status").GetString()));
         Assert.Contains("\"/api/tasks/{id}/plan/approve\"", openApi, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.NoContent, (await _client.GetAsync(new Uri($"/api/tasks/{id}/acceptance", UriKind.Relative), Ct)).StatusCode);
     }

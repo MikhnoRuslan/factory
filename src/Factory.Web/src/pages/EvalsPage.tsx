@@ -259,8 +259,9 @@ export function EvalsPage() {
                     <tr key={p.caseId} onClick={opens ? () => toggleStory(p.caseId) : undefined} aria-selected={p.caseId === storyCaseId}
                       style={p.caseId === storyCaseId ? { background: 'var(--surface-2)' } : opens ? undefined : { cursor: 'default' }}>
                       <td className="mono">
-                        {/* Pulled left like the run ids: the case id lines up with the column's header. */}
-                        <span className="row" style={{ gap: 6 }}>
+                        {/* Pulled left like the run ids: the case id lines up with the column's header. The button's own
+                            padding (10px and its border) is the gap after it, so a plain id gets the same 11px. */}
+                        <span className="row" style={{ gap: opens ? 0 : 11 }}>
                           {p.title ? <Hint text={p.title}>{caseId}</Hint> : caseId}
                           {p.attempt > 1 && <span className="faint">{t('evals.attempt', { n: p.attempt })}</span>}
                         </span>

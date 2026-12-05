@@ -295,9 +295,13 @@ export interface AcceptanceReport {
   escapedMutants: EscapedMutant[]
 }
 
+export type LimitStatus = 'allowed' | 'near_limit' | 'blocked'
+
+/** Used shares of the subscription windows (0.38 is 38%) and the status against the factory's budget (T-028). */
 export interface Limits {
-  claude: { fiveHour: number; sevenDay: number; status: 'allowed' | 'near_limit' | 'blocked' }
-  codex: { tokensToday: number }
+  claude: { fiveHour: number; sevenDay: number; status: LimitStatus }
+  /** Codex's windows come from its session file: absent until a Codex session has reported them. */
+  codex: { fiveHour?: number; sevenDay?: number; status: LimitStatus; tokensToday: number }
 }
 
 /**

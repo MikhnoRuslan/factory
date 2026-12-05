@@ -27,8 +27,8 @@ export const common: Messages<typeof en> = {
     title: 'Лимиты подписок',
     fiveHour: '5 ч',
     sevenDay: '7 дн',
-    fiveHourAria: 'Claude, окно 5 часов',
-    sevenDayAria: 'Claude, окно 7 дней',
+    fiveHourAria: '{{provider}}, окно 5 часов',
+    sevenDayAria: '{{provider}}, окно 7 дней',
     codexToday: '{{tokens}} ток. сегодня',
   },
   status: {

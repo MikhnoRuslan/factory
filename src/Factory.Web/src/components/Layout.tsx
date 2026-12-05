@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useQuery } from '../api/context'
+import type { LimitStatus } from '../api/types'
 import { formatPercent, formatTokens } from '../domain/format'
 import { inboxItems, taskKey } from '../domain/task'
 import { LANGUAGES, setLanguage, type Language } from '../i18n'
@@ -105,27 +106,41 @@ function LimitsWidget() {
   const { t } = useTranslation()
   const { data } = useQuery((api) => api.getLimits())
   if (!data) return null
-  const near = data.claude.status !== 'allowed'
-  const color = near ? 'var(--st-waiting)' : 'var(--ex-claude)'
+  const { codex } = data
   return (
     <Hint text={t('limits.title')} align="end"><div className="limits">
-      <span className="limit">
-        <span className="chip claude"><span className="dot" />Claude</span> {t('limits.fiveHour')}
-        <span className="meter" role="meter" aria-valuenow={Math.round(data.claude.fiveHour * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={t('limits.fiveHourAria')}>
-          <i style={{ width: formatPercent(data.claude.fiveHour), background: color }} />
-        </span>
-        {formatPercent(data.claude.fiveHour)}
-      </span>
-      <span className="limit">
-        {t('limits.sevenDay')}
-        <span className="meter" role="meter" aria-valuenow={Math.round(data.claude.sevenDay * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={t('limits.sevenDayAria')}>
-          <i style={{ width: formatPercent(data.claude.sevenDay), background: 'var(--ex-claude)' }} />
-        </span>
-        {formatPercent(data.claude.sevenDay)}
-      </span>
-      <span className="limit"><span className="chip codex"><span className="dot" />Codex</span> {t('limits.codexToday', { tokens: formatTokens(data.codex.tokensToday) })}</span>
+      <ProviderLimits provider="claude" name="Claude" fiveHour={data.claude.fiveHour} sevenDay={data.claude.sevenDay} status={data.claude.status} />
+      {/* No Codex reading yet (or an API older than the windows): its tokens today instead. */}
+      {codex.fiveHour !== undefined || codex.sevenDay !== undefined
+        ? <ProviderLimits provider="codex" name="Codex" fiveHour={codex.fiveHour} sevenDay={codex.sevenDay} status={codex.status} />
+        : <span className="limit"><span className="chip codex"><span className="dot" />Codex</span> {t('limits.codexToday', { tokens: formatTokens(codex.tokensToday) })}</span>}
     </div></Hint>
   )
+}
+
+/**
+ * A provider's windows, each shown when it was read: the first one turns amber when the provider is near its budget
+ * or paused.
+ */
+function ProviderLimits({ provider, name, fiveHour, sevenDay, status }: {
+  provider: 'claude' | 'codex'; name: string; fiveHour?: number; sevenDay?: number; status: LimitStatus
+}) {
+  const { t } = useTranslation()
+  const own = `var(--ex-${provider})`
+  const windows = [
+    { used: fiveHour, label: t('limits.fiveHour'), aria: t('limits.fiveHourAria', { provider: name }) },
+    { used: sevenDay, label: t('limits.sevenDay'), aria: t('limits.sevenDayAria', { provider: name }) },
+  ].filter((w): w is { used: number; label: string; aria: string } => w.used !== undefined)
+  return windows.map((w, i) => (
+    <span className="limit" key={w.label}>
+      {i === 0 && <><span className={`chip ${provider}`}><span className="dot" />{name}</span>{' '}</>}
+      {w.label}
+      <span className="meter" role="meter" aria-valuenow={Math.round(w.used * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={w.aria}>
+        <i style={{ width: formatPercent(w.used), background: i === 0 && status !== 'allowed' ? 'var(--st-waiting)' : own }} />
+      </span>
+      {formatPercent(w.used)}
+    </span>
+  ))
 }
 
 function SearchBox({ inputRef }: { inputRef: React.RefObject<HTMLInputElement | null> }) {

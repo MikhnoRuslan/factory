@@ -25,8 +25,8 @@ export const common = {
     title: 'Subscription limits',
     fiveHour: '5h',
     sevenDay: '7d',
-    fiveHourAria: 'Claude, 5-hour window',
-    sevenDayAria: 'Claude, 7-day window',
+    fiveHourAria: '{{provider}}, 5-hour window',
+    sevenDayAria: '{{provider}}, 7-day window',
     codexToday: '{{tokens}} tokens today',
   },
   status: {
