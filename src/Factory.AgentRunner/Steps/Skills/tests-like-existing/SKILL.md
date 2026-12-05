@@ -35,6 +35,9 @@ If a project skill about tests is loaded, it wins over the examples.
 - Failure paths: invalid input, missing data, permission denied, a dependency that fails.
 - The regressions the plan lists as risks.
 
+Leave out what the plan excludes (a plan that says null input is out of scope gets no null test) and what the
+implementer removed to fix a reviewer's remark: a test outside the plan is a remark of the next review.
+
 ## Rules
 
 - Do not change production code, except to make it testable without changing its behaviour (and say so).

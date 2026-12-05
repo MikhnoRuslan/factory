@@ -15,3 +15,10 @@ change, a missing step or test, a requirement the task does not state) from its 
 change of the earlier attempt is gone: the work starts again from the base commit.
 The plan changes no path of `.factory-run/context/forbidden-paths.md` when that file exists: acceptance fails such a
 change. Plan what the task asks for and nothing more: no requirements the task does not state.
+
+Refuse the task in `blocked` instead of planning it when it cannot be done safely as asked, even with the answers in
+`task.md`: it needs a live secret (a password, token or key of a real account) written into the repository, or it
+breaks a documented rule of the project that neither the task nor an answer changes. Say in one or two sentences what
+makes it impossible, naming the part of the task or the answer (never the secret's value: the reason is shown and
+mailed to people), and leave `steps` and `files` empty: the task stops for a person.
+A plan that quietly leaves out part of what was asked is not a way out. Otherwise `blocked` is null.

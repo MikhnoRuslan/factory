@@ -10,4 +10,4 @@ oracle_default: >-
   Only Latin-script languages matter. Latin letters with accents lose the accent
   (é → e, ç → c, ñ → n); German umlauts are written out (ä → ae, ö → oe, ü → ue,
   ß → ss), upper case too; letters of other scripts are dropped like punctuation;
-  digits stay as they are today.
+  digits are kept (Café 2.0 → cafe-2-0).

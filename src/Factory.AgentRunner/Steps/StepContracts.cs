@@ -103,6 +103,10 @@ public sealed partial class StepContracts(
                 ? StepVerdict.Questions
                 : StepVerdict.NoQuestions,
 
+            // Planning refuses too: an answer can make a task that Refinement let through undoable (a live secret
+            // in the code, eval run 3); the merged plan's refusal is the step's.
+            StepKind.Planning when !string.IsNullOrWhiteSpace(Text("blocked")) => StepVerdict.Blocked,
+
             // Only a fix may stop for a human; in a round the implementer does the closest correct thing (T-037).
             StepKind.Implement => context.Claim.Fix is not null && !string.IsNullOrWhiteSpace(Text("needs_human"))
                 ? StepVerdict.NeedsHuman
@@ -368,6 +372,7 @@ public sealed partial class StepContracts(
                 AddPlan(files, plan);
                 await AddDiffAsync(files, context, cancellationToken);
                 await AddTestExamplesAsync(files, context, cancellationToken);
+                AddAnsweredReview(files, context, done);
                 break;
 
             case StepKind.Critic:
@@ -943,6 +948,36 @@ public sealed partial class StepContracts(
         review["scope"] = Scope(paths,
             "Change the files the remarks name and their tests, nothing else. What earlier rounds made and the reviewer did not remark on stays as it is; a change outside these files is a remark of the next round. Answer every remark in remark_replies.");
         return review.ToJsonString(Indented);
+    }
+
+    /// <summary>
+    /// The reviewer's rejection that this round's or fix's implementation answered, with the implementer's replies: the
+    /// tests written after it must not bring back what a remark removed (eval run 3: a test the critic called out of
+    /// scope came back in every round). The same review Implement got: the previous round's, or the rejection of the
+    /// previous fix; nothing in the first round or in a fix that answers acceptance or the security review.
+    /// </summary>
+    private static void AddAnsweredReview(List<ContextFile> files, StepContext context, IReadOnlyList<StepRun> done)
+    {
+        var implement = done.LastOrDefault(r => r.Step == StepRef.Implement && r.Id < context.Claim.StepRunId);
+        var review = implement switch
+        {
+            null => null,
+            { Fix: null, Round: > 1 } => done.LastOrDefault(r => r.Step == StepRef.Critic && r.Fix is null && r.Round == implement.Round - 1 && r.Id < implement.Id),
+            { Fix: not null } => done.LastOrDefault(r => r.Id < implement.Id) is { Step.Kind: StepKind.Critic, Verdict: "reject" } rejected ? rejected : null,
+            _ => null,
+        };
+        if (implement is null || review is null)
+        {
+            return;
+        }
+
+        var answered = JsonNode.Parse(review.ResultJson!)!.AsObject();
+        answered.Remove("learnings");
+        answered.Remove("memory_cited");
+        answered.Remove("previous_remarks");
+        answered["replies"] = (JsonNode.Parse(implement.ResultJson!)?["remark_replies"] as JsonArray)?.DeepClone() ?? new JsonArray();
+        files.Add(new("review.json", answered.ToJsonString(Indented),
+            "the reviewer's remarks this round's implementation answered, with its replies: keep what they settled, bring back nothing a remark removed"));
     }
 
     /// <summary>The security review's findings for a fix, with the files of the blocking ones and their tests as its bounds (T-037).</summary>
